@@ -30,7 +30,7 @@ repos:
         args: [--markdown-linebreak-ext=md]
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: ef6cf06c079dd6b299dfc720b0f14400c9d168e1  # frozen: v0.17.5
+    rev: 9026c9127e153371d7a78dfcb0c45ae2046a3d10  # frozen: v0.17.6
     hooks:
       - id: ruff-check
         args: [--fix]
@@ -42,10 +42,10 @@ repos:
       - id: shellcheck
 
   - repo: https://github.com/biomejs/pre-commit
-    rev: 2a24170fd6adbd6fb1463868533368fe9c01a04d  # frozen: v2.6.6
+    rev: 32d5a0d7e11fdd020784e4cd64ed53d3cfe81e72  # frozen: v2.6.8
     hooks:
       - id: biome-check  # the monitor page only (biome.json)
-        additional_dependencies: ["@biomejs/biome@2.6.6"]
+        additional_dependencies: ["@biomejs/biome@2.6.8"]
 
   - repo: local
     hooks:
@@ -65,7 +65,7 @@ repos:
       - id: actionlint
 
   - repo: https://github.com/zizmorcore/zizmor-pre-commit
-    rev: 06a39750ec31860bb44f2acf67182c40016cd1e7  # frozen: v1.32.0
+    rev: c7d31dc612dffdd4d3b2f2b88b9660d3ab057ee8  # frozen: v1.33.1
     hooks:
       - id: zizmor
 
