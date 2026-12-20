@@ -51,6 +51,8 @@ dev = [
     "mypy>=2.4",           # type checking (strict for src/, see [tool.mypy])
     "types-jsonschema>=4.26",
     "pre-commit>=4.7",     # runs every check in .pre-commit-config.yaml before each commit and in CI
+    "anthropic>=2.23,<3",  # the hosted backend's tests drive the real SDK against a fake server (no API call);
+                           # keep the range equal to the `anthropic` extra above
 ]
 
 [build-system]
