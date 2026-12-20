@@ -4,3 +4,6 @@
 
 # style: format Python with ruff format and the monitor page with Biome
 31298b1f06bfc8b487dd1f904baf0db12a94e427
+
+# style: format the dashboard's JavaScript with Biome
+9d806e4b5548817d895a124674610b40b9de9f7e
