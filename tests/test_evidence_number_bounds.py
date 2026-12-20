@@ -33,7 +33,8 @@ HOSTILE_NUMBER_TEXTS = [
 ]
 
 # Runs in a child process so that a regression costs that process, not the test run: on Linux the address space
-# is limited, everywhere the time.
+# is limited, everywhere the time. The texts reach the child on its standard input: together they are longer than
+# the 128 KiB that Linux allows for one command-line argument.
 BOUNDED_READING_SCRIPT = textwrap.dedent(
     """
     import json, resource, sys, time, tracemalloc
@@ -46,7 +47,7 @@ BOUNDED_READING_SCRIPT = textwrap.dedent(
         check_numbers_occur_in_passages, find_numbers_backed_by_passage, find_numbers_needing_evidence,
     )
     from paperwatch.roles.keyed_evidence import quote_stating_numbers
-    texts = json.loads(sys.argv[1])
+    texts = json.loads(sys.stdin.read())
     tracemalloc.start()
     started = time.perf_counter()
     for text in texts:
@@ -65,7 +66,8 @@ def test_hostile_numbers_are_read_within_a_time_and_memory_budget():
     import json
 
     completed = subprocess.run(
-        [sys.executable, "-c", BOUNDED_READING_SCRIPT, json.dumps(HOSTILE_NUMBER_TEXTS)],
+        [sys.executable, "-c", BOUNDED_READING_SCRIPT],
+        input=json.dumps(HOSTILE_NUMBER_TEXTS),
         capture_output=True,
         text=True,
         timeout=60,
