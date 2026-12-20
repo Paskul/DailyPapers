@@ -7,6 +7,7 @@ import socket
 import sqlite3
 import subprocess
 import sys
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -38,6 +39,61 @@ REPORT_TIMEZONE_INITIALIZED_LINE = 'timezone = "America/New_York"'
 
 ONNX_EMBEDDING_BACKEND_LINE = 'embedding_backend = "onnx"'
 HASHING_EMBEDDING_BACKEND_LINE = 'embedding_backend = "hashing"'
+
+
+REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
+MAXIMUM_FAILURE_ANNOTATIONS = 10  # GitHub keeps at most 10 error annotations of one step
+MAXIMUM_ANNOTATION_MESSAGE_CHARACTERS = 4000
+
+
+def github_error_annotation(title: str, message: str, file_path: str = "", line_number: int | None = None) -> str:
+    """One `::error` workflow command. GitHub shows it on the run's page and, with a file and a line, at that line
+    of a pull request. Line breaks and the characters that end a field are escaped, so no text starts a second
+    command."""
+    if len(message) > MAXIMUM_ANNOTATION_MESSAGE_CHARACTERS:  # the start and the end say the most
+        message = message[:1500] + "\n[...]\n" + message[-(MAXIMUM_ANNOTATION_MESSAGE_CHARACTERS - 1500) :]
+    data = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    properties = {"file": file_path, "line": "" if line_number is None else str(line_number), "title": title}
+    escaped_properties = ",".join(
+        f"{name}="
+        + value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A").replace(":", "%3A").replace(",", "%2C")
+        for name, value in properties.items()
+        if value
+    )
+    return f"::error {escaped_properties}::{data}"
+
+
+def failure_annotations(reports: Sequence[pytest.TestReport | pytest.CollectReport]) -> list[str]:
+    """An annotation for each failed test; past the number GitHub keeps, the last one names the remaining tests."""
+    shown = reports if len(reports) <= MAXIMUM_FAILURE_ANNOTATIONS else reports[: MAXIMUM_FAILURE_ANNOTATIONS - 1]
+    annotations = []
+    for report in shown:
+        crash = getattr(report.longrepr, "reprcrash", None)
+        file_path, line_index, _ = report.location or ("", None, "")
+        line_number = None if line_index is None else line_index + 1
+        if crash is not None and Path(crash.path).resolve().is_relative_to(REPOSITORY_ROOT):
+            file_path = Path(crash.path).resolve().relative_to(REPOSITORY_ROOT).as_posix()  # where it was raised
+            line_number = crash.lineno
+        message = crash.message if crash is not None else str(report.longrepr)
+        annotations.append(github_error_annotation(report.nodeid, message, file_path, line_number))
+    if len(shown) < len(reports):
+        remaining = reports[len(shown) :]
+        annotations.append(
+            github_error_annotation(
+                f"{len(remaining)} more failed tests", "\n".join(report.nodeid for report in remaining)
+            )
+        )
+    return annotations
+
+
+def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
+    """On GitHub Actions, every failed test becomes an annotation: the run's page then names the test and its
+    message, also for readers who cannot open the log (GitHub shows logs only to signed-in accounts)."""
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    failed_reports = [*terminalreporter.stats.get("failed", []), *terminalreporter.stats.get("error", [])]
+    for annotation in failure_annotations(failed_reports):
+        terminalreporter.write_line(annotation)
 
 
 @dataclass(frozen=True)

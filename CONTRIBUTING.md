@@ -30,6 +30,8 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs   # optional: `git blame`
 
 The hook runs these checks on the files of each commit. CI runs all of them on every push and pull request, plus the
 tests on Python 3.12 to 3.14 on Linux and on macOS, the PDF sandbox with real Podman, and CodeQL.
+On GitHub, each failed test is also an annotation on the run's page (`tests/conftest.py`): it names the test and its
+message without the log, which GitHub shows only to signed-in accounts.
 
 Optional tests against real components are opted in by environment variables: `PAPERWATCH_LIVE_MODEL=1` runs the
 tests marked `live_model` against a llama.cpp server on `127.0.0.1:8080`.
