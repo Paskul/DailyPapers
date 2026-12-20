@@ -213,7 +213,8 @@ install_settings_file() {  # <source> <destination>: hardened: you + group read;
 make_private() {  # <path>...: local mode: take every access of other accounts away from these paths (if they exist)
     local path tightened=()
     for path in "$@"; do
-        [[ -e "$path" && ! -L "$path" ]] && path_is_inside_home "$path" || continue
+        if ! [[ -e "$path" && ! -L "$path" ]] || ! path_is_inside_home "$path"; then continue; fi
+        # shellcheck disable=SC2012  # only the mode string of this one path is read, never a file name
         if [[ "$(ls -ld "$path" | cut -c5-10)" != "------" ]]; then
             chmod go-rwx "$path"
             tightened+=("$path")
@@ -231,6 +232,7 @@ prepare_local_home() {  # the home and its private parts are yours only, as `pap
         mkdir -m 0700 "$PAPERWATCH_HOME"
         note "created    $PAPERWATCH_HOME (readable by you only)"
     fi
+    # shellcheck disable=SC2153  # STATE_DIR is set by the settings export sourced above (setup.env)
     make_private "$PAPERWATCH_HOME" "$PAPERWATCH_HOME/config.toml" "$PAPERWATCH_HOME/topics.toml" "$STATE_DIR" \
         "$SOURCE_CACHE_DIR" "$LOCAL_SOURCES_DIR" "$DATABASE_PATH" "$DATABASE_PATH-wal" "$DATABASE_PATH-shm"
 }
@@ -282,6 +284,7 @@ install_settings() {
             install_settings_file "$seed_file" "$PAPERWATCH_HOME/seeds/$(basename "$seed_file")"
         done < <(find "$SEEDS_DIR" -maxdepth 1 -type f -print0)
     fi
+    # shellcheck disable=SC2153  # CREDENTIALS_DESTINATION is set by the settings export sourced above (setup.env)
     local credentials_destination="$CREDENTIALS_DESTINATION"   # [collector] credentials_file of the settings
     if [[ -z "$CREDENTIALS_FILE" ]]; then
         note "skipped    API keys (no credentials file; any installed one is kept)"
