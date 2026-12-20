@@ -13,9 +13,9 @@ are marked comparable, or at least one condition difference is stated with evide
 conditions_caveat. Example: a theorem for exact robot positions and a simulation with noisy positions may address the
 same failure, but their guarantees differ.
 
-"Fix, then drop" (roles/keyed_evidence.py, as for the writer). The first live comparison (trial of 2026-11-23,
-after three pilots in which no comparison ever ran) was rejected for three misquoted excerpts, an excerpt with
-"...", an unsupported number, and a conclusion of more than 1200 characters, and its repair ran out of tokens.
+"Fix, then drop" (roles/keyed_evidence.py, as for the writer). A model's first comparison is often rejected for a
+misquoted excerpt, an excerpt with "...", an unsupported number, or a conclusion of more than 1200 characters, and
+its repair can run out of tokens.
 Before an answer is rejected, the host moves a misquoted excerpt to the one passage of the same review that holds it,
 adds a quotation of the passage that states an uncited number, and drops evidence items, condition differences,
 agreements, differences, or a ranking that still fail. The reader's conclusion is never dropped: if it still fails,
@@ -35,14 +35,14 @@ import copy
 import json
 from typing import Any
 
-from paperwatch.reading.evidence_checks import check_excerpt_matches_passage, check_numbers_occur_in_passages
 from paperwatch.roles.answer_salvage import AnswerSalvage
 from paperwatch.roles.base import RoleDefinition, RoleInput
+from paperwatch.roles.evidence_checks import check_excerpt_matches_passage, check_numbers_occur_in_passages
 from paperwatch.roles.keyed_evidence import KeyedEvidenceCorrections, evidence_passage_key
 from paperwatch.roles.output_guards import find_invented_web_addresses
 
 COMPARISON_ROLE_NAME = "comparison"
-# v2 (2026-11-23): the prompt states the length limit; the host corrects citations before it rejects.
+# Prompt versions: v2: the prompt states the length limit; the host corrects citations before it rejects.
 COMPARISON_PROMPT_VERSION = "comparison-v2"
 COMPARABILITY_INCOMPATIBLE = "incompatible"
 COMPARABILITY_PARTIAL = "partially_comparable"
@@ -191,12 +191,12 @@ def _find_comparison_problems(validated_output: dict[str, Any], role_input: Role
         for evidence_index, item in enumerate(evidence, start=1):
             item_where = f"{where}.evidence[{evidence_index}]"
             if item["review_id"] not in review_ids:
-                problems.append(f"{item_where}: review id '{item['review_id']}' is not one of the two reviews")
+                problems.append(f"{item_where}: review id {item['review_id']!r} is not one of the two reviews")
                 continue
             passage_key = composite_passage_key(item["review_id"], item["passage_id"])
             if passage_key not in passage_text_by_key:
                 problems.append(
-                    f"{item_where}: passage '{item['passage_id']}' is not a passage of review '{item['review_id']}'"
+                    f"{item_where}: passage {item['passage_id']!r} is not a passage of review {item['review_id']!r}"
                 )
                 continue
             problems.extend(
@@ -214,14 +214,14 @@ def _find_comparison_problems(validated_output: dict[str, Any], role_input: Role
         where = f"condition_differences[{index}]"
         check_supported(difference["statement"], difference["evidence"], where, must_cite_both=False)
         if not difference["evidence"]:
-            problems.append(f"{where}: cite the passage(s) that show the difference")
+            problems.append(f"{where}: cite the passages that show the difference")
     for list_name in ("agreements", "differences"):
         for index, item in enumerate(validated_output[list_name], start=1):
             check_supported(item["statement"], item["evidence"], f"{list_name}[{index}]", must_cite_both=True)
     for ranking in validated_output["result_ranking"]:
         if ranking["preferred_review_id"] not in review_ids:
             problems.append(
-                f"result_ranking: preferred review id '{ranking['preferred_review_id']}' is not one of the two reviews"
+                f"result_ranking: preferred review id {ranking['preferred_review_id']!r} is not one of the two reviews"
             )
         check_supported(
             f"{ranking['criterion']} {ranking['justification']} {ranking['conditions_caveat']}",
@@ -348,4 +348,5 @@ COMPARISON_ROLE = RoleDefinition(
     render_user_message=_render_comparison_user_message,
     find_semantic_problems=_find_comparison_problems,
     salvage_answer=_salvage_comparison_answer,
+    calls_can_wait=True,  # its job can be parked until a batch answers (roles/batch_route.py)
 )

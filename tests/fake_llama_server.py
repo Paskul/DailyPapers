@@ -17,8 +17,14 @@ FAKE_SERVER_BUILD = "fake-http-build"
 
 
 class FakeLlamaServer:
-    def __init__(self, choose_final_answer: Callable[[dict[str, Any]], str]) -> None:
+    def __init__(
+        self,
+        choose_final_answer: Callable[[dict[str, Any]], str],
+        *,
+        reasoning_content: str | None = "(fake reasoning)",  # None: a server that returns no reasoning apart
+    ) -> None:
         self._choose_final_answer = choose_final_answer
+        self._reasoning_content = reasoning_content
         self.received_chat_payloads: list[dict[str, Any]] = []
         self._http_server: ThreadingHTTPServer | None = None
         self._server_thread: threading.Thread | None = None
@@ -67,7 +73,10 @@ class FakeLlamaServer:
                     {
                         "choices": [
                             {
-                                "message": {"content": final_answer, "reasoning_content": "(fake reasoning)"},
+                                "message": {
+                                    "content": final_answer,
+                                    "reasoning_content": fake_server._reasoning_content,
+                                },
                                 "finish_reason": "stop",
                             }
                         ],

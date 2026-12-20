@@ -9,12 +9,13 @@ from __future__ import annotations
 import io
 import logging
 
-from paperwatch.errors import ModelOutputRejectedAfterRepair, ProviderUnavailable, describe_failure_for_operator
-from paperwatch.service_log_redaction import (
+from paperwatch.core.errors import ModelOutputRejectedAfterRepair, ProviderUnavailable
+from paperwatch.security.log_redaction import (
     CHATTY_HTTP_LOGGER_NAMES,
     OMITTED_TEXT_MARKER,
     REDACTED_VALUE_TEXT,
     ServiceLogRedactionFilter,
+    describe_failure_for_operator,
     install_service_log_redaction,
     redact_service_log_text,
 )
@@ -85,3 +86,13 @@ def test_http_libraries_never_log_request_urls_and_every_record_is_redacted():
     assert "fetch failed for ?api_key=[redacted]" in logged_text
     assert "ValueError; traceback omitted" in logged_text
     assert any(isinstance(log_filter, ServiceLogRedactionFilter) for log_filter in stream_handler.filters)
+
+
+def test_a_cut_message_says_the_full_text_is_in_the_database_only_for_a_stored_failure():
+    from paperwatch.core.errors import ConfigurationError
+
+    long_failure = ConfigurationError("settings are wrong: " + "x" * 2_000)
+    unstored_line = describe_failure_for_operator(long_failure)
+    assert "full text in the database" not in unstored_line and "(cut)" in unstored_line
+    stored_line = describe_failure_for_operator(long_failure, full_text_is_stored=True)
+    assert "full text in the database" in stored_line

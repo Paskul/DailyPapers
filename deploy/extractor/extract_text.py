@@ -3,7 +3,8 @@
   PDF  -> poppler `pdftotext` in reading order. Pages are separated by form feeds (\\f), so page numbers survive for
           the passage ids.
   XML  -> (JATS, TEI, or other) the text of each content block on its own paragraph; headings are prefixed "## ".
-          Documents that declare entities are refused (no entity expansion, no external DTDs).
+          Documents with a document type or entity declaration anywhere, in any encoding, are refused before they
+          are parsed (no entity expansion, no external DTDs).
   else -> exit status 2.
 
 This runs inside the sandbox (no network, read-only root, one read-only input). It never takes arguments.
@@ -48,16 +49,45 @@ def main() -> int:
     return UNSUPPORTED_INPUT_EXIT_STATUS
 
 
+class DeclarationFound(Exception):
+    """Raised from inside the expat scan as soon as a document type or entity declaration starts."""
+
+
+def refuse_declaration(*_arguments: object) -> None:
+    raise DeclarationFound
+
+
+def declares_document_type_or_entities(document_bytes: bytes) -> bool:
+    """True if a DOCTYPE or entity declaration stands anywhere in the document, in any encoding expat reads. The
+    scan stops at the declaration, before any entity is defined. (The same check as paperwatch's
+    providers/record_cleaning.py; this file runs in the image without the package.)"""
+    from xml.parsers import expat
+
+    scanner = expat.ParserCreate()
+    scanner.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
+    scanner.StartDoctypeDeclHandler = refuse_declaration
+    scanner.EntityDeclHandler = refuse_declaration
+    scanner.UnparsedEntityDeclHandler = refuse_declaration
+    scanner.ExternalEntityRefHandler = refuse_declaration
+    try:
+        scanner.Parse(document_bytes, True)
+    except DeclarationFound:
+        return True
+    except expat.ExpatError:
+        return False
+    return False
+
+
 def write_xml_text() -> int:
     import xml.etree.ElementTree as element_tree
 
     with open(INPUT_PATH, "rb") as input_file:
         document_bytes = input_file.read()
-    if b"<!ENTITY" in document_bytes.upper():
-        print("refused: XML declares entities", file=sys.stderr)
+    if declares_document_type_or_entities(document_bytes):
+        print("refused: XML declares a document type or entities", file=sys.stderr)
         return UNSUPPORTED_INPUT_EXIT_STATUS
     try:
-        root_element = element_tree.fromstring(document_bytes)  # noqa: S314  # a DOCTYPE/ENTITY is refused before parsing; expat also limits entity expansion
+        root_element = element_tree.fromstring(document_bytes)  # noqa: S314  # the same expat found no DOCTYPE or ENTITY above
     except element_tree.ParseError as parse_error:
         print(f"invalid XML: {parse_error}", file=sys.stderr)
         return UNSUPPORTED_INPUT_EXIT_STATUS

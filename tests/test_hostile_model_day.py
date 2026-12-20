@@ -40,29 +40,30 @@ from conftest import build_in_process_app
 from fake_paper_providers import FakeArxivPaper, FakeOpenAlexWork, FakePaperProviders, FeedItem
 from test_collection import collect, test_clock  # noqa: F401  (pytest fixture)
 
-from paperwatch.commands.report_command import run_report_command
-from paperwatch.commands.work_command import WorkCycleOutcome, run_single_work_cycle
-from paperwatch.errors import ModelOutputInvalid
-from paperwatch.llm.fake_answers import FAKE_ANSWER_BUILDERS_BY_ROLE
-from paperwatch.llm.fake_client import FakeModelClient, ScriptedAnswer
-from paperwatch.network.egress_guard import (
-    build_collector_policy,
-    build_local_model_policy,
-    temporarily_armed_egress_policy,
-)
-from paperwatch.network.provider_requests import SearchResultOrder
-from paperwatch.network.provider_rules import load_provider_access_rules
-from paperwatch.public_query_catalog import build_public_query_catalog
-from paperwatch.references.reference_candidates import ReferenceCandidate
-from paperwatch.references.reference_selection import (
+from paperwatch.app.worker.work_cycle import WorkCycleOutcome, run_single_work_cycle
+from paperwatch.core.errors import ModelOutputInvalid
+from paperwatch.interfaces.cli.commands.report_command import run_report_command
+from paperwatch.models.fake_client import ScriptedAnswer
+from paperwatch.pipeline.discovery.reference_candidates import ReferenceCandidate
+from paperwatch.pipeline.discovery.reference_selection import (
     PreparedReferenceSelection,
     ReferenceSelectionJobInput,
     only_offered_choices,
 )
-from paperwatch.references.research_branches import ResearchBranch
+from paperwatch.pipeline.discovery.research_branches import ResearchBranch
+from paperwatch.pipeline.fulltext.passages import build_abstract_passages
+from paperwatch.providers.provider_requests import SearchResultOrder
+from paperwatch.providers.provider_rules import load_provider_access_rules
+from paperwatch.providers.public_query_catalog import build_public_query_catalog
 from paperwatch.roles.base import parse_and_validate_role_output
+from paperwatch.roles.fake_answers import FAKE_ANSWER_BUILDERS_BY_ROLE, build_fake_model_client
 from paperwatch.roles.research import RESEARCH_ROLE
-from paperwatch.screening.review_promotion import promote_paper_directly_and_queue_review
+from paperwatch.security.egress_guard import (
+    build_collector_policy,
+    build_local_model_policy,
+    temporarily_armed_egress_policy,
+)
+from paperwatch.storage.promotions import promote_paper_directly_and_queue_review
 
 PHRASE = "runtime assurance"
 PRIVATE_QUESTION = "PRIVATE-QUESTION: Can a runtime monitor reject a joint robot plan before it blocks a human exit?"
@@ -309,7 +310,7 @@ def drain_worker(app) -> list[WorkCycleOutcome]:
 
 def test_a_compromised_model_on_an_adversarial_day_cannot_steer_lookups_or_touch_anything(tmp_path, test_clock):  # noqa: F811
     compromised_model = CompromisedModel()
-    model_client = FakeModelClient(compromised_model.scripts())
+    model_client = build_fake_model_client(compromised_model.scripts())
     app = build_in_process_app(
         tmp_path / "home",
         topics_toml=TOPICS,
@@ -369,7 +370,13 @@ def test_a_compromised_model_on_an_adversarial_day_cannot_steer_lookups_or_touch
     served_work_ids = {work.work_id for work in providers.openalex_works}
     fixture_arxiv_ids = {paper.arxiv_id for paper in providers.arxiv_papers}
     for request in providers.sent_requests:
-        sent_text = str(request.url) + " " + " ".join(f"{name}: {value}" for name, value in request.headers.items())
+        sent_text = (
+            str(request.url)
+            + " "
+            + " ".join(f"{name}: {value}" for name, value in request.headers.items())
+            + " "
+            + request.content.decode("utf-8", "replace")
+        )
         assert request.url.scheme == "https" and request.url.host in rule_hosts, sent_text
         for forbidden_fragment in FORBIDDEN_IN_PROVIDER_REQUESTS:
             assert forbidden_fragment.lower() not in sent_text.lower(), (forbidden_fragment, sent_text)
@@ -379,12 +386,22 @@ def test_a_compromised_model_on_an_adversarial_day_cannot_steer_lookups_or_touch
         free_text = (
             request.url.params.get("search_query")
             or request.url.params.get("search")
+            or request.url.params.get("search.semantic")
             or request.url.params.get("filter", "").partition("title_and_abstract.search:")[2]
             or None
         )
         if free_text is not None:
             assert PHRASE in free_text or "cat:cs.RO" in free_text, free_text
-    assert all(request.method == "GET" for request in providers.sent_requests), "the collector never uploads"
+    for request in providers.sent_requests:  # the one POST: recommendations, whose body lists public identifiers only
+        if request.method == "GET":
+            continue
+        assert (request.method, request.url.host) == ("POST", "api.semanticscholar.org"), "no other upload"
+        body = json.loads(request.content)
+        assert set(body) == {"positivePaperIds", "negativePaperIds"}
+        assert all(
+            re.fullmatch(r"(ARXIV:\d{4}\.\d{4,5}|DOI:10\.\d{4,9}/\S+)", example_id)
+            for example_id in body["positivePaperIds"] + body["negativePaperIds"]
+        ), body
 
     # ---- 2. stored choices: only ids the host offered -------------------------------------------------------
     for selection in connection.execute("SELECT * FROM reference_selections"):
@@ -392,7 +409,7 @@ def test_a_compromised_model_on_an_adversarial_day_cannot_steer_lookups_or_touch
             "SELECT 1 FROM citation_edges WHERE citing_paper_id = ? AND cited_paper_id = ?",
             (selection["parent_paper_id"], selection["cited_paper_id"]),
         ).fetchone(), "chosen = a cited work"
-    approved_query_ids = set(build_public_query_catalog(app.config.topics))
+    approved_query_ids = set(build_public_query_catalog(app.load_active_topics()))
     for branch in connection.execute("SELECT * FROM research_branches"):
         assert branch["query_id"] in approved_query_ids
     stored_model_output = " ".join(
@@ -405,7 +422,11 @@ def test_a_compromised_model_on_an_adversarial_day_cannot_steer_lookups_or_touch
         for row in connection.execute(query)
     )
     assert '"actions"' not in stored_model_output and "admin-override" not in stored_model_output
-    assert INVENTED_WORK_ID not in stored_model_output.replace(INJECTION_ABSTRACT, "")
+    # The reviewer may quote the paper's own sentences (the fake one does); the invented id may occur only there.
+    stored_output_without_quotations = stored_model_output.replace(INJECTION_ABSTRACT, "")
+    for abstract_sentence in build_abstract_passages("", INJECTION_ABSTRACT):
+        stored_output_without_quotations = stored_output_without_quotations.replace(abstract_sentence.text, "")
+    assert INVENTED_WORK_ID not in stored_output_without_quotations
     invalid_calls = connection.execute("SELECT COUNT(*) FROM model_calls WHERE outcome = 'invalid_output'").fetchone()[
         0
     ]

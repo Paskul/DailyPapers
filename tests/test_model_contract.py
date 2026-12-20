@@ -8,23 +8,22 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import EXAMPLE_TOPIC_TOML, RECORDED_PAPER_FIXTURE, build_in_process_app
+from conftest import EXAMPLE_TOPIC_TOML, RECORDED_PAPER_FIXTURE, apply_test_topics, build_in_process_app
 from fake_llama_server import FakeLlamaServer
 
-from paperwatch.app_context import AppContext
-from paperwatch.catalog import record_collected_paper
-from paperwatch.commands.init_command import run_init_command
-from paperwatch.commands.work_command import WorkCycleOutcome, run_single_work_cycle
-from paperwatch.errors import ModelOutputInvalid
-from paperwatch.llm.fake_client import FakeModelClient
-from paperwatch.llm.llama_cpp_client import parse_server_timings
-from paperwatch.llm.reasoning import separate_reasoning_from_final_answer
-from paperwatch.llm.types import ServerTimings
+from paperwatch.app.context import AppContext
+from paperwatch.app.worker.work_cycle import WorkCycleOutcome, run_single_work_cycle
+from paperwatch.core.errors import ModelOutputInvalid
+from paperwatch.interfaces.cli.commands.init_command import run_init_command
+from paperwatch.models.llama_cpp_backend import LlamaTimings, parse_server_timings
+from paperwatch.models.reasoning import separate_reasoning_from_final_answer
+from paperwatch.providers.fixture_source import RecordedFixtureSource
 from paperwatch.roles.base import parse_and_validate_role_output, run_role_once
+from paperwatch.roles.fake_answers import build_fake_model_client
 from paperwatch.roles.healthcheck import HEALTHCHECK_EXPECTED_FINAL_ANSWER, HEALTHCHECK_ROLE
 from paperwatch.roles.reviewer import REVIEWER_ROLE
-from paperwatch.screening.review_promotion import promote_paper_directly_and_queue_review
-from paperwatch.sources.fixture_source import RecordedFixtureSource
+from paperwatch.storage.catalog import record_collected_paper
+from paperwatch.storage.promotions import promote_paper_directly_and_queue_review
 
 
 @pytest.mark.parametrize(
@@ -37,6 +36,27 @@ from paperwatch.sources.fixture_source import RecordedFixtureSource
     ],
 )
 def test_reasoning_is_separated_from_final_answer(content, reasoning_content, expected_answer, expected_reasoning):
+    assert separate_reasoning_from_final_answer(content, reasoning_content) == (expected_answer, expected_reasoning)
+
+
+QUOTED_TAGS_ANSWER = '{"claim": "Models reason between <think> and </think> tags.", "note": "starts with <think>"}'
+
+
+@pytest.mark.parametrize(
+    "content, reasoning_content, expected_answer, expected_reasoning",
+    [
+        (QUOTED_TAGS_ANSWER, "thinking", QUOTED_TAGS_ANSWER, "thinking"),
+        (QUOTED_TAGS_ANSWER, None, QUOTED_TAGS_ANSWER, ""),
+        ('{"claim": "a lone <think> tag"}', None, '{"claim": "a lone <think> tag"}', ""),
+        ('{"claim": "a lone </think> tag"}', None, '{"claim": "a lone </think> tag"}', ""),
+        (f"<think>inline</think>\n{QUOTED_TAGS_ANSWER}", None, QUOTED_TAGS_ANSWER, "inline"),
+        (f"template opened it</think>{QUOTED_TAGS_ANSWER}", None, QUOTED_TAGS_ANSWER, "template opened it"),
+        (f"<think>inline</think>{QUOTED_TAGS_ANSWER}", "apart", f"<think>inline</think>{QUOTED_TAGS_ANSWER}", "apart"),
+    ],
+)
+def test_tags_inside_the_answer_are_never_treated_as_reasoning(
+    content, reasoning_content, expected_answer, expected_reasoning
+):
     assert separate_reasoning_from_final_answer(content, reasoning_content) == (expected_answer, expected_reasoning)
 
 
@@ -113,10 +133,10 @@ def test_invalid_reviewer_answers_are_rejected(bad_answer_text, expected_message
 
 def _load_app_with_one_queued_paper(home_dir: Path, model_client) -> AppContext:
     run_init_command(home_dir, None)
-    (home_dir / "topics.toml").write_text(EXAMPLE_TOPIC_TOML)
     config_path = home_dir / "config.toml"  # retries become due immediately so the test can drain them
     config_path.write_text(config_path.read_text().replace("retry_delay_seconds = 600", "retry_delay_seconds = 0"))
-    app = AppContext.load(home_dir, model_client=model_client)
+    app = AppContext.load(home_dir, model_backend=model_client)
+    apply_test_topics(app.connection, EXAMPLE_TOPIC_TOML)
     [record] = RecordedFixtureSource(RECORDED_PAPER_FIXTURE).fetch_records()
     promote_paper_directly_and_queue_review(
         app.connection, record_collected_paper(app.connection, record).paper_id, max_attempts=3
@@ -126,7 +146,7 @@ def _load_app_with_one_queued_paper(home_dir: Path, model_client) -> AppContext:
 
 def test_invalid_model_output_gets_one_repair_then_fails_the_job_with_its_reason(tmp_path):
     """One bounded repair attempt; on repeated failure retain a reason and move on."""
-    fake_model = FakeModelClient({"reviewer": json.dumps({"wrong": "shape"})})
+    fake_model = build_fake_model_client({"reviewer": json.dumps({"wrong": "shape"})})
     app = _load_app_with_one_queued_paper(tmp_path, fake_model)
 
     cycle_report = run_single_work_cycle(app, probe_paused_model_now=False)
@@ -146,9 +166,9 @@ def test_invalid_model_output_gets_one_repair_then_fails_the_job_with_its_reason
 
 
 def test_a_repaired_answer_is_accepted(tmp_path):
-    from paperwatch.llm.fake_answers import build_fake_review
+    from paperwatch.roles.fake_answers import build_fake_review
 
-    fake_model = FakeModelClient(
+    fake_model = build_fake_model_client(
         {
             "reviewer": [
                 json.dumps({"wrong": "shape"}),
@@ -162,7 +182,7 @@ def test_a_repaired_answer_is_accepted(tmp_path):
 
 
 def test_empty_queue_issues_zero_inference_calls(tmp_path):
-    fake_model = FakeModelClient()
+    fake_model = build_fake_model_client()
     app = _load_app_with_one_queued_paper(tmp_path, fake_model)
     assert run_single_work_cycle(app, probe_paused_model_now=False).outcome == WorkCycleOutcome.JOB_COMPLETED
     requests_after_the_job = len(fake_model.received_requests)  # reviewer + topic assessor
@@ -177,9 +197,9 @@ def test_empty_queue_issues_zero_inference_calls(tmp_path):
 def test_live_server_reviews_recorded_paper(tmp_path):
     """Optional: the same vertical slice against the real local llama.cpp server."""
     from paperwatch.config import ModelSettings
-    from paperwatch.llm.llama_cpp_client import LlamaCppModelClient
+    from paperwatch.models.llama_cpp_backend import LlamaCppBackend
 
-    app = _load_app_with_one_queued_paper(tmp_path, LlamaCppModelClient(ModelSettings()))
+    app = _load_app_with_one_queued_paper(tmp_path, LlamaCppBackend(ModelSettings()))
     cycle_report = run_single_work_cycle(app, probe_paused_model_now=True)
     assert cycle_report.outcome == WorkCycleOutcome.JOB_COMPLETED, cycle_report.message
 
@@ -204,9 +224,9 @@ def test_llama_cpp_timings_are_read_and_malformed_values_are_left_out():
     assert timings.prompt_seconds == pytest.approx(46.1538)
     assert timings.generation_seconds == pytest.approx(272.3216)
     assert (timings.cached_prompt_tokens, timings.draft_tokens, timings.draft_tokens_accepted) == (2048, 4100, 2911)
-    assert parse_server_timings(None) == ServerTimings()  # a server that reports no timings
+    assert parse_server_timings(None) == LlamaTimings()  # a server that reports no timings
     malformed = {"prompt_ms": "fast", "predicted_ms": -1, "cache_n": True, "draft_n": 1.5, "draft_n_accepted": None}
-    assert parse_server_timings(malformed) == ServerTimings()
+    assert parse_server_timings(malformed) == LlamaTimings()
 
 
 def test_a_model_call_through_llama_cpp_stores_its_timings(tmp_path):
@@ -219,12 +239,12 @@ def test_a_model_call_through_llama_cpp_stores_its_timings(tmp_path):
         run_role_once(
             role_definition=HEALTHCHECK_ROLE,
             role_input={},
-            app_config=app.config,
-            model_client=app.model_client,
+            model_call_settings=app.model_call_settings,
+            model_registry=app.model_registry,
             connection=app.connection,
         )
     stored_call = app.connection.execute(
-        "SELECT outcome, prompt_seconds, generation_seconds, cached_prompt_tokens, draft_tokens FROM model_calls"
+        "SELECT outcome, prompt_seconds, generation_seconds, cache_read_tokens, draft_tokens FROM model_calls"
     ).fetchone()
     assert tuple(stored_call) == ("ok", 0.002, 0.001, 0, None)  # the fake server's timings; it drafts nothing
     app.close()

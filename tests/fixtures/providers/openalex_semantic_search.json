@@ -1,0 +1,403 @@
+{
+ "meta": {
+  "count": 50,
+  "page": 1,
+  "per_page": 5,
+  "cost_usd": 0.001
+ },
+ "results": [
+  {
+   "id": "https://openalex.org/W2103052138",
+   "doi": "https://doi.org/10.1109/icra.2011.5980508",
+   "display_name": "Rapidly-exploring Random Belief Trees for motion planning under uncertainty",
+   "publication_date": "2011-05-01",
+   "publication_year": 2011,
+   "cited_by_count": 513,
+   "type": "conference-paper",
+   "ids": {
+    "openalex": "https://openalex.org/W2103052138",
+    "doi": "https://doi.org/10.1109/icra.2011.5980508",
+    "mag": "2103052138"
+   },
+   "authorships": [
+    {
+     "author": {
+      "display_name": "Adam Bry"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Nicholas Roy"
+     }
+    }
+   ],
+   "abstract_inverted_index": {
+    "In": [
+     0
+    ],
+    "this": [
+     1
+    ],
+    "paper": [
+     2
+    ],
+    "we": [
+     3
+    ],
+    "address": [
+     4
+    ],
+    "the": [
+     5,
+     11
+    ],
+    "problem": [
+     6
+    ],
+    "of": [
+     7
+    ],
+    "motion": [
+     8
+    ],
+    "planning": [
+     9
+    ],
+    "in": [
+     10
+    ]
+   },
+   "locations": [
+    {
+     "id": "doi:10.1109/icra.2011.5980508",
+     "doi": "https://doi.org/10.1109/icra.2011.5980508",
+     "landing_page_url": "https://doi.org/10.1109/icra.2011.5980508"
+    },
+    {
+     "id": "pmh:oai:dspace.mit.edu:1721.1/66703",
+     "doi": null,
+     "landing_page_url": "http://hdl.handle.net/1721.1/66703"
+    }
+   ],
+   "is_retracted": false,
+   "relevance_score": 1.2193500886114892
+  },
+  {
+   "id": "https://openalex.org/W2035616271",
+   "doi": "https://doi.org/10.1016/0004-3702(94)00079-g",
+   "display_name": "Motion planning with uncertainty: a landmark approach",
+   "publication_date": "1995-07-01",
+   "publication_year": 1995,
+   "cited_by_count": 109,
+   "type": "article",
+   "ids": {
+    "openalex": "https://openalex.org/W2035616271",
+    "doi": "https://doi.org/10.1016/0004-3702(94)00079-g",
+    "mag": "2035616271"
+   },
+   "authorships": [
+    {
+     "author": {
+      "display_name": "Anthony Lazanas"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Jean‐Claude Latombe"
+     }
+    }
+   ],
+   "abstract_inverted_index": {
+    "In": [
+     0
+    ],
+    "robotics": [
+     1
+    ],
+    "uncertainty": [
+     2
+    ],
+    "exists": [
+     3
+    ],
+    "at": [
+     4
+    ],
+    "both": [
+     5
+    ],
+    "planning": [
+     6,
+     11
+    ],
+    "and": [
+     7
+    ],
+    "execution": [
+     8
+    ],
+    "time.": [
+     9
+    ],
+    "Effective": [
+     10
+    ]
+   },
+   "locations": [
+    {
+     "id": "doi:10.1016/0004-3702(94)00079-g",
+     "doi": "https://doi.org/10.1016/0004-3702(94)00079-g",
+     "landing_page_url": "https://doi.org/10.1016/0004-3702(94)00079-g"
+    }
+   ],
+   "is_retracted": false,
+   "relevance_score": 1.1009505848809262
+  },
+  {
+   "id": "https://openalex.org/W2167805536",
+   "doi": "https://doi.org/10.1109/robot.2007.363984",
+   "display_name": "Sampling-Based Motion Planning With Sensing Uncertainty",
+   "publication_date": "2007-04-01",
+   "publication_year": 2007,
+   "cited_by_count": 91,
+   "type": "conference-paper",
+   "ids": {
+    "openalex": "https://openalex.org/W2167805536",
+    "doi": "https://doi.org/10.1109/robot.2007.363984",
+    "mag": "2167805536"
+   },
+   "authorships": [
+    {
+     "author": {
+      "display_name": "Brendan Burns"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Oliver Brock"
+     }
+    }
+   ],
+   "abstract_inverted_index": {
+    "Sampling-based": [
+     0
+    ],
+    "algorithms": [
+     1
+    ],
+    "have": [
+     2
+    ],
+    "dramatically": [
+     3
+    ],
+    "improved": [
+     4
+    ],
+    "the": [
+     5,
+     8
+    ],
+    "state": [
+     6
+    ],
+    "of": [
+     7
+    ],
+    "art": [
+     9
+    ],
+    "in": [
+     10
+    ],
+    "robotic": [
+     11
+    ]
+   },
+   "locations": [
+    {
+     "id": "doi:10.1109/robot.2007.363984",
+     "doi": "https://doi.org/10.1109/robot.2007.363984",
+     "landing_page_url": "https://doi.org/10.1109/robot.2007.363984"
+    },
+    {
+     "id": "pmh:oai:scholarworks.umass.edu:cs_faculty_pubs-1395",
+     "doi": null,
+     "landing_page_url": "https://scholarworks.umass.edu/cs_faculty_pubs/396"
+    },
+    {
+     "id": "pmh:oai:scholarworks.umass.edu:20.500.14394/10056",
+     "doi": null,
+     "landing_page_url": "https://hdl.handle.net/20.500.14394/10056"
+    },
+    {
+     "id": "pmh:oai:CiteSeerX.psu:10.1.1.705.8831",
+     "doi": null,
+     "landing_page_url": "http://citeseerx.ist.psu.edu/viewdoc/summary?doi=10.1.1.705.8831"
+    }
+   ],
+   "is_retracted": false,
+   "relevance_score": 1.0754910128623454
+  },
+  {
+   "id": "https://openalex.org/W1574453250",
+   "doi": null,
+   "display_name": "Error Detection and Recovery for Robot Motion Planning with Uncertainty.",
+   "publication_date": "1987-07-01",
+   "publication_year": 1987,
+   "cited_by_count": 43,
+   "type": "article",
+   "ids": {
+    "openalex": "https://openalex.org/W1574453250",
+    "mag": "1574453250"
+   },
+   "authorships": [
+    {
+     "author": {
+      "display_name": "Bruce Randall Donald"
+     }
+    }
+   ],
+   "abstract_inverted_index": {
+    "Robots": [
+     0
+    ],
+    "must": [
+     1
+    ],
+    "plan": [
+     2
+    ],
+    "and": [
+     3
+    ],
+    "execute": [
+     4
+    ],
+    "tasks": [
+     5
+    ],
+    "in": [
+     6
+    ],
+    "the": [
+     7
+    ],
+    "presence": [
+     8
+    ],
+    "of": [
+     9
+    ],
+    "uncertainty.": [
+     10
+    ],
+    "Uncertainty": [
+     11
+    ]
+   },
+   "locations": [
+    {
+     "id": "pmh:oai:dspace.mit.edu:1721.1/6851",
+     "doi": null,
+     "landing_page_url": "http://hdl.handle.net/1721.1/6851"
+    },
+    {
+     "id": "mag:1574453250",
+     "doi": null,
+     "landing_page_url": "https://apps.dtic.mil/sti/pdfs/ADA187746.pdf"
+    }
+   ],
+   "is_retracted": false,
+   "relevance_score": 1.051597587135432
+  },
+  {
+   "id": "https://openalex.org/W2055811883",
+   "doi": "https://doi.org/10.1109/iros.2005.1545048",
+   "display_name": "Planning with uncertainty in position an optimal and efficient planner",
+   "publication_date": "2005-01-01",
+   "publication_year": 2005,
+   "cited_by_count": 64,
+   "type": "conference-paper",
+   "ids": {
+    "openalex": "https://openalex.org/W2055811883",
+    "doi": "https://doi.org/10.1109/iros.2005.1545048",
+    "mag": "2055811883"
+   },
+   "authorships": [
+    {
+     "author": {
+      "display_name": "Juan Pablo González"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Anthony Stentz"
+     }
+    }
+   ],
+   "abstract_inverted_index": {
+    "We": [
+     0
+    ],
+    "introduce": [
+     1
+    ],
+    "a": [
+     2
+    ],
+    "resolution-optimal": [
+     3
+    ],
+    "path": [
+     4
+    ],
+    "planner": [
+     5
+    ],
+    "that": [
+     6
+    ],
+    "considers": [
+     7
+    ],
+    "uncertainty": [
+     8
+    ],
+    "while": [
+     9
+    ],
+    "optimizing": [
+     10
+    ],
+    "any": [
+     11
+    ]
+   },
+   "locations": [
+    {
+     "id": "doi:10.1109/iros.2005.1545048",
+     "doi": "https://doi.org/10.1109/iros.2005.1545048",
+     "landing_page_url": "https://doi.org/10.1109/iros.2005.1545048"
+    },
+    {
+     "id": "pmh:oai:CiteSeerX.psu:10.1.1.65.2168",
+     "doi": null,
+     "landing_page_url": "http://citeseerx.ist.psu.edu/viewdoc/summary?doi=10.1.1.65.2168"
+    },
+    {
+     "id": "pmh:oai:CiteSeerX.psu:10.1.1.69.3222",
+     "doi": null,
+     "landing_page_url": "http://citeseerx.ist.psu.edu/viewdoc/summary?doi=10.1.1.69.3222"
+    },
+    {
+     "id": "pmh:oai:CiteSeerX.psu:10.1.1.84.3177",
+     "doi": null,
+     "landing_page_url": "http://citeseerx.ist.psu.edu/viewdoc/summary?doi=10.1.1.84.3177"
+    }
+   ],
+   "is_retracted": false,
+   "relevance_score": 1.0511009583418107
+  }
+ ]
+}

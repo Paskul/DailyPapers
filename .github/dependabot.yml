@@ -45,3 +45,13 @@ updates:
     commit-message:
       prefix: ci
       include: scope
+
+  - package-ecosystem: docker  # the base image of the Dockerfile (pin its digest; updates come as pull requests)
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build
+      include: scope

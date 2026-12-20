@@ -1,0 +1,22 @@
+#!/usr/sbin/nft -f
+# paperwatch dashboard port: only the operator account (which runs `paperwatch dashboard`) and root (tailscaled,
+# for `tailscale serve`) may connect to it on this machine. Rendered and loaded by deploy/apply_egress_rules.sh
+# when it is given --dashboard-port and --dashboard-account.
+#
+# Why: a dashboard on loopback behind `tailscale serve` believes the Tailscale-User-Login header of a loopback peer.
+# Every other local account could open a loopback connection and send that header itself. (The paperwatch service
+# accounts are already kept off loopback by paperwatch-egress.nft; this rule covers every other account.)
+# @DASHBOARD_PORT@ and @DASHBOARD_ACCOUNT@ are replaced when the file is rendered.
+
+table inet paperwatch_dashboard_ingress
+delete table inet paperwatch_dashboard_ingress
+
+table inet paperwatch_dashboard_ingress {
+    chain output {
+        type filter hook output priority filter; policy accept;
+
+        meta skuid { "@DASHBOARD_ACCOUNT@", "root" } accept
+        ip daddr 127.0.0.0/8 tcp dport @DASHBOARD_PORT@ counter drop comment "paperwatch dashboard: other local accounts"
+        ip6 daddr ::1 tcp dport @DASHBOARD_PORT@ counter drop comment "paperwatch dashboard: other local accounts"
+    }
+}

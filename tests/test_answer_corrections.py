@@ -1,4 +1,4 @@
-"""Host corrections added after the second pilot (2026-11-22), one group per problem the pilot showed:
+"""Host corrections of a model's answer before it is rejected, one group per kind of problem:
 
 joined ids     the reviewer joined passage ids into one entry ("P18P19", "'P19', 'P20'", "P35-P37") when its method
                statement wanted more than 6 passages: the entry is split, and the single statements may cite 10
@@ -6,7 +6,7 @@ numbers        a statement stated a number from a passage it did not cite: the p
                only one, or the one singled out by the answer, the words around the number, the section notes, or
                its place next to a cited passage); a model name such as "GPT-6", a list marker "(1)" and a label
                "Case 3" are not stated numbers
-results        third pilot (2026-11-23): a result's numbers often sit in a table passage next to its quotation; the
+results        a result's numbers often sit in a table passage next to its quotation; the
                host names that passage in number_passage_ids
 writer         the writer's answer gets "fix, then drop": miscited excerpts move, failing reasons and findings drop
 saved answers  a rejected or corrected answer is kept in model_calls.answer_text for offline replay
@@ -22,11 +22,11 @@ from conftest import build_in_process_app
 from test_daily_report import WRITER_INPUT, validate_writer_answer, writer_answer
 from test_model_contract import INSUFFICIENT
 
-from paperwatch.errors import ModelOutputInvalid
-from paperwatch.llm.fake_client import FakeModelClient
-from paperwatch.reading.evidence_checks import find_numbers_needing_evidence
+from paperwatch.core.errors import ModelOutputInvalid
 from paperwatch.roles.answer_salvage import split_joined_passage_ids
 from paperwatch.roles.base import parse_and_validate_role_output, run_role_with_one_repair
+from paperwatch.roles.evidence_checks import find_numbers_needing_evidence
+from paperwatch.roles.fake_answers import build_fake_model_client
 from paperwatch.roles.reviewer import REVIEWER_ROLE, collect_cited_passage_ids
 from paperwatch.roles.writer import WRITER_ROLE
 
@@ -114,7 +114,7 @@ def test_a_method_with_joined_ids_is_corrected_without_a_repair():
     salvage = rejection_of(REVIEWER_ROLE, answer, REVIEWER_INPUT).salvage
     assert salvage is not None and salvage.dropped_items == ()
     assert salvage.salvaged_output["method"]["supporting_passage_ids"] == ["P1", "P2", "P3", "P4", "P5"]
-    assert "split 2 joined passage id(s)" in salvage.describe()
+    assert "split 2 joined passage ids" in salvage.describe()
 
 
 def test_the_single_statements_may_cite_ten_passages_but_not_more():
@@ -147,7 +147,7 @@ def test_the_single_statements_may_be_longer_than_the_other_text_fields():
 
 
 def test_the_prompt_asks_for_less_than_the_host_accepts():
-    """Third pilot: methods of 1620 and 1643 characters against a stated 1600 each cost a repair call. The prompt
+    """A method of 1620 characters against a stated 1600 would cost a repair call. The prompt
     keeps asking for 1600 (and 1200); the host accepts a little more before it rejects."""
     assert "under 1200 characters" in REVIEWER_ROLE.system_prompt
     assert "evaluation_setting: under 1600" in REVIEWER_ROLE.system_prompt
@@ -233,7 +233,7 @@ def test_the_section_notes_tell_where_the_reviewer_read_a_number():
 
 
 # --------------------------------------------------------------------------------------------------------------------
-# A result whose numbers sit in another passage (third pilot, 2026-11-23: 117 results)
+# A result whose numbers sit in another passage
 # --------------------------------------------------------------------------------------------------------------------
 
 TABLE_PASSAGES = {
@@ -259,7 +259,7 @@ def test_a_result_gets_the_table_that_states_its_numbers():
     corrected = salvage.salvaged_output["results"][0]
     assert corrected["passage_id"] == "P12" and corrected["number_passage_ids"] == ["P11"]
     assert corrected["claim"] == TABLE_RESULT["claim"]  # the text is never changed
-    assert "results[1]: + P11 for its numbers (states 96.4, 71.2)" in salvage.describe()
+    assert "results[1]: + P11 for its numbers (states 96.4%, 71.2%)" in salvage.describe()
     assert parse_and_validate_role_output(REVIEWER_ROLE, json.dumps(salvage.salvaged_output), TABLE_INPUT)
 
 
@@ -316,7 +316,7 @@ def test_an_uncited_number_in_a_droppable_item_is_cited_instead_of_dropped():
         ("compared with GPT-6 and Llama-3", []),
         ("COVID-19 records and ResNet-50 features", []),
         ("from 10-20 runs at -3 dB", ["10", "20", "-3"]),
-        ("GPT-6 reached 92.4%", ["92.4"]),
+        ("GPT-6 reached 92.4%", ["92.4%"]),
     ],
 )
 def test_a_digit_joined_to_a_word_by_a_hyphen_names_a_thing(stated_text, expected_numbers):
@@ -392,7 +392,7 @@ def test_a_valid_writer_answer_is_unchanged():
     assert validate_writer_answer(writer_answer()) == writer_answer()
 
 
-# Third pilot (2026-11-23): the writer restated "a systematic review of 38 studies" from a paper's summary, but the
+# The writer may restate "a systematic review of 38 studies" from a paper's summary, but the
 # passage that says 38 was not among those it was shown, so the whole overview (and the model synthesis) was lost.
 WRITER_INPUT_WITH_FULL_PASSAGES: dict[str, Any] = {
     **WRITER_INPUT,
@@ -459,15 +459,15 @@ def test_a_failing_read_first_goes_back_to_the_top_paper():
 def test_rejected_and_corrected_answers_are_kept_for_replay(tmp_path):
     invented = json.dumps(reviewer_answer("LoRA with rank 64 on agent traces.", ["P1"]))
     corrected = json.dumps(reviewer_answer("LoRA with rank 16 on agent traces.", ["P1"]))
-    fake_model = FakeModelClient()
+    fake_model = build_fake_model_client()
     fake_model._canned_final_answers_by_role["reviewer"] = [invented, corrected]
     app = build_in_process_app(tmp_path / "home", model_client=fake_model)
     try:
         result = run_role_with_one_repair(
             role_definition=REVIEWER_ROLE,
             role_input=REVIEWER_INPUT,
-            app_config=app.config,
-            model_client=fake_model,
+            model_call_settings=app.model_call_settings,
+            model_registry=app.model_registry,
             connection=app.connection,
         )
         assert result.validated_output["method"]["supporting_passage_ids"] == ["P1", "P2"]
@@ -484,12 +484,12 @@ def test_rejected_and_corrected_answers_are_kept_for_replay(tmp_path):
 
 def test_a_paper_note_shows_where_a_result_states_its_numbers():
     from paperwatch.rendering.notes import SelectedReview, _render_finding
-    from paperwatch.review_store import EvidencePassage
+    from paperwatch.storage.reviews import EvidencePassage
 
     selected_review = SelectedReview(
         rank=1,
-        paper_row={},  # type: ignore[arg-type]  # only the evidence passages are read here
-        review_row={},  # type: ignore[arg-type]
+        paper={},  # type: ignore[arg-type]  # only the evidence passages are read here
+        review={},  # type: ignore[arg-type]
         review_content={},
         paper_aliases=[],
         topic_assessments=[],

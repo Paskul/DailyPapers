@@ -1,0 +1,9 @@
+# Only what the image needs. Everything else stays out, above all settings/ (private questions and API keys),
+# a home created inside the clone, and the virtual environment.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!src/
+**/__pycache__
+**/*.py[cod]

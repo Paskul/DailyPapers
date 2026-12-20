@@ -29,6 +29,13 @@ arxiv_categories = ["cs.RO"]
 """
 
 
+# The template leaves the report time zone to the machine and shows the key commented out; tests that need a given
+# zone replace this line. The machine's zone is pinned so no test depends on where it runs.
+REPORT_TIMEZONE_TEMPLATE_LINE = '# timezone = "Europe/Berlin"'
+os.environ["TZ"] = "America/New_York"
+# What `paperwatch init` writes under the pinned zone: tests that start from an initialized home replace this line.
+REPORT_TIMEZONE_INITIALIZED_LINE = 'timezone = "America/New_York"'
+
 ONNX_EMBEDDING_BACKEND_LINE = 'embedding_backend = "onnx"'
 HASHING_EMBEDDING_BACKEND_LINE = 'embedding_backend = "hashing"'
 
@@ -96,14 +103,23 @@ class PaperwatchHome:
         hour ahead, and a floor of 0 (the fake model's ratings stay below 65). Returns today's date there."""
         utc_moment = datetime.now(UTC)
         timezone_name = "UTC" if utc_moment.hour < 22 else "Etc/GMT+12"  # UTC-12: about 10:00-11:59 then
-        self.replace_in_config('timezone = "America/New_York"', f'timezone = "{timezone_name}"')
+        self.replace_in_config(REPORT_TIMEZONE_INITIALIZED_LINE, f'timezone = "{timezone_name}"')
         self.replace_in_config('publish_time = "07:00"', 'publish_time = "23:59"')
         self.replace_in_config("minimum_reading_priority = 65", "minimum_reading_priority = 0")
         return utc_moment.astimezone(ZoneInfo(timezone_name)).date().isoformat()
 
     def add_example_topic(self) -> None:
-        with (self.home_dir / "topics.toml").open("a") as topics_file:
-            topics_file.write(EXAMPLE_TOPIC_TOML)
+        self.set_topics(EXAMPLE_TOPIC_TOML)
+
+    def set_topics(self, topics_toml: str) -> None:
+        """Make the home's topics exactly those of `topics_toml`: write topics.toml and apply it to the database
+        with pruning, as `paperwatch topic apply --prune` does (see apply_test_topics)."""
+        (self.home_dir / "topics.toml").write_text(topics_toml)
+        connection = open_existing_test_database(self.home_dir / "state" / "paperwatch.sqlite3")
+        try:
+            apply_test_topics(connection, topics_toml)
+        finally:
+            connection.close()
 
     def query(self, sql: str, parameters: tuple = ()) -> list[sqlite3.Row]:
         connection = sqlite3.connect(self.home_dir / "state" / "paperwatch.sqlite3")
@@ -114,37 +130,90 @@ class PaperwatchHome:
             connection.close()
 
 
+def apply_test_topics(connection: sqlite3.Connection, topics_toml: str, *, prune: bool = True) -> list:
+    """THE way tests create topics: reconcile the topic store with a topics.toml text, as `paperwatch topic apply
+    --prune` does. Topics are data in the database; nothing reads topics.toml at run time. Returns the changes."""
+    import tomllib
+
+    from paperwatch.topics.topic_file import apply_topic_entries, parse_topics_document
+
+    entries = parse_topics_document(tomllib.loads(topics_toml), "test topics")
+    return apply_topic_entries(connection, entries, prune=prune)
+
+
+def topic_id_by_key(connection: sqlite3.Connection, topic_key: str) -> str:
+    """The internal id of the active or paused topic with this key (tables store ids; people use keys)."""
+    from paperwatch.storage.topic_store import load_unarchived_topic_by_key
+
+    topic = load_unarchived_topic_by_key(connection, topic_key)
+    assert topic is not None, f"no topic {topic_key!r}"
+    return topic.topic_id
+
+
+def open_existing_test_database(database_path: Path) -> sqlite3.Connection:
+    from paperwatch.storage.database import open_initialized_database
+
+    return open_initialized_database(database_path)
+
+
+def open_test_database(database_path: Path) -> sqlite3.Connection:
+    """A new, empty paperwatch database with the current schema, opened like the application opens it."""
+    from paperwatch.storage.database import initialize_database, open_initialized_database
+
+    database_path.parent.mkdir(parents=True, exist_ok=True)
+    initialize_database(database_path)
+    return open_initialized_database(database_path)
+
+
+# Abstract triage is on in the template; tests switch it off unless they ask for it (`triage_enabled=True`), so the
+# promotion they check is the fused-score one and no triage job waits in their queue.
+TRIAGE_ON_LINE = "[screening.triage]\nenabled = true "
+TRIAGE_OFF_LINE = "[screening.triage]\nenabled = false"
+
+
 def build_in_process_app(
     home_dir: Path,
     *,
     topics_toml: str = EXAMPLE_TOPIC_TOML,
     config_replacements: dict[str, str] | None = None,
+    triage_enabled: bool = False,
     model_client=None,
     use_configured_model_backend: bool = False,
     use_onnx_embedder: bool = False,
 ):
-    """Init a home in this process, write topics and config edits, and load an AppContext.
+    """Init a home in this process, write and apply its topics (apply_test_topics) and config edits, and load an
+    AppContext.
 
     The model is a FakeModelClient unless `model_client` is given, or `use_configured_model_backend` asks for the
     client config.toml describes (e.g. the real llama.cpp client pointed at a FakeLlamaServer). Screening uses the
     offline hashing embedder unless `use_onnx_embedder` keeps the template's pinned ONNX model."""
-    from paperwatch.app_context import AppContext
-    from paperwatch.commands.init_command import run_init_command
-    from paperwatch.llm.fake_client import FakeModelClient
+    from paperwatch.app.context import AppContext
+    from paperwatch.interfaces.cli.commands.init_command import run_init_command
+    from paperwatch.roles.fake_answers import build_fake_model_client
 
     run_init_command(home_dir, None)
     (home_dir / "topics.toml").write_text(topics_toml)
+    topics_connection = open_existing_test_database(home_dir / "state" / "paperwatch.sqlite3")
+    try:
+        apply_test_topics(topics_connection, topics_toml)
+    finally:
+        topics_connection.close()
     config_path = home_dir / "config.toml"
     config_text = config_path.read_text()
     if not use_onnx_embedder:
         config_text = config_text.replace(ONNX_EMBEDDING_BACKEND_LINE, HASHING_EMBEDDING_BACKEND_LINE)
+    if not triage_enabled:
+        assert TRIAGE_ON_LINE in config_text
+        config_text = config_text.replace(TRIAGE_ON_LINE, TRIAGE_OFF_LINE)
     for old_text, new_text in (config_replacements or {}).items():
         assert old_text in config_text, f"{old_text!r} not found in config.toml"
         config_text = config_text.replace(old_text, new_text)
     config_path.write_text(config_text)
     if use_configured_model_backend:
         return AppContext.load(home_dir)
-    return AppContext.load(home_dir, model_client=model_client if model_client is not None else FakeModelClient())
+    return AppContext.load(
+        home_dir, model_backend=model_client if model_client is not None else build_fake_model_client()
+    )
 
 
 def find_unused_local_port() -> int:
@@ -158,6 +227,7 @@ def initialized_home(tmp_path: Path) -> PaperwatchHome:
     paperwatch_home = PaperwatchHome(tmp_path / "paperwatch-home")
     init_result = paperwatch_home.run_cli("init")
     assert init_result.exit_code == 0, init_result.stderr
+    paperwatch_home.replace_in_config(TRIAGE_ON_LINE, TRIAGE_OFF_LINE)
     return paperwatch_home
 
 
@@ -165,6 +235,6 @@ def initialized_home(tmp_path: Path) -> PaperwatchHome:
 def no_real_waiting_for_paused_providers(monkeypatch: pytest.MonkeyPatch) -> None:
     """The source-text stage sleeps through a short provider pause (collection.source_text_pause_wait_seconds). Tests
     never sleep: a test that wants the wait to succeed replaces this with a function that advances its clock."""
-    from paperwatch.collection import source_text
+    from paperwatch.pipeline.fulltext import source_text
 
     monkeypatch.setattr(source_text, "wait_for_provider_pause", lambda seconds: None)

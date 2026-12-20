@@ -19,31 +19,32 @@ import httpx
 import pytest
 from conftest import FIXTURES_DIR, build_in_process_app
 
-from paperwatch.catalog import record_collected_paper
-from paperwatch.commands.collect_command import run_collect_command
-from paperwatch.config import TopicDefinition
-from paperwatch.errors import SourceAccessDenied
-from paperwatch.network.collector_credentials import CollectorCredentials
-from paperwatch.network.provider_gateway import ProviderGateway
-from paperwatch.network.provider_rules import load_provider_access_rules, packaged_provider_rules_path
-from paperwatch.public_query_catalog import build_public_query_catalog
-from paperwatch.research_profile import (
+from paperwatch.app.context import provider_gateway_settings
+from paperwatch.core.errors import SourceAccessDenied
+from paperwatch.core.paper_records import CollectedPaperRecord, RawIdentifier
+from paperwatch.core.seed_records import build_csl_json_file_key
+from paperwatch.interfaces.cli.commands.collect_command import run_collect_command
+from paperwatch.providers.collector_credentials import CollectorCredentials
+from paperwatch.providers.provider_gateway import ProviderGateway
+from paperwatch.providers.provider_rules import load_provider_access_rules, packaged_provider_rules_path
+from paperwatch.providers.public_query_catalog import build_public_query_catalog
+from paperwatch.providers.zotero_items import parse_zotero_items_page
+from paperwatch.storage.catalog import record_collected_paper
+from paperwatch.storage.seed_store import SeedSourceReference, load_active_seeds
+from paperwatch.topics.research_profile import (
     TopicInputMode,
     build_research_profiles,
+    compute_assessment_profile_sha256,
     compute_topic_profile_hashes,
     load_active_seed_library_paper_ids,
 )
-from paperwatch.seeds.csl_json_items import parse_csl_json_export
-from paperwatch.seeds.seed_items import build_csl_json_file_key
-from paperwatch.seeds.seed_store import SeedSourceReference, load_active_seeds
-from paperwatch.seeds.seed_sync import (
+from paperwatch.topics.seeds.csl_json_items import parse_csl_json_export
+from paperwatch.topics.seeds.seed_sync import (
     SeedSyncResult,
     import_csl_json_seed_file,
     synchronize_all_seed_sources,
     synchronize_zotero_collection,
 )
-from paperwatch.seeds.zotero_items import parse_zotero_items_page
-from paperwatch.sources.types import CollectedPaperRecord, RawIdentifier
 
 PUBLIC_ADDRESS = "93.184.216.34"
 ZOTERO_COLLECTION_KEY = "ABCD2345"
@@ -185,7 +186,7 @@ def zotero_rules_with_page_size(page_size: int) -> str:
 def make_gateway(app, transport: httpx.BaseTransport, *, credentials=ZOTERO_CREDENTIALS, page_size: int = 2):
     return ProviderGateway(
         app.connection,
-        app.config,
+        provider_gateway_settings(app.config, app.load_active_topics()),
         credentials=credentials,
         http_transport=transport,
         provider_rules=load_provider_access_rules(zotero_rules_with_page_size(page_size)),
@@ -218,7 +219,7 @@ CSL_SOURCE = SeedSourceReference.for_csl_json_file("seeds/team_safety_seeds.csl.
 
 
 def profiles_by_topic(app):
-    return {profile.topic_id: profile for profile in build_research_profiles(app.connection, app.config)}
+    return {profile.topic_key: profile for profile in build_research_profiles(app.connection, app.load_active_topics())}
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -244,8 +245,8 @@ def test_three_input_modes_send_only_approved_terms_and_permitted_ids(app, capsy
     assert len(profiles["keywords-and-seeds"].active_seeds) == 3
     assert profiles["keywords-and-seeds"].title_only_seed_count == 1
     printed = capsys.readouterr().out
-    assert "Topic seeds-only: seeds; 3 active seed(s)" in printed
-    assert "Topic keywords-only: keywords; 0 active seed(s)" in printed
+    assert "Topic seeds-only: seeds; 3 active seeds" in printed
+    assert "Topic keywords-only: keywords; 0 active seeds" in printed
 
     # Now run every search the profiles approve, as `collect` does, and inspect everything that left the machine.
     search_transport_requests: list[httpx.Request] = []
@@ -261,11 +262,11 @@ def test_three_input_modes_send_only_approved_terms_and_permitted_ids(app, capsy
             search_gateway.search(query_id)
 
     approved_values = {
-        public_query.public_value for public_query in build_public_query_catalog(app.config.topics).values()
+        public_query.public_value for public_query in build_public_query_catalog(app.load_active_topics()).values()
     }
     assert approved_values == {"swarm exit clearance", "cs.MA", "cs.RO", "multi-robot runtime assurance", "cs.LO"}
     seeds_only_queries = {
-        build_public_query_catalog(app.config.topics)[query_id].public_value
+        build_public_query_catalog(app.load_active_topics())[query_id].public_value
         for query_id in profiles["seeds-only"].approved_public_query_ids
     }
     assert seeds_only_queries == {"cs.RO"}  # seeds alone: only the public category is searched
@@ -369,7 +370,7 @@ def test_zotero_sync_reads_bibliographic_items_only_and_records_title_only_seeds
         CollectedPaperRecord(
             provider="arxiv",
             provider_paper_id="2304.04321v2",
-            title="Monitoring Joint Plans",
+            title="Monitoring Joint Plans (Zotero seed)",  # the library's title: the seed's claim is corroborated
             authors=(),
             abstract="Public abstract.",
             first_published_date="2023-04-08",
@@ -452,7 +453,7 @@ def test_library_changing_during_the_sync_commits_nothing(app):
 
 
 def test_csl_json_import_matches_zotero_semantics(app):
-    outcome = import_csl_json_seed_file(app.connection, app.config, CSL_SOURCE)
+    outcome = import_csl_json_seed_file(app.connection, app.config.home_dir, CSL_SOURCE)
     assert outcome.result == SeedSyncResult.SYNCED
     assert (outcome.active_seed_count, outcome.title_only_seed_count) == (3, 1)
     assert outcome.skipped_item_counts is not None
@@ -469,25 +470,25 @@ def test_csl_json_import_matches_zotero_semantics(app):
     stored_text = json.dumps([dict(row) for row in app.connection.execute("SELECT * FROM seed_items")])
     assert "PRIVATE-CSL-NOTE" not in stored_text
 
-    assert import_csl_json_seed_file(app.connection, app.config, CSL_SOURCE).result == SeedSyncResult.UNCHANGED
+    assert import_csl_json_seed_file(app.connection, app.config.home_dir, CSL_SOURCE).result == SeedSyncResult.UNCHANGED
 
     seed_file = app.config.home_dir / "seeds" / "team_safety_seeds.csl.json"
     seed_file.unlink()
-    missing_outcome = import_csl_json_seed_file(app.connection, app.config, CSL_SOURCE)
+    missing_outcome = import_csl_json_seed_file(app.connection, app.config.home_dir, CSL_SOURCE)
     assert missing_outcome.result == SeedSyncResult.UNAVAILABLE and "does not exist" in missing_outcome.detail
     assert missing_outcome.active_seed_count == 3  # the last import stays in use
 
     trimmed_export = json.loads(CSL_SEED_FIXTURE.read_text())[1:]
     seed_file.write_text(json.dumps(trimmed_export))
-    trimmed_outcome = import_csl_json_seed_file(app.connection, app.config, CSL_SOURCE)
+    trimmed_outcome = import_csl_json_seed_file(app.connection, app.config.home_dir, CSL_SOURCE)
     assert trimmed_outcome.changes is not None
     assert (trimmed_outcome.changes.removed, trimmed_outcome.active_seed_count) == (1, 2)
 
 
 def test_invalid_csl_json_file_is_reported_and_keeps_the_cache(app):
-    import_csl_json_seed_file(app.connection, app.config, CSL_SOURCE)
+    import_csl_json_seed_file(app.connection, app.config.home_dir, CSL_SOURCE)
     (app.config.home_dir / "seeds" / "team_safety_seeds.csl.json").write_text('{"not": "an array"}')
-    outcome = import_csl_json_seed_file(app.connection, app.config, CSL_SOURCE)
+    outcome = import_csl_json_seed_file(app.connection, app.config.home_dir, CSL_SOURCE)
     assert outcome.result == SeedSyncResult.UNAVAILABLE and "JSON array" in outcome.detail
     assert outcome.active_seed_count == 3
 
@@ -507,20 +508,20 @@ def recording_empty_json_responder(sent_requests: list[httpx.Request]) -> Callab
     return respond
 
 
-def test_looking_up_a_seed_doi_needs_the_explicit_setting(app):
-    import_csl_json_seed_file(app.connection, app.config, CSL_SOURCE)
+def test_looking_up_a_seed_doi_needs_the_explicit_setting_even_after_a_public_route_found_it(app):
+    import_csl_json_seed_file(app.connection, app.config.home_dir, CSL_SOURCE)
     sent_requests: list[httpx.Request] = []
     gateway = make_gateway(
         app,
         httpx.MockTransport(recording_empty_json_responder(sent_requests)),
     )
-    with pytest.raises(SourceAccessDenied, match="known only from the private seed library"):
+    with pytest.raises(SourceAccessDenied, match="private seed library"):
         gateway.get_work("doi:10.5555/synthetic.seed.0001")
-    with pytest.raises(SourceAccessDenied, match="known only from the private seed library"):
+    with pytest.raises(SourceAccessDenied, match="private seed library"):
         gateway.get_work("arxiv:2105.01234")
     assert sent_requests == [] and outbound_rows(app) == []
 
-    # Once a public provider route also found the work, looking it up discloses nothing new.
+    # A public provider route also finds the work: a lookup built from it would still disclose the user's interest.
     record_collected_paper(
         app.connection,
         CollectedPaperRecord(
@@ -536,8 +537,9 @@ def test_looking_up_a_seed_doi_needs_the_explicit_setting(app):
             linked_identifiers=(RawIdentifier("doi", "10.5555/synthetic.seed.0001"),),
         ),
     )
-    gateway.get_work("doi:10.5555/synthetic.seed.0001")
-    assert len(sent_requests) == 1
+    with pytest.raises(SourceAccessDenied, match="private seed library"):
+        gateway.get_work("doi:10.5555/synthetic.seed.0001")
+    assert sent_requests == []
 
 
 def test_seed_lookup_is_allowed_when_the_operator_opts_in(tmp_path):
@@ -546,7 +548,7 @@ def test_seed_lookup_is_allowed_when_the_operator_opts_in(tmp_path):
         config_replacements={"allow_lookup_by_seed_identifier = false": "allow_lookup_by_seed_identifier = true"},
     )
     try:
-        import_csl_json_seed_file(opted_in_app.connection, opted_in_app.config, CSL_SOURCE)
+        import_csl_json_seed_file(opted_in_app.connection, opted_in_app.config.home_dir, CSL_SOURCE)
         sent_requests: list[httpx.Request] = []
         gateway = make_gateway(
             opted_in_app,
@@ -564,7 +566,7 @@ def test_seed_lookup_is_allowed_when_the_operator_opts_in(tmp_path):
 
 
 def test_papers_in_the_seed_library_are_not_queued_for_review(app, tmp_path):
-    import_csl_json_seed_file(app.connection, app.config, CSL_SOURCE)
+    import_csl_json_seed_file(app.connection, app.config.home_dir, CSL_SOURCE)
     fixture_path = tmp_path / "public_papers.json"
     fixture_path.write_text(
         json.dumps(
@@ -593,19 +595,24 @@ def test_papers_in_the_seed_library_are_not_queued_for_review(app, tmp_path):
         row["title"] for row in app.connection.execute("SELECT papers.title FROM jobs JOIN papers USING (paper_id)")
     }
     assert queued_titles == {"A Brand New Paper"}
-    assert len(load_active_seed_library_paper_ids(app.connection, app.config)) == 3
+    assert len(load_active_seed_library_paper_ids(app.connection, app.load_active_topics())) == 3
+
+
+def profile_hashes_by_key(app) -> dict[str, str]:
+    topic_keys = {topic.topic_id: topic.topic_key for topic in app.load_active_topics()}
+    return {
+        topic_keys[topic_id]: profile_hash
+        for topic_id, profile_hash in compute_topic_profile_hashes(app.connection, app.load_active_topics()).items()
+    }
 
 
 def test_profile_hash_covers_seeds_but_is_unchanged_for_topics_without_seeds(app):
-    keyword_topic = app.config.topics[0]
-    assert (
-        keyword_topic.compute_profile_sha256()
-        == TopicDefinition(topic_id="keywords-only", question=KEYWORDS_QUESTION).compute_profile_sha256()
-    )
+    keyword_topic = app.load_active_topics()[0]
+    assert profile_hashes_by_key(app)["keywords-only"] == compute_assessment_profile_sha256(keyword_topic)
 
-    hashes_before_seeds = compute_topic_profile_hashes(app.connection, app.config)
-    import_csl_json_seed_file(app.connection, app.config, CSL_SOURCE)
-    hashes_with_seeds = compute_topic_profile_hashes(app.connection, app.config)
+    hashes_before_seeds = profile_hashes_by_key(app)
+    import_csl_json_seed_file(app.connection, app.config.home_dir, CSL_SOURCE)
+    hashes_with_seeds = profile_hashes_by_key(app)
     assert hashes_with_seeds["keywords-only"] == hashes_before_seeds["keywords-only"]
     assert hashes_with_seeds["seeds-only"] != hashes_before_seeds["seeds-only"]
 
@@ -613,8 +620,8 @@ def test_profile_hash_covers_seeds_but_is_unchanged_for_topics_without_seeds(app
     edited_export = json.loads(seed_file.read_text())
     edited_export[2]["abstract"] = "Now the title-only seed has an abstract."
     seed_file.write_text(json.dumps(edited_export))
-    import_csl_json_seed_file(app.connection, app.config, CSL_SOURCE)
-    assert compute_topic_profile_hashes(app.connection, app.config)["seeds-only"] != hashes_with_seeds["seeds-only"]
+    import_csl_json_seed_file(app.connection, app.config.home_dir, CSL_SOURCE)
+    assert profile_hashes_by_key(app)["seeds-only"] != hashes_with_seeds["seeds-only"]
 
 
 def test_a_collection_shared_by_two_topics_is_synced_once(tmp_path):
@@ -635,11 +642,16 @@ zotero_collections = ["{ZOTERO_COLLECTION_KEY}"]
     try:
         fake_library = FakeZoteroLibrary(standard_collection_items())
         gateway = make_gateway(shared_app, fake_library.transport, page_size=100)
-        outcomes = synchronize_all_seed_sources(shared_app.connection, shared_app.config, build_gateway=lambda: gateway)
+        outcomes = synchronize_all_seed_sources(
+            shared_app.connection,
+            shared_app.load_active_topics(),
+            shared_app.config.home_dir,
+            build_gateway=lambda: gateway,
+        )
         assert len(outcomes) == 1 and len(fake_library.sent_requests) == 1
         assert all(
             len(profile.active_seeds) == 3
-            for profile in build_research_profiles(shared_app.connection, shared_app.config)
+            for profile in build_research_profiles(shared_app.connection, shared_app.load_active_topics())
         )
     finally:
         shared_app.close()
@@ -701,11 +713,11 @@ def test_csl_parser_handles_date_forms_and_duplicate_ids():
 
 
 def test_status_explains_what_to_add_when_both_inputs_are_empty(initialized_home):
-    status_result = initialized_home.run_cli("status")
+    status_result = initialized_home.run_cli("status", "--all")
     assert status_result.exit_code == 0, status_result.stderr
-    assert "Topics: none configured" in status_result.stdout and "csl_json_files" in status_result.stdout
+    assert "Topics: none yet" in status_result.stdout and "paperwatch topic add" in status_result.stdout
 
-    (initialized_home.home_dir / "topics.toml").write_text(f"""
+    initialized_home.set_topics(f"""
 [[topics]]
 id = "library-only"
 zotero_collections = ["{ZOTERO_COLLECTION_KEY}"]
@@ -714,12 +726,13 @@ zotero_collections = ["{ZOTERO_COLLECTION_KEY}"]
     collect_result = initialized_home.run_cli("collect", "--skip-searches")
     assert collect_result.exit_code == 0, collect_result.stderr
     assert "NOT synced" in collect_result.stdout
-    status_result = initialized_home.run_cli("status")
-    assert "library-only [no input]" in status_result.stdout
+    status_result = initialized_home.run_cli("status", "--all")
+    assert "library-only (active, revision 1, priority 1)" in status_result.stdout
+    assert "[no input]" in status_result.stdout
     assert "its seed sources hold no seeds" in status_result.stdout
     assert "add `arxiv_categories`" in status_result.stdout
     assert "Nothing defines relevance yet" in status_result.stdout
-    assert f"Seed source Zotero collection {ZOTERO_COLLECTION_KEY}: 0 active seed(s)" in status_result.stdout
+    assert f"Seed source Zotero collection {ZOTERO_COLLECTION_KEY}: 0 active seeds" in status_result.stdout
     assert "LAST ATTEMPT FAILED" in status_result.stdout
     assert initialized_home.query("SELECT COUNT(*) AS n FROM outbound_requests")[0]["n"] == 0
 
@@ -728,14 +741,16 @@ def test_status_shows_each_topic_mode_after_collecting_csl_seeds(initialized_hom
     seeds_dir = initialized_home.home_dir / "seeds"
     seeds_dir.mkdir()
     shutil.copy(CSL_SEED_FIXTURE, seeds_dir / "team_safety_seeds.csl.json")
-    (initialized_home.home_dir / "topics.toml").write_text(THREE_MODE_TOPICS)
+    initialized_home.set_topics(THREE_MODE_TOPICS)
     collect_result = initialized_home.run_cli("collect", "--skip-searches")
     assert collect_result.exit_code == 0, collect_result.stderr
     assert "CSL JSON seeds/team_safety_seeds.csl.json: synced" in collect_result.stdout
 
-    status_stdout = initialized_home.run_cli("status").stdout
-    assert "keywords-only [keywords]" in status_stdout
-    assert "seeds-only [seeds]: question none" in status_stdout
-    assert "keywords-and-seeds [keywords]" in status_stdout  # Zotero not synced (no key): keywords carry it
-    assert "1 seed(s) have no abstract and are matched by title only" in status_stdout
+    status_stdout = initialized_home.run_cli("status", "--all").stdout
+    assert "keywords-only (active, revision 1, priority 1)" in status_stdout
+    assert "[seeds] question none" in status_stdout
+    assert (
+        status_stdout.count("[keywords] question set") == 2
+    )  # Zotero not synced (no key): keywords carry it  # Zotero not synced (no key): keywords carry it
+    assert "1 seed has no abstract and is matched by title only" in status_stdout
     assert "are in your active seed library" in status_stdout

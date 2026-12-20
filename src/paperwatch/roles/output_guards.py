@@ -6,7 +6,7 @@ its answer. The host never executes anything from an answer, and:
   * ids outside the input are rejected by each role's own check (topic, passage, and candidate ids);
   * web addresses that do not occur in the role input are rejected here as invented references.
 A web address that DOES occur in the (untrusted) input may be quoted back; the renderer defangs it so it is never
-a clickable link (rendering/markdown_safety.py).
+a clickable link (security/markdown_safety.py).
 """
 
 from __future__ import annotations
@@ -43,4 +43,4 @@ def find_invented_web_addresses(validated_output: Mapping[str, Any], role_input:
         for web_address in find_web_addresses(output_text):
             if web_address.lower() not in input_text and web_address not in invented_addresses:
                 invented_addresses.append(web_address)
-    return [f"invented reference '{web_address}' does not occur in the input" for web_address in invented_addresses]
+    return [f"invented reference {web_address!r} does not occur in the input" for web_address in invented_addresses]

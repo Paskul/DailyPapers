@@ -12,34 +12,36 @@ from __future__ import annotations
 
 import argparse
 import json
+from dataclasses import replace
 from datetime import date, timedelta
 
 import pytest
-from conftest import build_in_process_app
+from conftest import build_in_process_app, topic_id_by_key
 from fake_paper_providers import PUBLIC_ADDRESS, FakeOpenAlexWork, FakePaperProviders
 from test_evidence_reading import install_extracted_text
 
-from paperwatch.catalog import record_collected_paper
-from paperwatch.clock import utc_now
-from paperwatch.commands.collect_command import run_collect_command
-from paperwatch.commands.work_command import WorkCycleOutcome, run_single_work_cycle
-from paperwatch.comparisons.comparison_queue import queue_comparison_for_review
-from paperwatch.comparisons.evidence_dimensions import shared_evidence_dimensions
-from paperwatch.db import write_transaction
-from paperwatch.dispatch_order import JobPriorityClass
-from paperwatch.errors import ModelOutputInvalid
-from paperwatch.llm.fake_client import FakeModelClient
-from paperwatch.network.collector_credentials import CollectorCredentials
-from paperwatch.network.provider_gateway import ProviderGateway
-from paperwatch.network.provider_rules import load_provider_access_rules, packaged_provider_rules_path
-from paperwatch.reading.passages import Passage, SectionKind
-from paperwatch.references.citation_contexts import CitedWorkDescription, find_citation_contexts
-from paperwatch.references.reference_selection import admit_waiting_reference_selections
+from paperwatch.app.context import comparison_queue_settings, provider_gateway_settings
+from paperwatch.app.worker.work_cycle import WorkCycleOutcome, run_single_work_cycle
+from paperwatch.core.clock import utc_now
+from paperwatch.core.errors import ModelOutputInvalid
+from paperwatch.core.paper_records import CollectedPaperRecord
+from paperwatch.interfaces.cli.commands.collect_command import run_collect_command
+from paperwatch.pipeline.comparisons.comparison_queue import queue_comparison_for_review
+from paperwatch.pipeline.comparisons.evidence_dimensions import shared_evidence_dimensions
+from paperwatch.pipeline.discovery.citation_contexts import CitedWorkDescription, find_citation_contexts
+from paperwatch.pipeline.discovery.reference_selection import admit_waiting_reference_selections
+from paperwatch.pipeline.fulltext.passages import Passage, SectionKind
+from paperwatch.providers.collector_credentials import CollectorCredentials
+from paperwatch.providers.provider_gateway import ProviderGateway
+from paperwatch.providers.provider_rules import load_provider_access_rules, packaged_provider_rules_path
 from paperwatch.roles.base import parse_and_validate_role_output
 from paperwatch.roles.comparison import COMPARISON_ROLE
+from paperwatch.roles.fake_answers import build_fake_model_client
 from paperwatch.roles.research import RESEARCH_ROLE
-from paperwatch.screening.review_promotion import promote_paper_directly_and_queue_review
-from paperwatch.sources.types import CollectedPaperRecord
+from paperwatch.storage.catalog import record_collected_paper
+from paperwatch.storage.database import write_transaction
+from paperwatch.storage.dispatch_order import JobPriorityClass
+from paperwatch.storage.promotions import promote_paper_directly_and_queue_review
 
 TOPICS = """
 [[topics]]
@@ -48,11 +50,16 @@ question = "Can a runtime monitor reject a joint robot plan before it blocks a h
 public_queries = ["joint robot plans"]
 """
 # Screening promotes nothing here, so every cited work is read only because the research role chose it; the
-# historical search creates its plan but fetches no page (its windows stay unused, i.e. offerable gap branches).
+# historical search creates its plan but fetches no page (its windows stay unused, i.e. offerable gap branches), and
+# the expansion routes that would reach the same works by other paths are off.
 NO_SCREENING_PROMOTIONS = {
     "daily_promotion_limit = 30": "daily_promotion_limit = 0",
     "near_cutoff_promotions = 3": "near_cutoff_promotions = 0",
     "historical_pages_per_topic_per_run = 6": "historical_pages_per_topic_per_run = 0",
+    # The expansion routes would find the same synthetic works by their words or citations; these tests are about
+    # what the references and the research role's branches bring.
+    "semantic_search_enabled = true": "semantic_search_enabled = false",
+    "citing_works_enabled = true": "citing_works_enabled = false",
 }
 ABSTRACT_A = "We verify joint robot plans with a runtime monitor before dispatch in warehouses."
 ABSTRACT_B = "We verify joint robot plans with a theorem prover that assumes exact robot positions."
@@ -72,7 +79,7 @@ def open_app(tmp_path, *, model_client=None, extra_replacements: dict[str, str] 
 def make_gateway(app, providers: FakePaperProviders) -> ProviderGateway:
     return ProviderGateway(
         app.connection,
-        app.config,
+        provider_gateway_settings(app.config, app.load_active_topics()),
         credentials=CollectorCredentials(),
         http_transport=providers.transport,
         provider_rules=load_provider_access_rules(packaged_provider_rules_path().read_text()),
@@ -161,7 +168,8 @@ def citation_graph() -> FakePaperProviders:
 
 
 def test_mutual_citations_with_a_shared_reference_end_with_one_review_each_and_one_comparison(tmp_path, citation_graph):
-    app = open_app(tmp_path)
+    # The floor is 0 so that these reviews, whatever their scores, are given comparisons (comparison_queue.py).
+    app = open_app(tmp_path, extra_replacements={"minimum_reading_priority = 65": "minimum_reading_priority = 0"})
     paper_a = add_openalex_paper(app, citation_graph.openalex_works[0])
     paper_b = add_openalex_paper(app, citation_graph.openalex_works[1])
     drain(app)  # A and B are read; B's commit queues the A-B comparison (same question, shared guarantees)
@@ -213,8 +221,21 @@ def test_mutual_citations_with_a_shared_reference_end_with_one_review_each_and_o
         == 1
     )
     with write_transaction(app.connection):
-        assert queue_comparison_for_review(app.connection, app.config, lower_review, utc_now()) is None
-        assert queue_comparison_for_review(app.connection, app.config, higher_review, utc_now()) is None
+        assert (
+            queue_comparison_for_review(
+                app.connection, comparison_queue_settings(app.config, app.load_active_topics()), lower_review, utc_now()
+            )
+            is None
+        )
+        assert (
+            queue_comparison_for_review(
+                app.connection,
+                comparison_queue_settings(app.config, app.load_active_topics()),
+                higher_review,
+                utc_now(),
+            )
+            is None
+        )
     comparison_jobs = app.connection.execute("SELECT job_key FROM jobs WHERE kind = 'compare_reviews'").fetchall()
     assert (
         len(comparison_jobs)
@@ -225,9 +246,9 @@ def test_mutual_citations_with_a_shared_reference_end_with_one_review_each_and_o
         note_text = (app.config.comparison_notes_dir / f"{comparison_row['comparison_id']}.md").read_text()
         assert "../papers/" in note_text and "## What the evidence permits the reader to conclude" in note_text
 
-    model_requests_before = len(app.model_client.received_requests)
+    model_requests_before = len(app.model_backend.received_requests)
     collect(app, citation_graph)
-    assert drain(app) == [] and len(app.model_client.received_requests) == model_requests_before
+    assert drain(app) == [] and len(app.model_backend.received_requests) == model_requests_before
 
 
 def test_a_choice_over_the_daily_limit_waits_and_is_admitted_the_next_day(tmp_path, citation_graph):
@@ -250,7 +271,7 @@ def test_a_choice_over_the_daily_limit_waits_and_is_admitted_the_next_day(tmp_pa
 
     app = open_app(
         tmp_path,
-        model_client=FakeModelClient({"research": choose_every_candidate}),
+        model_client=build_fake_model_client({"research": choose_every_candidate}),
         extra_replacements={"daily_reference_readings = 20": "daily_reference_readings = 1"},
     )
     citation_graph.openalex_works[0].referenced_work_ids = ("W3", "W4")  # A cites C and D, both unread
@@ -263,10 +284,18 @@ def test_a_choice_over_the_daily_limit_waits_and_is_admitted_the_next_day(tmp_pa
 
     with write_transaction(app.connection):
         assert admit_waiting_reference_selections(
-            app.connection, app.config, active_seed_paper_ids=frozenset(), moment=utc_now()
+            app.connection,
+            app.config.references,
+            max_attempts_per_job=app.config.worker.max_attempts_per_job,
+            active_seed_paper_ids=frozenset(),
+            moment=utc_now(),
         ) == (0, 1, 0)
         assert admit_waiting_reference_selections(
-            app.connection, app.config, active_seed_paper_ids=frozenset(), moment=utc_now() + timedelta(days=1)
+            app.connection,
+            app.config.references,
+            max_attempts_per_job=app.config.worker.max_attempts_per_job,
+            active_seed_paper_ids=frozenset(),
+            moment=utc_now() + timedelta(days=1),
         ) == (1, 0, 0)
 
 
@@ -373,7 +402,7 @@ def test_ranking_results_under_incompatible_conditions_needs_the_difference_expl
             comparison_answer(
                 differences=[{"statement": "The simulation rejected 99 plans.", "evidence": [EXACT, NOISY]}]
             ),
-            "do not occur in the cited passage",
+            "does not occur in the cited passage",
         ),
     ],
 )
@@ -383,8 +412,8 @@ def test_a_comparison_must_cite_both_reviews_with_real_passages_and_numbers(bad_
 
 
 def test_a_comparison_with_a_few_bad_citations_is_corrected_instead_of_rejected():
-    """First live comparison (trial of 2026-11-23): three misquoted excerpts and an uncited number rejected the whole
-    answer, and its repair ran out of tokens. The host now corrects citations and drops what still fails."""
+    """Three misquoted excerpts and an uncited number would reject the whole answer, and a repair can run out of
+    tokens. The host corrects citations and drops what still fails."""
     misquoted = {**NOISY, "excerpt": "noisy positions rejected every plan"}  # not in P7
     answer = comparison_answer(
         agreements=[
@@ -591,7 +620,7 @@ def test_bibliography_identifiers_become_references_only_when_a_provider_record_
     assert count(app, "SELECT COUNT(*) FROM paper_aliases WHERE provider_paper_id = '10.5555/mismatch.2018'") == 0
 
     drain(app)  # the research role sees the confirmed work with the sentence that cites it
-    research_request = app.model_client.requests_for_role("research")[0]
+    research_request = app.model_backend.requests_for_role("research")[0]
     offered = research_request.role_input["candidates"]
     assert [candidate["candidate_id"] for candidate in offered] == [paper_id_of(app, "W11")]
     assert "corridor model of [1]" in offered[0]["citation_contexts"][0]["text"]
@@ -620,7 +649,7 @@ def test_the_research_role_can_request_one_unused_approved_search_branch(tmp_pat
             }
         )
 
-    app = open_app(tmp_path, model_client=FakeModelClient({"research": choose_an_openalex_branch}))
+    app = open_app(tmp_path, model_client=build_fake_model_client({"research": choose_an_openalex_branch}))
     citation_graph.openalex_works.append(
         FakeOpenAlexWork(
             "W9",
@@ -635,7 +664,9 @@ def test_the_research_role_can_request_one_unused_approved_search_branch(tmp_pat
     collect(app, citation_graph)  # fetches A's references and creates the historical plan (no pages fetched)
     drain(app)
     branch = app.connection.execute("SELECT * FROM research_branches").fetchone()
-    assert branch["branch_status"] == "requested" and branch["query_id"].startswith("team-safety:openalex:")
+    assert branch["branch_status"] == "requested" and branch["query_id"].startswith(
+        f"{topic_id_by_key(app.connection, 'team-safety')}:openalex:"
+    )
     assert branch["gap_statement"].startswith("The parent builds on decades-old exit planning work.")
 
     collect(app, citation_graph)  # runs the branch: one page of that approved query in that window
@@ -648,3 +679,23 @@ def test_the_research_role_can_request_one_unused_approved_search_branch(tmp_pat
         if "title_and_abstract.search" in request.url.params.get("filter", "")
     ]
     assert len(branch_requests) == 1, "the branch is searched once, never repeated"
+
+
+def test_references_of_an_excluded_type_or_language_are_not_catalogued(tmp_path, citation_graph):
+    citation_graph.openalex_works[2] = replace(citation_graph.openalex_works[2], work_type="dataset")  # W3
+    citation_graph.openalex_works[3] = replace(citation_graph.openalex_works[3], language="sv")  # W4
+    citation_graph.openalex_works[0] = replace(citation_graph.openalex_works[0], referenced_work_ids=("W2", "W3", "W4"))
+    app = open_app(tmp_path)
+    add_openalex_paper(app, citation_graph.openalex_works[0])
+    drain(app)
+    collect(app, citation_graph)
+    assert paper_id_of_or_none(app, "W3") is None and paper_id_of_or_none(app, "W4") is None
+    assert paper_id_of_or_none(app, "W2") is not None
+    app.close()
+
+
+def paper_id_of_or_none(app, work_id: str) -> str | None:
+    from paperwatch.core.scholarly_identifiers import normalize_identifier
+    from paperwatch.storage.catalog import find_paper_id_by_identifier
+
+    return find_paper_id_by_identifier(app.connection, normalize_identifier("openalex", work_id))

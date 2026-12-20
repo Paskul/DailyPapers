@@ -13,31 +13,31 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from conftest import EXAMPLE_TOPIC_TOML
+from conftest import EXAMPLE_TOPIC_TOML, apply_test_topics, topic_id_by_key
 
-from paperwatch.app_context import AppContext
-from paperwatch.catalog import record_collected_paper
-from paperwatch.commands.init_command import run_init_command
-from paperwatch.commands.work_command import WorkCycleOutcome, run_single_work_cycle
-from paperwatch.db import apply_pending_migrations, connect_database
-from paperwatch.db_migrations import MIGRATION_0001_INITIAL_SCHEMA
-from paperwatch.errors import SourceInputError
-from paperwatch.llm.fake_client import FakeModelClient
-from paperwatch.research_graph import (
+from paperwatch.app.context import AppContext
+from paperwatch.app.worker.work_cycle import WorkCycleOutcome, run_single_work_cycle
+from paperwatch.core.errors import SourceInputError
+from paperwatch.core.paper_records import CollectedPaperRecord, RawIdentifier
+from paperwatch.core.scholarly_identifiers import NormalizedIdentifier, normalize_identifier
+from paperwatch.interfaces.cli.commands.init_command import run_init_command
+from paperwatch.models.fake_client import FakeModelClient
+from paperwatch.roles.fake_answers import build_fake_model_client
+from paperwatch.storage.catalog import record_collected_paper
+from paperwatch.storage.promotions import promote_paper_directly_and_queue_review
+from paperwatch.storage.research_graph import (
     build_comparison_key,
     record_citation_edge,
     record_comparison,
     resolve_citation_edges,
 )
-from paperwatch.scholarly_identifiers import NormalizedIdentifier, normalize_identifier
-from paperwatch.screening.review_promotion import promote_paper_directly_and_queue_review
-from paperwatch.source_checkpoints import (
+from paperwatch.storage.source_checkpoints import (
     SearchCoverageStatus,
     SourceCheckpoint,
     load_source_checkpoint,
     save_source_checkpoint,
 )
-from paperwatch.sources.types import CollectedPaperRecord, RawIdentifier
+from paperwatch.topics.research_profile import compute_assessment_profile_sha256
 
 BASE_RECORD = CollectedPaperRecord(
     provider="arxiv",
@@ -59,8 +59,9 @@ BASE_RECORD = CollectedPaperRecord(
 
 def load_test_app(home_dir: Path, model_client: FakeModelClient | None = None) -> AppContext:
     run_init_command(home_dir, None)
-    (home_dir / "topics.toml").write_text(EXAMPLE_TOPIC_TOML)
-    return AppContext.load(home_dir, model_client=model_client or FakeModelClient())
+    app = AppContext.load(home_dir, model_backend=model_client or build_fake_model_client())
+    apply_test_topics(app.connection, EXAMPLE_TOPIC_TOML)
+    return app
 
 
 def collect(app: AppContext, collected_record: CollectedPaperRecord) -> tuple[str, bool]:
@@ -187,7 +188,9 @@ def test_similar_title_without_identifier_link_is_flagged_not_merged(tmp_path):
     assert look_alike_outcome.was_newly_created and look_alike_outcome.paper_id != first_paper_id
     assert look_alike_outcome.possible_match_paper_ids == (first_paper_id,)
     [match_row] = app.connection.execute("SELECT * FROM paper_possible_matches").fetchall()
-    assert match_row["match_reason"] == "same_title_shared_author" and match_row["resolution"] == "unresolved"
+    # One family name in common, and not the first author: suspected only (an author list is public, so one shared
+    # name is no agreement).
+    assert match_row["match_reason"] == "same_title" and match_row["resolution"] == "unresolved"
     assert json.loads(match_row["evidence_json"])["shared_family_names"] == ["fixture"]
 
 
@@ -212,11 +215,20 @@ def test_record_linking_two_existing_papers_is_flagged_not_merged(tmp_path):
     )
     bridging_outcome = record_collected_paper(app.connection, bridging_record)
 
-    assert bridging_outcome.paper_id == arxiv_paper_id  # the oldest paper; nothing is merged
-    assert bridging_outcome.possible_match_paper_ids == (journal_paper_id,)
-    assert count_rows(app.connection, "papers") == 2
-    [match_row] = app.connection.execute("SELECT match_reason FROM paper_possible_matches").fetchall()
-    assert match_row["match_reason"] == "conflicting_identifier_link"
+    # Its claims point at two papers: they contradict each other, so it joins neither and nothing is merged.
+    assert bridging_outcome.was_newly_created
+    assert set(bridging_outcome.possible_match_paper_ids) == {arxiv_paper_id, journal_paper_id}
+    assert count_rows(app.connection, "papers") == 3
+    match_reasons = {
+        row["second_paper_id"] if row["first_paper_id"] == bridging_outcome.paper_id else row["first_paper_id"]: row[
+            "match_reason"
+        ]
+        for row in app.connection.execute("SELECT * FROM paper_possible_matches")
+    }
+    assert match_reasons == {
+        arxiv_paper_id: "same_title_shared_author",  # the first reason found is kept
+        journal_paper_id: "linked_identifier_uncorroborated",
+    }
     doi_owner = app.connection.execute(
         "SELECT paper_id FROM paper_aliases WHERE provider = 'doi' AND provider_paper_id = '10.1109/x.1'"
     ).fetchone()
@@ -229,7 +241,7 @@ def test_record_linking_two_existing_papers_is_flagged_not_merged(tmp_path):
 
 
 def test_title_route_topic_and_model_changes_never_trigger_another_reading(tmp_path):
-    fake_model = FakeModelClient()
+    fake_model = build_fake_model_client()
     app = load_test_app(tmp_path, fake_model)
     paper_id, was_queued = collect(app, BASE_RECORD)
     assert was_queued and drain_queue(app) == [WorkCycleOutcome.JOB_COMPLETED]
@@ -240,9 +252,9 @@ def test_title_route_topic_and_model_changes_never_trigger_another_reading(tmp_p
     app.close()
 
     # A topic change and a model upgrade (new identity) on restart.
-    (tmp_path / "topics.toml").write_text(EXAMPLE_TOPIC_TOML.replace("Can a runtime monitor", "Could a monitor"))
-    upgraded_model = FakeModelClient()
-    app = AppContext.load(tmp_path, model_client=upgraded_model)
+    upgraded_model = build_fake_model_client()
+    app = AppContext.load(tmp_path, model_backend=upgraded_model)
+    apply_test_topics(app.connection, EXAMPLE_TOPIC_TOML.replace("Can a runtime monitor", "Could a monitor"))
     assert not collect(app, BASE_RECORD)[1]
     assert drain_queue(app) == []  # empty queue: no inference call
     # One reading = one reviewer call + one topic-assessment call; nothing after the model upgrade.
@@ -280,20 +292,17 @@ def test_changed_text_gets_a_new_reading_and_identical_text_does_not(tmp_path):
     assert (paper_row["source_version"], paper_row["latest_revision_date"]) == ("v3", "2026-11-15")
 
 
-def test_abstract_arriving_for_title_only_record_supersedes_the_queued_title_reading(tmp_path):
-    fake_model = FakeModelClient()
+def test_a_title_only_record_is_never_queued_and_its_arriving_abstract_queues_the_one_reading(tmp_path):
+    fake_model = build_fake_model_client()
     app = load_test_app(tmp_path, fake_model)
     _paper_id, was_queued = collect(app, replace(BASE_RECORD, abstract=None))
-    assert was_queued
+    assert not was_queued  # its only text is the title: a reading of a bare title is never queued
+    assert count_rows(app.connection, "jobs") == 0
     assert collect(app, BASE_RECORD)[1]  # same edition, now with its abstract: newly available text
 
     outcomes = drain_queue(app)
-    assert outcomes == [WorkCycleOutcome.JOB_COMPLETED]  # the title-only job was retired when the abstract arrived
+    assert outcomes == [WorkCycleOutcome.JOB_COMPLETED]
     assert len(fake_model.requests_for_role("reviewer")) == 1
-    [retired_job] = app.connection.execute(
-        "SELECT status, last_error FROM jobs WHERE input_version != (SELECT review_input_key FROM reviews)"
-    ).fetchall()
-    assert retired_job["status"] == "done" and retired_job["last_error"].startswith("superseded by a newer input")
     [review_row] = app.connection.execute("SELECT source_text_sha256, review_input_key FROM reviews").fetchall()
     assert review_row["review_input_key"].startswith("abstract_only:sha256:")
     assert app.connection.execute("SELECT status FROM papers").fetchone()[0] == "complete"
@@ -323,18 +332,20 @@ def test_operator_reread_gets_its_own_generation_and_review(initialized_home):
 
     # The ordinary collector still sees the original reading and queues nothing.
     recollect_result = initialized_home.run_cli("collect", "--fixture", str(RECORDED_PAPER_FIXTURE))
-    assert "0 new reading(s) of promoted papers queued" in recollect_result.stdout
-    assert "Promotion: 0 paper(s) queued for review now" in recollect_result.stdout
+    assert "0 new readings of promoted papers queued" in recollect_result.stdout
+    assert "Promotion: 0 papers queued for review now" in recollect_result.stdout
     assert initialized_home.run_cli("reread", "p_0000000000000000").exit_code == 2
 
 
 def test_topic_assessments_are_stored_apart_from_the_reading(tmp_path):
     """The topic assessor proposes ratings; the host caps evidence for an abstract-only reading and
     computes the 0-100 reading priority. No anchors exist, so relative_value is omitted."""
+    app = load_test_app(tmp_path)
+    team_safety_id = topic_id_by_key(app.connection, "team-safety")
     assessor_answer = {
         "topic_assessments": [
             {
-                "topic_id": "team-safety",
+                "topic_id": team_safety_id,
                 "rationale": "fits",
                 "ratings": {
                     "question_fit": {"rating": 4, "explanation": "direct"},
@@ -346,13 +357,13 @@ def test_topic_assessments_are_stored_apart_from_the_reading(tmp_path):
             }
         ]
     }
-    app = load_test_app(tmp_path, FakeModelClient({"topic_assessor": json.dumps(assessor_answer)}))
+    app.model_backend = build_fake_model_client({"topic_assessor": json.dumps(assessor_answer)})
     collect(app, BASE_RECORD)
     drain_queue(app)
     [assessment_row] = app.connection.execute("SELECT * FROM review_topic_assessments").fetchall()
     # round(100 * (40*4 + 25*3 + 20*1) / (4 * 85)) = 75: evidence capped from 2 to 1 (abstract only).
     assert (assessment_row["topic_id"], assessment_row["topic_score"], assessment_row["score_scale"]) == (
-        "team-safety",
+        team_safety_id,
         75,
         "priority_0_to_100",
     )
@@ -363,7 +374,7 @@ def test_topic_assessments_are_stored_apart_from_the_reading(tmp_path):
         "evidence_strength": 1,
     }
     assert scoring["comparison_available"] is False
-    assert assessment_row["topic_profile_sha256"] == app.config.topics[0].compute_profile_sha256()
+    assert assessment_row["topic_profile_sha256"] == compute_assessment_profile_sha256(app.load_active_topics()[0])
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -399,19 +410,20 @@ def test_citation_edges_and_comparisons_are_unique(tmp_path):
 
     drain_queue(app)
     review_id_a, review_id_b = [row[0] for row in app.connection.execute("SELECT review_id FROM reviews")]
-    assert build_comparison_key("team-safety", "ab" * 32, review_id_a, review_id_b) == build_comparison_key(
-        "team-safety", "ab" * 32, review_id_b, review_id_a
+    team_safety_id = topic_id_by_key(app.connection, "team-safety")
+    assert build_comparison_key(team_safety_id, "ab" * 32, review_id_a, review_id_b) == build_comparison_key(
+        team_safety_id, "ab" * 32, review_id_b, review_id_a
     )
     record_this_comparison = functools.partial(
         record_comparison,
         app.connection,
-        topic_id="team-safety",
+        topic_id=team_safety_id,
         question_sha256="ab" * 32,
         comparison_output={"x": 1},
         role_name="comparison",
         prompt_version="v0",
         model_identity="m",
-        server_build="b",
+        backend_build="b",
     )
     first_id, first_is_new = record_this_comparison(review_id_a=review_id_a, review_id_b=review_id_b)
     second_id, second_is_new = record_this_comparison(review_id_a=review_id_b, review_id_b=review_id_a)
@@ -424,7 +436,7 @@ def test_source_checkpoint_round_trip_and_coverage(tmp_path):
     checkpoint = SourceCheckpoint(
         search_key="openalex-history:team-safety:q0:2015-2019",
         source_name="openalex",
-        topic_id="team-safety",
+        topic_id=topic_id_by_key(app.connection, "team-safety"),
         query_parameters={"search": "runtime assurance"},
         candidate_budget=300,
     )
@@ -439,53 +451,3 @@ def test_source_checkpoint_round_trip_and_coverage(tmp_path):
         checkpoint.after_page(next_cursor=None, newly_admitted_candidates=3).coverage_status
         == SearchCoverageStatus.EXHAUSTED
     )
-
-
-# --------------------------------------------------------------------------------------------------------------------
-# Migration from a schema-v1 database
-# --------------------------------------------------------------------------------------------------------------------
-
-
-def test_schema_v1_database_migrates_without_queueing_a_second_reading(tmp_path):
-    run_init_command(tmp_path, None)  # creates config files; then replace the DB with a v1 one holding data
-    database_path = tmp_path / "state" / "paperwatch.sqlite3"
-    database_path.unlink()
-    legacy_connection = connect_database(database_path)
-    legacy_connection.executescript(f"BEGIN;\n{MIGRATION_0001_INITIAL_SCHEMA}\nPRAGMA user_version = 1;\nCOMMIT;")
-    legacy_connection.executescript("""
-        INSERT INTO papers VALUES ('p_00000000000000aa', 'Legacy title', '["A. Old"]', 'Legacy abstract.',
-            '2026-11-01', NULL, 'v1', 'fixture:old.json', '2026-11-18T10:00:00Z', 'complete', '2026-11-18T10:00:00Z');
-        INSERT INTO paper_aliases VALUES ('fixture', 'legacy-1', 'p_00000000000000aa');
-        INSERT INTO paper_discoveries VALUES ('p_00000000000000aa', 'fixture:old.json', '2026-11-18T10:00:00Z');
-        INSERT INTO jobs VALUES ('j_00000000000000aa', 'review_paper:p_00000000000000aa:abstract_only:sha256:old',
-            'review_paper', 'p_00000000000000aa', 'abstract_only:sha256:old', '{"coverage": "abstract_only"}', 1,
-            'done', 1, 3, '2026-11-18T10:00:00Z', NULL, NULL, NULL, NULL, '2026-11-18T10:00:00Z',
-            '2026-11-18T10:01:00Z');
-        INSERT INTO reviews VALUES ('r_00000000000000aa', 'p_00000000000000aa', 'j_00000000000000aa',
-            'abstract_only:sha256:old', 'abstract_only',
-            '{"topic_relevance": [{"topic_id": "team-safety", "relevance_rating": 2, "rationale": "r"}]}',
-            'reviewer', 'reviewer-abstract-v0', 'fake', 'fake', '2026-11-18T10:01:00Z');
-    """)
-    assert apply_pending_migrations(legacy_connection)[0] == 1
-    legacy_connection.close()
-
-    app = load_test_app(tmp_path)  # init again is a no-op for the migrated database
-    [edition_row] = app.connection.execute("SELECT * FROM paper_editions").fetchall()
-    assert edition_row["edition_key"] == "fixture:legacy-1@v1" and edition_row["version_number"] == 1
-    [review_row] = app.connection.execute("SELECT edition_id, source_text_sha256 FROM reviews").fetchall()
-    assert review_row["edition_id"] == edition_row["edition_id"] and review_row["source_text_sha256"]
-    assert count_rows(app.connection, "review_topic_assessments") == 1
-
-    legacy_record = CollectedPaperRecord(
-        provider="fixture",
-        provider_paper_id="legacy-1",
-        title="Legacy title",
-        authors=("A. Old",),
-        abstract="Legacy abstract.",
-        first_published_date="2026-11-01",
-        latest_revision_date=None,
-        source_version="v1",
-        discovery_route="fixture:old.json",
-    )
-    assert collect(app, legacy_record) == ("p_00000000000000aa", False)
-    assert count_rows(app.connection, "paper_editions") == 1 and count_rows(app.connection, "jobs") == 1

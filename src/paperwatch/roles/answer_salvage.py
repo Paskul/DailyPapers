@@ -1,25 +1,26 @@
 """Host-side salvage of an evidence answer that fails only on some of its items ("fix, then drop").
 
-Owner decision, 2026-11-21 (after the first pilot): in the first pilot, 38 of 62 section-reader answers were rejected,
-and almost every problem sat in ONE list item. Most items cited a number or a quotation that IS in the paper, but
-from a neighbouring passage (a results table split from the sentence that discusses it). Rejecting the whole answer,
-and usually its repair as well, threw away about 8 hours of model time. So, before an answer is rejected:
+A rejected evidence answer usually fails on ONE list item, and that item usually cites a number or a quotation that
+IS in the paper, but from a neighbouring passage (a results table split from the sentence that discusses it).
+Rejecting the whole answer, and often its repair as well, throws away hours of local model time. So, before an
+answer is rejected:
 
   1. Fix the citation, never the text. The corrections, each logged:
      a. split joined passage ids: a list entry such as "P18P19", "'P19', 'P20'" or "P35-P37" becomes the ids it
         names, but only when every one of them is a passage of the input (a range spans at most
-        MAXIMUM_PASSAGES_IN_A_RANGE ids). Second pilot, 2026-11-22: 13 of 47 rejected reviews had such an entry,
-        usually in the method statement, whose cap of 6 passages the model tried to exceed. A finding's single
-        passage_id written as "P41, P42" keeps the part that holds its quotation;
+        MAXIMUM_PASSAGES_IN_A_RANGE ids). Models write such entries most often in the method statement, whose cap
+        of 6 passages they try to exceed. A finding's single passage_id written as "P41, P42" keeps the part that
+        holds its quotation;
      b. move a finding: a finding whose excerpt does not occur in its cited passage is moved to the passage that
         holds it, when exactly ONE passage of the input contains the excerpt (or, among several, exactly one also
         states the claim's numbers); a quotation is never moved by any other tie-break;
      c. add the passage that states a number: a statement whose number occurs in none of its cited passages gets
         the passage that states it (within the statement's cap), and a finding whose quotation is right but whose
-        numbers are in another passage gets that passage in its number_passage_ids. Third pilot, 2026-11-23: 117
-        results and 45 statements stated a number from a passage they did not cite, and ~90% of those numbers do
-        occur in the paper (a table beside the sentence, or a passage the section notes cited). Which passage is
-        chosen without guessing (choose_passages_for_numbers):
+        numbers are in another passage gets that passage in its number_passage_ids. Most numbers a statement takes
+        from an uncited passage do occur in the paper (a table beside the sentence, or a passage the section notes
+        cited). "States" is the one number rule of evidence_checks ("Numbers" in its module doc), the same rule the
+        check applies afterwards, so a correction never cites a passage the check would not accept for that number.
+        Which passage is chosen without guessing (choose_passages_for_numbers):
           - the ONE passage of the input that states every missing number;
           - among several, the rules below narrow the candidates in turn until one is left (a rule that would
             leave none is skipped): the passage the answer itself named for this item; the passages whose words
@@ -28,9 +29,9 @@ and usually its repair as well, threw away about 8 hours of model time. So, befo
             passages next to a cited passage (within NEIGHBOURING_PASSAGE_DISTANCE: a table beside its
             discussion); and finally the passage that shares the most words around the number;
             when several passages are left that all describe the number with a word the statement also uses
-            (one sentence repeated in the abstract and the introduction), the first of them. When several
-            passages state a small whole number ("60"), only those the answer named, the notes cited, or whose
-            words around it agree with the statement can be chosen at all;
+            (one sentence repeated in the abstract and the introduction), the first of them. A small whole number
+            ("60") can be backed only by a passage the answer named, the notes cited, or whose words around it agree
+            with the statement, even when it is the only passage that states the number;
           - otherwise one passage per number by the same rules;
         when the rules leave more than one passage (or none), nothing is added and the item fails its check.
   2. Drop the item: every item of a droppable list (findings, results, assumptions, limitations, inferences,
@@ -53,12 +54,16 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from paperwatch.reading.evidence_checks import (
+from paperwatch.core.plurals import count_noun
+from paperwatch.roles.evidence_checks import (
     PassageTextById,
     find_numbers_backed_by_passage,
     find_numbers_needing_evidence,
     find_words_around_number,
+    normalize_excerpt_for_matching,
     normalize_for_matching,
+    number_is_backed,
+    number_value_text,
 )
 from paperwatch.roles.evidence_fields import (
     MAXIMUM_NUMBER_PASSAGES_PER_FINDING,
@@ -71,11 +76,11 @@ RoleInput = Mapping[str, Any]
 
 MAXIMUM_PASSAGES_IN_A_RANGE = 10  # "P35-P37" is split; "P1-P300" is not a citation
 PASSAGE_ID_LIST_SEPARATOR_PATTERN = re.compile(r"[\s,;'\"\[\]()]+|\band\b")
-PASSAGE_ID_RANGE_PATTERN = re.compile(r"^([APT])(\d+)[-–—]([APT])?(\d+)$")
+PASSAGE_ID_RANGE_PATTERN = re.compile(r"^([APT])(\d{1,5})[-–—]([APT])?(\d{1,5})$")
 JOINED_PASSAGE_IDS_PATTERN = re.compile(r"^(?:[APT]\d+)+$")
 SINGLE_PASSAGE_ID_PATTERN = re.compile(r"[APT]\d+")
 # A passage id, optionally keyed by its review as the writer cites it ("r_ab12#P7").
-PASSAGE_ID_PARTS_PATTERN = re.compile(r"^(?:(?P<review>[^#]+)#)?(?P<kind>[APT])(?P<number>\d+)$")
+PASSAGE_ID_PARTS_PATTERN = re.compile(r"^(?:(?P<review>[^#]+)#)?(?P<kind>[APT])(?P<number>\d{1,5})$")
 TEXT_FIELD_OF_A_STATEMENT = ("statement", "inference")  # the field whose numbers a statement-like item must back
 # A results table or figure caption usually sits within two passages of the sentence that discusses it.
 NEIGHBOURING_PASSAGE_DISTANCE = 2
@@ -122,21 +127,21 @@ class AnswerSalvage:
         parts = []
         if self.split_passage_ids:
             parts.append(
-                f"split {len(self.split_passage_ids)} joined passage id(s) ({'; '.join(self.split_passage_ids)})"
+                f"split {count_noun(len(self.split_passage_ids), 'joined passage id')} ({'; '.join(self.split_passage_ids)})"
             )
         if self.relocated_citations:
             parts.append(
-                f"moved {len(self.relocated_citations)} citation(s) to the passage that holds the quote "
+                f"moved {count_noun(len(self.relocated_citations), 'citation')} to the passage that holds the quote "
                 f"({'; '.join(self.relocated_citations)})"
             )
         if self.added_citations:
             parts.append(
-                f"added {len(self.added_citations)} citation(s) of the passage that states a number "
+                f"added {count_noun(len(self.added_citations), 'citation')} of the passage that states a number "
                 f"({'; '.join(self.added_citations)})"
             )
         if self.dropped_items:
             parts.append(
-                f"dropped {len(self.dropped_items)} of {self.droppable_item_count} item(s) that failed the "
+                f"dropped {len(self.dropped_items)} of {count_noun(self.droppable_item_count, 'item')} that failed the "
                 f"evidence checks ({'; '.join(self.dropped_items)})"
             )
         return "host corrections: " + ("; ".join(parts) if parts else "none")
@@ -221,7 +226,7 @@ class NumberSources:
 
 
 def _passage_states(passage_numbers: set[str] | None, number: str) -> bool:
-    return passage_numbers is not None and (number in passage_numbers or number.lstrip("+-") in passage_numbers)
+    return passage_numbers is not None and number_is_backed(number, passage_numbers)
 
 
 def _cited_items_of_section_notes(role_input: RoleInput) -> Iterator[tuple[list[str], str]]:
@@ -299,7 +304,7 @@ def choose_passages_for_numbers(
 
 def _is_distinctive_number(number: str) -> bool:
     """A decimal or a number of three or more digits rarely means two different things in one paper."""
-    digits = number.lstrip("+-")
+    digits = number_value_text(number)
     return "." in digits or len(digits) >= DISTINCTIVE_NUMBER_DIGITS
 
 
@@ -312,17 +317,16 @@ def _single_out(
     named_passage_ids: Sequence[str],
 ) -> str | None:
     """The one candidate, or the one left after narrowing by the rules in order (a rule that would leave none is
-    skipped); None while more than one is left (see the module doc, rule 1c)."""
-    if len(candidate_passage_ids) <= 1:
-        return candidate_passage_ids[0] if candidate_passage_ids else None
+    skipped); None while more than one is left (see the module doc, rule 1c). A small whole number is never backed
+    by a passage the small-number rule rejects, even when that passage is the only candidate."""
 
     def shared_words(passage_id: str) -> int:
         return sources.shared_context_words(passage_id, stated_text, numbers)
 
     remaining_passage_ids = list(candidate_passage_ids)
     if not any(_is_distinctive_number(number) for number in numbers):
-        # Several passages state a small whole number ("60"): only those the answer named, the section notes cited
-        # for it, or whose words around it agree with the statement can be meant.
+        # A small whole number ("60"), stated by one passage or several: only a passage the answer named, the section
+        # notes cited for it, or whose words around it agree with the statement can be meant.
         remaining_passage_ids = [
             passage_id
             for passage_id in remaining_passage_ids
@@ -330,8 +334,8 @@ def _single_out(
             or all(passage_id in sources.noted_passage_ids_by_number.get(number, frozenset()) for number in numbers)
             or shared_words(passage_id) > 0
         ]
-        if len(remaining_passage_ids) <= 1:
-            return remaining_passage_ids[0] if remaining_passage_ids else None
+    if len(remaining_passage_ids) <= 1:
+        return remaining_passage_ids[0] if remaining_passage_ids else None
 
     def most_shared_context(minimum_shared_words: int) -> Callable[[list[str]], list[str]]:
         def narrow(passage_ids: list[str]) -> list[str]:
@@ -463,7 +467,7 @@ def fix_statement_citations(
     sources: NumberSources,
     corrections: CorrectionLog,
 ) -> dict[str, Any]:
-    """Split joined ids, then add the passage(s) that state each uncited number. Returns a corrected copy."""
+    """Split joined ids, then add the passages that state each uncited number. Returns a corrected copy."""
     cited_passage_ids = _split_cited_entries(
         statement["supporting_passage_ids"], where, passage_text_by_id, corrections
     )
@@ -494,7 +498,7 @@ def fix_finding_citations(
     sources: NumberSources,
     corrections: CorrectionLog,
 ) -> dict[str, Any]:
-    """Split a joined passage id, move the quotation to the passage that holds it, then name the passage(s) that
+    """Split a joined passage id, move the quotation to the passage that holds it, then name the passages that
     state the claim's numbers. Returns a corrected copy; the claim, conditions and excerpt are never changed."""
     corrected = dict(finding)
     named_passage_ids: list[str] = []  # passages the answer named for this finding but that do not hold the quote
@@ -503,7 +507,7 @@ def fix_finding_citations(
         split_ids = split_joined_passage_ids(cited_passage_id, passage_text_by_id) or []
         quote_holders = _passages_holding_excerpt(corrected["excerpt"], split_ids, passage_text_by_id)
         if len(quote_holders) == 1:
-            corrections.split_passage_ids.append(f"{where}: '{cited_passage_id}' -> {quote_holders[0]}")
+            corrections.split_passage_ids.append(f"{where}: {cited_passage_id!r} -> {quote_holders[0]}")
             named_passage_ids = [passage_id for passage_id in split_ids if passage_id != quote_holders[0]]
             corrected["passage_id"] = quote_holders[0]
     if "number_passage_ids" in corrected:
@@ -544,8 +548,8 @@ def _the_passage_that_holds_the_quote(
     finding: Mapping[str, Any], passage_text_by_id: PassageTextById, sources: NumberSources
 ) -> str | None:
     """The ONE passage of the input that contains the finding's excerpt; among several, the one that also states
-    every number of the claim (owner decision, 2026-11-21: a quotation found in several passages is never moved by
-    a guess). None when that leaves no single passage."""
+    every number of the claim (a quotation found in several passages is never moved by a guess). None when that
+    leaves no single passage."""
     quote_holders = _passages_holding_excerpt(finding["excerpt"], list(passage_text_by_id), passage_text_by_id)
     if len(quote_holders) <= 1:
         return quote_holders[0] if quote_holders else None
@@ -559,7 +563,7 @@ def _the_passage_that_holds_the_quote(
 def _passages_holding_excerpt(
     excerpt: Any, passage_ids: Sequence[str], passage_text_by_id: PassageTextById
 ) -> list[str]:
-    normalized_excerpt = normalize_for_matching(str(excerpt).strip(" \"'"))
+    normalized_excerpt = normalize_excerpt_for_matching(str(excerpt))
     if not normalized_excerpt:
         return []
     return [
@@ -582,7 +586,7 @@ def _split_cited_entries(
             cited_passage_ids.append(cited_entry)
             continue
         if split_ids != [cited_entry]:
-            corrections.split_passage_ids.append(f"{where}: '{cited_entry}' -> {', '.join(split_ids)}")
+            corrections.split_passage_ids.append(f"{where}: {cited_entry!r} -> {', '.join(split_ids)}")
         cited_passage_ids += split_ids
     return list(dict.fromkeys(cited_passage_ids))
 

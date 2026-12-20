@@ -1,13 +1,21 @@
 #!/usr/sbin/nft -f
-# paperwatch egress rules. Rendered and loaded by deploy/apply_egress_rules.sh.
+# paperwatch egress rules. Rendered by deploy/render_egress_rules.sh, installed and loaded by
+# deploy/apply_egress_rules.sh.
 #
 # Matches locally generated packets by the UID that owns the socket (meta skuid) in the output hook, so only the
 # paperwatch service accounts are affected; every other account's traffic passes through untouched.
-# @MODEL_PORT@ is replaced by the llama.cpp server port when the file is rendered (default 8080).
+# The #MODEL_ENDPOINT_RULES# line is replaced by one accept rule per local model server (a loopback address and
+# port; ./setup.sh passes every local model of the settings, default 127.0.0.1:8080).
 #
-#   paperwatch-worker     (work + report)  TCP to 127.0.0.1:@MODEL_PORT@ only; all other IPv4 and IPv6 dropped.
+#   paperwatch-worker     (work + report)  TCP to the local model servers only; all other IPv4 and IPv6 dropped.
+#                                          With --allow-hosted-model-api (opt-in, see below) also DNS to the local
+#                                          stub resolver and HTTPS (443) to the Anthropic API's published inbound
+#                                          addresses. This WEAKENS the worker's isolation: prompts and paper text
+#                                          can then leave the machine. ./setup.sh passes it only with
+#                                          [privacy] allow_hosted_models = true and a role routed to a hosted model.
 #   paperwatch-collector  (collect)        DNS to the local stub resolver, then HTTPS (443) to PUBLIC addresses
-#                                          only; private, loopback, link-local, and reserved ranges dropped.
+#                                          only; private, loopback, link-local, and reserved ranges dropped, and
+#                                          the hosted model API's addresses too (the collector never calls a model).
 # Unix sockets (SQLite does not use any) are not affected by nftables.
 
 # Idempotent reload: create the table if missing, delete it, then define it fresh.
@@ -26,11 +34,36 @@ table inet paperwatch_egress {
         elements = { ::/127, ::ffff:0:0/96, 64:ff9b::/96, 100::/64, 2001:db8::/32, fc00::/7, fe80::/10, ff00::/8 }
     }
 
+    # The Anthropic API's published inbound addresses (platform.claude.com/docs/en/api/ip-addresses): the same
+    # ranges as ANTHROPIC_API_NETWORKS in src/paperwatch/security/egress_guard.py, which a test compares with these.
+    set hosted_model_api_ipv4 {
+        type ipv4_addr; flags interval
+        elements = { 160.79.104.0/23, 153.61.224.0/22 }
+    }
+    set hosted_model_api_ipv6 {
+        type ipv6_addr; flags interval
+        elements = { 2607:6bc0::/48 }
+    }
+
     chain output {
         type filter hook output priority filter; policy accept;
 
-        # ---- worker and report writer: only the local llama.cpp server ----------------------------------------
-        meta skuid "paperwatch-worker" ip daddr 127.0.0.1 tcp dport @MODEL_PORT@ accept
+        # ---- worker and report writer: only the local model servers ---------------------------------------------
+        #MODEL_ENDPOINT_RULES#
+        # Hosted model API (opt-in): the lines marked #HOSTED# stay comments unless apply_egress_rules.sh runs with
+        # --allow-hosted-model-api. Addresses: the hosted_model_api sets above.
+        # The two DNS lines let the worker account resolve ANY name through the local stub resolver, not only
+        # api.anthropic.com. A DNS query can carry data to whoever runs the name server of the queried domain, so
+        # with them only the in-process egress guard (which resolves api.anthropic.com alone, and sees only
+        # getaddrinfo) stands between the worker and that channel. To avoid it, pin the API's address instead: put
+        # one address of api.anthropic.com from the ranges below into /etc/hosts (resolve it yourself, check it
+        # again when the API's published addresses change), and delete the two #HOSTED# DNS lines from this file
+        # (the script renders the installed rules from it) before running apply_egress_rules.sh
+        # --allow-hosted-model-api.
+        #HOSTED# meta skuid "paperwatch-worker" ip daddr 127.0.0.53 udp dport 53 accept
+        #HOSTED# meta skuid "paperwatch-worker" ip daddr 127.0.0.53 tcp dport 53 accept
+        #HOSTED# meta skuid "paperwatch-worker" ip daddr @hosted_model_api_ipv4 tcp dport 443 accept
+        #HOSTED# meta skuid "paperwatch-worker" ip6 daddr @hosted_model_api_ipv6 tcp dport 443 accept
         meta skuid "paperwatch-worker" counter drop comment "paperwatch-worker: all other IPv4 and IPv6"
 
         # ---- collector: DNS via the systemd-resolved stub, then HTTPS to public addresses -----------------------
@@ -38,6 +71,8 @@ table inet paperwatch_egress {
         meta skuid "paperwatch-collector" ip daddr 127.0.0.53 tcp dport 53 accept
         meta skuid "paperwatch-collector" ip daddr @collector_forbidden_ipv4 counter drop
         meta skuid "paperwatch-collector" ip6 daddr @collector_forbidden_ipv6 counter drop
+        meta skuid "paperwatch-collector" ip daddr @hosted_model_api_ipv4 counter drop
+        meta skuid "paperwatch-collector" ip6 daddr @hosted_model_api_ipv6 counter drop
         meta skuid "paperwatch-collector" tcp dport 443 accept
         meta skuid "paperwatch-collector" counter drop comment "paperwatch-collector: anything but HTTPS"
     }

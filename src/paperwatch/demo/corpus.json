@@ -1,0 +1,1578 @@
+{
+  "topics": [
+    {
+      "topic_key": "rag-evaluation",
+      "question": "How should retrieval-augmented generation systems be evaluated when the retrieved evidence is incomplete or conflicting?",
+      "public_queries": [
+        "retrieval-augmented generation evaluation",
+        "conflicting evidence retrieval",
+        "faithfulness of generated answers"
+      ],
+      "arxiv_categories": [
+        "cs.CL",
+        "cs.IR"
+      ],
+      "seed_paper_ids": [
+        "demo-0001",
+        "demo-0002",
+        "demo-0003",
+        "demo-0004"
+      ]
+    },
+    {
+      "topic_key": "model-uncertainty",
+      "question": "How can language models estimate and communicate their own uncertainty so that users can rely on it?",
+      "public_queries": [
+        "language model calibration",
+        "uncertainty estimation language models",
+        "verbalized confidence"
+      ],
+      "arxiv_categories": [
+        "cs.CL",
+        "cs.LG"
+      ],
+      "seed_paper_ids": [
+        "demo-0019",
+        "demo-0020",
+        "demo-0021",
+        "demo-0022"
+      ]
+    },
+    {
+      "topic_key": "battery-health",
+      "question": "Which data-driven methods predict lithium-ion battery degradation early, from only the first charge cycles?",
+      "public_queries": [
+        "battery remaining useful life prediction",
+        "early cycle battery degradation",
+        "state of health estimation"
+      ],
+      "arxiv_categories": [
+        "cs.LG",
+        "eess.SY"
+      ],
+      "seed_paper_ids": [
+        "demo-0037",
+        "demo-0038",
+        "demo-0039",
+        "demo-0040"
+      ]
+    }
+  ],
+  "papers": [
+    {
+      "paper_id": "demo-0001",
+      "title": "Citation Recall and Precision for Passage-Grounded Question Answering",
+      "authors": [
+        "Haruto Gerrinstad",
+        "Noor Okonjera",
+        "Chiara Pellmarrow"
+      ],
+      "abstract": "Question answering systems that first pull passages from a document store and then write a response are usually judged by how fluent the final text sounds. We argue that this hides a more basic failure, in which the written response cites sources that do not support it or ignores sources that were available. We propose two measures, citation recall and citation precision, computed by checking each claim against the supplied passages with a natural language inference model. Across 2,400 questions drawn from encyclopedic and clinical collections, the measures agreed with annotator preferences at 0.81, whereas exact-match scores did not track preference at all. Longer context windows raised recall but reduced precision, so a single accuracy figure can mislead. Because the measures need no reference answers, they are cheap enough for routine regression testing of any pipeline that grounds its output in sources.",
+      "published_days_ago": 1340,
+      "doi": "10.5555/demo.0001",
+      "references": [],
+      "relevant_to": {
+        "rag-evaluation": 4
+      },
+      "seed": true
+    },
+    {
+      "paper_id": "demo-0002",
+      "title": "Exact Match Is Not Enough: Scoring Open-Domain Answers Against Their Sources",
+      "authors": [
+        "Lucia Hobblewren",
+        "Yara Tessaly"
+      ],
+      "abstract": "Benchmarks for open-domain question answering have long rewarded a response only when it matches a gold string, a convention that suits short factual questions but breaks down for longer answers. In this study we collected human judgments on 1,150 responses written from a mixture of web snippets and forum threads, and asked raters to decide whether each sentence was supported by the text the system had read. Gold-string matching reached a rank correlation of only 0.34 with these judgments, while a simple support check reached 0.78. We release the rating protocol and show that the support check stays stable across three annotation rounds. Our results suggest that scoring should begin from the evidence a system consulted rather than from a single reference string, and that matching tools should report support alongside correctness.",
+      "published_days_ago": 1195,
+      "doi": "10.5555/demo.0002",
+      "references": [],
+      "relevant_to": {
+        "rag-evaluation": 4
+      },
+      "seed": true
+    },
+    {
+      "paper_id": "demo-0003",
+      "title": "A Benchmark for Stale and Contradictory Sources in Document Assistants",
+      "authors": [
+        "Haruto Lindqueth",
+        "Soledad Lumberwick",
+        "Priya Wexcombe"
+      ],
+      "abstract": "Document assistants are increasingly deployed over internal wikis, policy archives and ticket histories, where two pages can give different instructions for the same task. We introduce a benchmark of 600 questions in which the gold corpus contains a deliberately stale page, a contradicting page, or both, and each question is labelled with the answer that the most recent authoritative source supports. We evaluated six assistants and found that they followed the more fluent of two conflicting passages in 58 percent of cases, even when the newer passage was ranked lower. Adding a source-date field to the prompt raised the correct choice to 71 percent but did not eliminate the failure. We discuss why plain accuracy hides these errors and recommend that evaluations report which passage each answer relied on.",
+      "published_days_ago": 1010,
+      "doi": "10.5555/demo.0003",
+      "references": [],
+      "relevant_to": {
+        "rag-evaluation": 4
+      },
+      "seed": true
+    },
+    {
+      "paper_id": "demo-0004",
+      "title": "Where the Answer Sits: Position Effects on How Supplied Context Is Used",
+      "authors": [
+        "Sigrid Ombrewick",
+        "Tomasz Heldenwray",
+        "Ayesha Marrowdale"
+      ],
+      "abstract": "When a language model is given a long block of supplied text, the location of the relevant sentence can change how often the model uses it. We varied the position of a single answer-bearing sentence across 20 slots in 1,800 prompts built from reading-comprehension passages, and measured how often the final answer agreed with that sentence. Accuracy peaked when the evidence appeared at the very start or the very end and fell by roughly a third in the middle slots, a pattern that held for models of three different sizes. Shortening the supplied text removed most of the drop. The finding matters for any evaluation that scores answers without recording where the evidence sat, because a system can look sound on a benchmark whose evidence happens to fall in favoured positions and then degrade in production.",
+      "published_days_ago": 1180,
+      "doi": "10.5555/demo.0004",
+      "references": [],
+      "relevant_to": {
+        "rag-evaluation": 4
+      },
+      "seed": true
+    },
+    {
+      "paper_id": "demo-0005",
+      "title": "Judging Whether Cited Evidence Actually Backs a Generated Response",
+      "authors": [
+        "Ayesha Hobblewren",
+        "Yara Yarrowend",
+        "Chiara Ludgrave",
+        "Nikolai Lumberwick"
+      ],
+      "abstract": "Users trust a response more when it carries citations, yet a citation is only useful if the passage it points to really supports the sentence beside it. We study a verifier that receives a generated response together with the passages it names, splits the response into atomic claims, and decides for each claim whether a named passage entails it, contradicts it, or says nothing about it. On a held-out set of 3,000 claims written against technical manuals, the verifier identified unsupported citations with an F1 of 0.86, outperforming a lexical-overlap baseline by 19 points. Errors clustered around numerical claims and negations. We argue that verdicts of this kind should accompany any answer shown to a user, and that a grounding score tells a reader more than a fluency score does.",
+      "published_days_ago": 6,
+      "doi": "10.5555/demo.0005",
+      "references": [
+        "demo-0001",
+        "demo-0004"
+      ],
+      "relevant_to": {
+        "rag-evaluation": 4
+      },
+      "seed": false,
+      "full_text_sections": [
+        {
+          "heading": "Introduction",
+          "paragraphs": [
+            "Generated responses that carry citations look more trustworthy than those that do not, but a citation only helps a reader if the passage it names really supports the sentence beside it. In practice many citations are attached by position rather than by content, so a response can display a tidy list of sources while several of its claims rest on nothing in them. Earlier work has mostly asked whether answers are fluent or correct, and has paid far less attention to whether the cited text backs each individual statement that a reader is asked to trust.",
+            "We study this gap with a verifier that receives a response and the passages it names. The verifier splits the response into atomic claims and labels each claim as entailed, contradicted or unaddressed by each named passage. Our goal is a verdict that a reader can inspect claim by claim, so that the grounding score reflects what the sources actually say rather than how polished the prose sounds, and so that a reviewer can see exactly which citation failed and why."
+          ]
+        },
+        {
+          "heading": "Method",
+          "paragraphs": [
+            "The pipeline has three steps. First, a splitter breaks the response into claims of one proposition each, resolving pronouns against the preceding sentence so that every claim can be read on its own. Second, a matcher pairs each claim with the named passages, using sentence embeddings to shortlist candidates and a cross-encoder to judge entailment. Third, a small aggregation rule marks a citation as unsupported when none of its passages entails the claim and at least one passage addresses the same entity and time period.",
+            "The verifier was trained on 12,000 claim and passage pairs written against technical manuals, with a balanced mix of entailed, contradicted and unaddressed labels. Annotators wrote each claim from a manual section and then wrote a near-miss version that changed a number, a date or a negation, so the model had to attend to details rather than to word overlap. A held-out set of 3,000 claims was reserved for evaluation and was never used during training or threshold selection."
+          ]
+        },
+        {
+          "heading": "Experiments",
+          "paragraphs": [
+            "We compared the verifier with a lexical-overlap baseline that counts shared content words between a claim and a passage, and with a variant of the verifier that sees only the claim and never the passages. Evaluation used the 3,000 held-out claims, scored for whether each citation was unsupported. Each condition was run with three random seeds, and we report the mean together with the spread across seeds so that differences of a point or two can be judged against noise.",
+            "Human checks were carried out by two annotators who disagreed on 6 percent of items. A third annotator resolved those disagreements, and the resolved labels served as the gold standard for every reported number. The threshold for flagging an unsupported citation was chosen on a separate development set of 500 claims to maximize F1, and the same threshold was then fixed for every test condition so that no variant was tuned on the test set."
+          ]
+        },
+        {
+          "heading": "Results",
+          "paragraphs": [
+            "The verifier identified unsupported citations with an F1 of 0.86, against 0.67 for the lexical baseline, a gain of 19 points. The claim-only variant reached 0.71, which shows that the passages contribute a real share of the signal rather than being decorative. Precision was 0.88 and recall 0.84, so the verifier rarely flagged well-supported citations, although it missed a few subtle cases that depended on an implied qualifier in the passage.",
+            "Errors clustered in two places. Numerical claims were misjudged in about one case in five when the number in the response differed from the passage by a small amount, and negations were often missed when they were separated from the verb by a long clause. Long passages also reduced accuracy slightly, which suggests that the window size should be tuned separately for each corpus rather than fixed once for all of them."
+          ]
+        },
+        {
+          "heading": "Limitations",
+          "paragraphs": [
+            "The study covers one domain, technical manuals written in English, and the claims were written by annotators rather than harvested from deployed systems. Real responses may mix paraphrase, hedging and implicit claims that our splitter handles poorly, and those are exactly the cases where a verifier is most needed. The verifier also assumes that the cited passages are the right ones to check, so it cannot detect a citation that should have been present but was not.",
+            "The threshold was tuned on a single development set, and a different mix of claim types may shift the optimum. Teams should therefore recalibrate the threshold on a sample of their own traffic before relying on the flags, and should report the verifier's errors alongside its scores. A flagged citation is a prompt for human review rather than proof that the response is wrong, and the flags should be presented that way to end users."
+          ]
+        }
+      ]
+    },
+    {
+      "paper_id": "demo-0006",
+      "title": "Reconciling Disagreeing Sources Inside a Grounded Answering Pipeline",
+      "authors": [
+        "Freya Pellmarrow",
+        "Bram Vandermoss"
+      ],
+      "abstract": "Grounded answering pipelines often receive two passages that report different figures for the same quantity, such as a revised budget next to an original one. We describe a reconciliation step that sits between retrieval and generation: it groups passages by the entity and time they describe, flags pairs whose values differ, and asks the generator to state which source it prefers and why. On a corpus of 900 finance and policy questions with planted disagreements, the step raised the share of answers that named the disagreement from 12 to 64 percent, and it lowered confidently wrong answers by about a third. The gains came mostly from questions about dated figures. We suggest that evaluation sets for grounded systems should contain planted disagreements as a standard stratum, since systems that ignore them can still score well on single-source questions.",
+      "published_days_ago": 24,
+      "doi": "10.5555/demo.0006",
+      "references": [
+        "demo-0003"
+      ],
+      "relevant_to": {
+        "rag-evaluation": 4
+      },
+      "seed": false,
+      "full_text_sections": [
+        {
+          "heading": "Introduction",
+          "paragraphs": [
+            "Grounded answering pipelines regularly receive two passages that disagree. A policy memo may give one budget figure, and a later revision of the same memo may give another. A system that reads only the top-ranked passage will answer confidently, and it will be wrong whenever that passage happens to be the older one. Most evaluation sets avoid this situation altogether, so the failure stays hidden inside published scores that look respectable.",
+            "We introduce a reconciliation step that sits between retrieval and generation. It groups passages by the entity and period they describe, flags pairs whose values differ, and asks the generator to name the source it prefers and to explain that choice. The aim is an answer that tells the reader a disagreement exists, rather than one that silently picks a side and presents the choice as settled fact."
+          ]
+        },
+        {
+          "heading": "Method",
+          "paragraphs": [
+            "Passages are first tagged with an entity and a time period, using a lightweight extractor that runs once per document when it is indexed. Passages that share an entity and period form a group. Within a group, the step compares numerical values and dates, and any pair that differs by more than a tolerance is flagged as a disagreement. The flags are passed to the generator as a short structured note placed above the passages in the prompt.",
+            "The generator is instructed to report each flagged disagreement, state which source it relies on, and give a one-sentence reason for the choice. The step does not alter the passages themselves and adds no extra generations, since the note travels inside the single prompt that the reader already receives. The tolerance was set on a development split so that rounding differences were ignored and only substantive changes were flagged."
+          ]
+        },
+        {
+          "heading": "Experiments",
+          "paragraphs": [
+            "We built a corpus of 900 finance and policy questions. Half of the questions were planted with a disagreement, in which a revised figure contradicted an earlier one that also appeared in the passages, and half were single-source controls with no conflict. Each question was answered with and without the reconciliation step, using the same reader model and the same retrieved passages, so that the step is the only thing that changes between the two conditions.",
+            "Two graders scored each answer for whether it named the disagreement, whether the chosen figure was correct, and whether it was confidently wrong. Grading followed a written rubric, and disagreements between graders were settled by discussion against the rubric rather than by a vote. The controls were included to check that the step did not degrade ordinary questions, which would be a serious cost for any system deployed to answer routine requests."
+          ]
+        },
+        {
+          "heading": "Results",
+          "paragraphs": [
+            "On the planted questions, the share of answers that named the disagreement rose from 12 to 64 percent. Confidently wrong answers fell by about a third over the same set. On the single-source controls, accuracy changed by less than one point in either direction, so the step did not harm ordinary questions in this corpus, although the controls were too few to detect small losses.",
+            "The gains came mostly from questions about dated figures, where the revised passage was easy to identify from its date. Questions about unnamed quantities benefited less, because the grouping step could not always tell whether two passages described the same thing. We recorded these cases separately so that the error analysis could show where the grouping, rather than the generator, was the limiting factor."
+          ]
+        },
+        {
+          "heading": "Limitations",
+          "paragraphs": [
+            "The corpus is synthetic in one important respect: disagreements were planted by editing copies of existing style documents, so they may be easier to spot than disagreements that arise naturally between sources written by different authors at different times. We do not know how often real disagreements are of the same kind, and a natural corpus would be a better test of the step.",
+            "The step depends on the extractor, which we tested only on English-language finance and policy text. Teams working in other domains should measure the grouping accuracy before relying on the flags, and should expect the gains to shrink where entities are described inconsistently across documents, since a grouping error creates a false disagreement or hides a real one. Such errors should be sampled and reviewed by hand during any pilot."
+          ]
+        }
+      ]
+    },
+    {
+      "paper_id": "demo-0007",
+      "title": "Confidence That Tracks Evidence Quality in Pipelines That Read Retrieved Text",
+      "authors": [
+        "Priya Okonjera",
+        "Rafael Hobblewren",
+        "Tariq Ibbotswell",
+        "Kenji Brightwhistle"
+      ],
+      "abstract": "A reader that consults several retrieved documents must decide how much to trust its own draft answer, and that decision should depend on how well the documents agree. We propose attaching a score to each answer that combines the spread of support across passages with the reliability of the passage sources, estimated from their age and origin. On a benchmark of 1,500 questions whose documents were sometimes discordant, the combined score separated correct from incorrect answers with an AUROC of 0.83, compared with 0.71 for the model's own token probabilities. When the score was low, the system declined to commit and listed the competing passages instead. Users in a small study preferred this behaviour to a confident single answer, although the abstentions were sometimes unnecessary.",
+      "published_days_ago": 410,
+      "doi": "10.5555/demo.0007",
+      "references": [
+        "demo-0001"
+      ],
+      "relevant_to": {
+        "rag-evaluation": 3,
+        "model-uncertainty": 2
+      },
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0008",
+      "title": "Abstention Rules for Document Assistants That Face Missing Passages",
+      "authors": [
+        "Yara Kalvenhurst",
+        "Rafael Brinkwhistle",
+        "Priya Vandermoss"
+      ],
+      "abstract": "A document assistant is often asked about a topic that its index covers only in part, and a fluent answer built from a partial set of passages can mislead as much as a wrong one. We study abstention rules that decide, before writing, whether the retrieved material is enough to answer. The rules compare the question's entities against the passages, check for the presence of a claim type that the question requires, and measure whether the passages cover each requested field. Tested on 2,000 questions over a product manual with deliberately removed sections, the best rule abstained on 88 percent of unanswerable items while keeping answerable questions answered at a rate of 93 percent. Most remaining errors involved questions that mixed a covered field with a missing one. We recommend that evaluations score abstention as its own outcome rather than counting it as a failure.",
+      "published_days_ago": 5,
+      "doi": "10.5555/demo.0008",
+      "references": [
+        "demo-0001"
+      ],
+      "relevant_to": {
+        "rag-evaluation": 3
+      },
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0009",
+      "title": "Scoring Answer Support With Entailment Models Over Multi-Document Context",
+      "authors": [
+        "Ingrid Mollinghaus",
+        "Yara Arkenmoss",
+        "Ibrahim Quillfeather",
+        "Priya Bessarine",
+        "Oluwaseun Strandavik"
+      ],
+      "abstract": "Entailment models have become a common way to check whether a summary follows from its sources, and the same idea can be applied to answers that draw on several documents. We introduce a scoring scheme that gives each answer sentence a support value from the best matching evidence window across all supplied documents, rather than from a single passage. The scheme handles answers that combine facts from different sources, which single-passage entailment misses. On three multi-document collections, the window-based score agreed with expert support labels at a rate of 0.82, compared with 0.69 for single-passage scoring, and its gains were largest for answers that synthesized two or more sources. The score is inexpensive, since windows are reused across sentences, and it can be reported next to the answer without changing the generator.",
+      "published_days_ago": 560,
+      "doi": "10.5555/demo.0009",
+      "references": [
+        "demo-0002"
+      ],
+      "relevant_to": {
+        "rag-evaluation": 4
+      },
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0010",
+      "title": "Quantifying Hallucinated Details in Long-Form Answers Built From Web Snippets",
+      "authors": [
+        "Mei Tamsorrow",
+        "Freya Quillfeather"
+      ],
+      "abstract": "Long answers assembled from web snippets tend to add details that appear in none of the snippets, and measuring this drift is central to the faithfulness of generated answers. We annotated 700 long responses sentence by sentence, marking each detail as copied, paraphrased, merged or invented. Invented details made up 9 percent of sentences overall but 22 percent of the sentences that carried dates or prices. A detector trained on these labels flagged invented sentences with a precision of 0.74 and a recall of 0.61. We discuss why snippet-level grounding misses merged details that are individually supported but jointly false, and we propose reporting the three categories separately so that a single hallucination rate does not hide the differences.",
+      "published_days_ago": 780,
+      "doi": "10.5555/demo.0010",
+      "references": [
+        "demo-0001"
+      ],
+      "relevant_to": {
+        "rag-evaluation": 3
+      },
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0011",
+      "title": "Benchmarking Multi-Hop Reasoning When the Corpus Contradicts Itself",
+      "authors": [
+        "Noor Quorrimond",
+        "Soledad Strandavik",
+        "Thandi Mollinghaus",
+        "Bram Tamsorrow",
+        "Kwame Kalvenhurst"
+      ],
+      "abstract": "Multi-hop questions require a system to chain two or three facts, and the chain becomes fragile when one of the facts is contradicted elsewhere in the corpus. We built a synthetic benchmark in which each hop has a supporting page and, for half the questions, a second page that reverses the fact. A system is scored on whether its final answer follows the chain that is currently valid. Across eight systems, accuracy on the uncontradicted set averaged 74 percent, but it fell to 39 percent once contradictions were added, and the largest losses came at the second hop. Systems rarely signalled that a conflict existed. The benchmark and generation scripts are released, along with a checklist for reporting conflict-sensitive scores in future reasoning studies.",
+      "published_days_ago": 610,
+      "doi": "10.5555/demo.0011",
+      "references": [
+        "demo-0003"
+      ],
+      "relevant_to": {
+        "rag-evaluation": 3
+      },
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0012",
+      "title": "Calibrated Abstention When Retrieved Documents Disagree",
+      "authors": [
+        "Ibrahim Ombrewick",
+        "Elif Quillfeather",
+        "Arjun Lindqueth",
+        "Yara Heldenwray",
+        "Priya Pellmarrow"
+      ],
+      "abstract": "When the documents a system retrieves give conflicting values, a calibrated decision to abstain can protect users better than a forced choice. We train a small probe on the hidden states of a reader model to predict whether its own answer will match the majority of sources, and we use that prediction as the abstention signal. On 1,200 questions with planted disagreement, the probe-based policy reduced confidently wrong answers from 31 to 14 percent while leaving the answer rate on agreeing questions nearly unchanged. Calibration error on the answered subset fell by 40 percent. The probe is cheap and requires no extra generations, but it was less reliable on questions where the disagreement concerned dates. We discuss how abstention should be scored in evaluations of grounded systems.",
+      "published_days_ago": 288,
+      "doi": "10.5555/demo.0012",
+      "references": [
+        "demo-0003"
+      ],
+      "relevant_to": {
+        "rag-evaluation": 3,
+        "model-uncertainty": 2
+      },
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0013",
+      "title": "A Field Survey of Evaluation Habits in Retrieval-Augmented Generation Work",
+      "authors": [
+        "Sigrid Mollinghaus",
+        "Elif Ferrowby",
+        "Thandi Tessaly",
+        "Chiara Ludgrave"
+      ],
+      "abstract": "We surveyed 140 papers published on retrieval-augmented generation evaluation over the last four years and grouped their practices into five families: reference matching, model-based judging, human rating, end-to-end task success, and component-level probes. The survey finds that most papers still report a single headline score and that few describe how their evaluation set was built. Papers that examined faithfulness of generated answers were rarer than those that examined fluency, and only a handful considered sources that disagree. We summarize the trade-offs of each family and offer a short checklist for authors. The survey is intended as orientation for newcomers, not as a ranking of methods, and it omits industry reports that were not published in full.",
+      "published_days_ago": 18,
+      "doi": "10.5555/demo.0013",
+      "references": [
+        "demo-0001",
+        "demo-0002"
+      ],
+      "relevant_to": {
+        "rag-evaluation": 2
+      },
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0014",
+      "title": "Speeding Up Passage Lookup for Reranking Pipelines",
+      "authors": [
+        "Ingrid Gerrinstad",
+        "Nikolai Ludgrave"
+      ],
+      "abstract": "Rerankers are expensive to run over long candidate lists, so most deployed systems first narrow the pool with a fast lookup stage. We compare three index layouts for that stage on a corpus of 8 million passages and report latency, recall at the cutoff and memory use. A layout based on clustered residual codes cut median lookup time by 46 percent at a recall cost of 1.1 points. The work does not address whether the narrowed pool contains disagreeing passages, a question that matters for conflicting evidence retrieval but lies outside the scope of this study. We release index build scripts and a benchmark harness. The findings are most relevant to teams that serve many concurrent users on modest hardware.",
+      "published_days_ago": 4,
+      "doi": "10.5555/demo.0014",
+      "references": [],
+      "relevant_to": {
+        "rag-evaluation": 1
+      },
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0015",
+      "title": "Prompt Templates That Ask Models to Quote Their Sources",
+      "authors": [
+        "Amara Vandermoss",
+        "Arjun Tessaly",
+        "Ayesha Lumberwick"
+      ],
+      "abstract": "Prompt design is one of the cheapest levers for shaping how a reader uses its sources. We compare four templates that differ in whether they ask the model to quote a supporting span before answering, to list the passages it did not use, or to answer only from quotations. Across three open models and 900 questions, quote-first templates raised the share of answers with a verifiable span from 58 to 84 percent, but they lengthened outputs and sometimes produced quotations that were accurate yet irrelevant. The templates were not designed to improve faithfulness of generated answers as a whole, and we did not measure that directly. We think the approach is a useful building block, particularly when combined with an external verifier, but it should not be presented as a complete fix.",
+      "published_days_ago": 300,
+      "doi": "10.5555/demo.0015",
+      "references": [
+        "demo-0004"
+      ],
+      "relevant_to": {
+        "rag-evaluation": 2
+      },
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0016",
+      "title": "Synthetic Question Generation for Testing Document Assistants",
+      "authors": [
+        "Freya Quorrimond",
+        "Sigrid Quillfeather",
+        "Mei Fathomlea",
+        "Hana Mollinghaus"
+      ],
+      "abstract": "Building a test set for a document assistant by hand is slow, so many teams generate questions from their own documents with a language model. We examine how well such generated questions cover the corpus, how often they can be answered from a single passage, and whether they resemble the questions real users ask. In a study of four corpora we found that generated questions clustered around headings and rarely required two passages, which made them weak tests of retrieval-augmented generation evaluation. Filtering by answer diversity helped only modestly. We propose a short audit that teams can run before trusting a generated set, and we list the cases where a hand-written set is still needed.",
+      "published_days_ago": 2,
+      "doi": "10.5555/demo.0016",
+      "references": [
+        "demo-0002"
+      ],
+      "relevant_to": {
+        "rag-evaluation": 1
+      },
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0017",
+      "title": "Latency Budgets in Production Question Answering Services",
+      "authors": [
+        "Chiara Brinkwhistle",
+        "Sigrid Ibbotswell",
+        "Yara Arkenmoss",
+        "Oluwaseun Pellmarrow",
+        "Bram Brightwhistle"
+      ],
+      "abstract": "Production question answering has to meet latency targets that are often stricter than those assumed in research papers. We collected timing traces from three services over one quarter and split each request into retrieval, reading, verification and rendering stages. Verification was the smallest stage in time but the one most often skipped under load, which suggests that quality checks are the first casualty of a tight budget. Caching the retrieval stage removed about half of the median delay, and batching the reader added little. The study does not measure answer quality directly. We include it because teams that tune evaluation pipelines often ignore serving constraints, and those constraints shape which checks are feasible.",
+      "published_days_ago": 730,
+      "doi": "10.5555/demo.0017",
+      "references": [],
+      "relevant_to": {
+        "rag-evaluation": 1
+      },
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0018",
+      "title": "Uncertainty Scores as a Filter for Retrieved Context Use",
+      "authors": [
+        "Tomasz Bessarine",
+        "Elif Ondrachek",
+        "Kwame Kalvenhurst"
+      ],
+      "abstract": "A reader given retrieved context should use that context only when it is reliable, and an uncertainty score can serve as the filter. We compare token-level entropy, sampled disagreement and a learned confidence head as gates on context use, measuring how often each gate admitted a passage that later proved misleading. The learned head admitted fewer misleading passages, at the cost of rejecting 12 percent of helpful ones. The results depend on how well the scores were calibrated, which varied across the three models tested. Uncertainty estimation for language models is treated here as a means to an end rather than a goal, and the study focuses on the downstream effect on answers that draw on contested documents.",
+      "published_days_ago": 52,
+      "doi": "10.5555/demo.0018",
+      "references": [
+        "demo-0004"
+      ],
+      "relevant_to": {
+        "rag-evaluation": 2,
+        "model-uncertainty": 3
+      },
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0019",
+      "title": "Probability Scores From Token Logits Do Not Track Factual Accuracy",
+      "authors": [
+        "Chiara Strandavik",
+        "Sven Brightwhistle"
+      ],
+      "abstract": "Language models assign a probability to every token they emit, and it is tempting to read the probability of an answer as a measure of how likely that answer is to be true. We test this reading on twelve benchmark collections of short factual questions, comparing the sequence probability of each answer with its correctness across models ranging from 124 million to 13 billion parameters. Probabilities were informative for ranking answers within a question but poorly matched to accuracy across questions: a probability of 0.9 corresponded to a correct answer only 63 percent of the time. Larger models were better calibrated on average yet remained overconfident on rare entities. We conclude that raw token probabilities are a useful ranking signal but should not be presented to users as the chance that a statement is true.",
+      "published_days_ago": 1290,
+      "doi": "10.5555/demo.0019",
+      "references": [],
+      "relevant_to": {
+        "model-uncertainty": 4
+      },
+      "seed": true
+    },
+    {
+      "paper_id": "demo-0020",
+      "title": "Reliability Diagrams for Answer Scores in Question Answering Models",
+      "authors": [
+        "Ibrahim Mollinghaus",
+        "Elif Ferrowby",
+        "Tariq Brightwhistle"
+      ],
+      "abstract": "A model whose stated confidence matches its observed accuracy is considered well behaved, yet this property is seldom checked for systems that answer questions. We adapt reliability diagrams and expected error measures to open question answering, binning answers by their reported score and comparing each bin with the fraction that a grader marks correct. Applied to five models on three datasets, the diagrams revealed a consistent pattern: scores were compressed into the upper range, so that answers reported at 0.95 were right only about 70 percent of the time. Simple temperature rescaling narrowed the gap but did not fix the ordering across domains. We recommend publishing the diagrams alongside accuracy, since a summary error number hides which score bands are misleading.",
+      "published_days_ago": 1100,
+      "doi": "10.5555/demo.0020",
+      "references": [],
+      "relevant_to": {
+        "model-uncertainty": 4
+      },
+      "seed": true
+    },
+    {
+      "paper_id": "demo-0021",
+      "title": "Bayesian Ensembles for Estimating Predictive Uncertainty in Deep Networks",
+      "authors": [
+        "Mei Caldermoor",
+        "Nikolai Heldenwray",
+        "Tariq Hobblewren"
+      ],
+      "abstract": "Deep networks are usually trained to produce a single point prediction, which leaves their users without any sense of how much the output could change under a different random seed or a slightly different training sample. We study ensembles of networks trained with stochastic gradient Langevin dynamics, which approximate a posterior over weights and yield a spread of predictions for each input. On image and tabular benchmarks, the spread separated correct from incorrect predictions with a rank correlation of 0.6, and the ensemble improved the log-likelihood of held-out labels by 0.11 nats over a deterministic baseline. The cost is about eight times the training compute of a single model, but the method needs no change to the architecture. The results suggest that posterior spread is a useful complement to point accuracy for decisions that carry risk.",
+      "published_days_ago": 1385,
+      "doi": "10.5555/demo.0021",
+      "references": [],
+      "relevant_to": {
+        "model-uncertainty": 4
+      },
+      "seed": true
+    },
+    {
+      "paper_id": "demo-0022",
+      "title": "Asking Models to State Their Confidence in Words",
+      "authors": [
+        "Hana Quorrimond",
+        "Amara Tessaly",
+        "Ingrid Brinkwhistle"
+      ],
+      "abstract": "Numeric probabilities are only one way a model can tell a user how sure it is. Another is to ask the model to say, in plain words, whether it is certain, likely, or guessing. We ran a study in which eight chat models were prompted to attach a confidence phrase to each answer on 2,000 trivia and medical questions, and we scored those phrases against the eventual correctness of each answer. The phrases ranked answers usefully, with certain answers correct about 91 percent of the time and guesses correct about 38 percent. Models rarely used the lowest band even when they were wrong, and the wording shifted across prompt variants. We discuss how to evaluate stated confidence and suggest that the wording be standardized before it reaches users.",
+      "published_days_ago": 760,
+      "doi": "10.5555/demo.0022",
+      "references": [],
+      "relevant_to": {
+        "model-uncertainty": 4
+      },
+      "seed": true
+    },
+    {
+      "paper_id": "demo-0023",
+      "title": "Honest Confidence Under Missing Context: Scores That Admit What They Do Not Know",
+      "authors": [
+        "Sven Tamsorrow",
+        "Jamal Caldermoor",
+        "Lucia Fathomlea",
+        "Amara Ombrewick"
+      ],
+      "abstract": "Questions that arrive without the context needed to answer them should receive lower confidence, yet many systems score every answer on the same scale regardless of what they were given. We introduce a confidence head that conditions on a measure of how much relevant information the prompt contains, trained so that its scores shrink when the context is thin. On 4,000 questions in which half the supporting facts were withheld, the head reduced confident errors by 43 percent relative to the model's own token probabilities, and its scores kept their ranking when the withheld facts were restored. The approach adds a small layer and no additional sampling. We believe tying confidence to available evidence is more useful than fixing one calibration procedure for all inputs, and we give guidance on choosing the context measure.",
+      "published_days_ago": 205,
+      "doi": "10.5555/demo.0023",
+      "references": [
+        "demo-0019",
+        "demo-0022"
+      ],
+      "relevant_to": {
+        "model-uncertainty": 4
+      },
+      "seed": false,
+      "full_text_sections": [
+        {
+          "heading": "Introduction",
+          "paragraphs": [
+            "A system asked a question it cannot answer from the material it has been given should say so, but most systems attach a confidence to every reply on the same scale. The score that comes out of the model is shaped by its fluency and by how often similar wording appeared in training, and it does not register whether the prompt contained the facts that the answer depends on. The result is a confident answer to a question that could not be answered from the evidence on hand.",
+            "We argue that confidence should be tied to the evidence available at answer time. We introduce a confidence head that reads a summary of how much relevant information the prompt contains, and learns to shrink its scores when that information is thin. The head is intended to complement the model's own token probabilities rather than replace them, so that a deployment can keep its existing answers while gaining a more honest score attached to each one."
+          ]
+        },
+        {
+          "heading": "Method",
+          "paragraphs": [
+            "The context measure is a scalar computed from the prompt before generation begins. It combines the number of entities in the question that also appear in the supplied text with a coverage estimate for the claim types the question asks for. The measure is cheap to compute and does not depend on the answer, which avoids any circularity in which a confident answer makes its own context look complete.",
+            "The confidence head is a two-layer network that takes the context measure, the pooled final hidden state and the token probability of the chosen answer. It is trained with a loss that penalizes high scores on wrong answers, with a stronger penalty when the context measure is low, so that scores are pushed down in exactly the places where the evidence is weak."
+          ]
+        },
+        {
+          "heading": "Experiments",
+          "paragraphs": [
+            "We built 4,000 questions over three collections. For each question we prepared a complete prompt and a second version in which half of the supporting facts had been removed. Models were tested without any change to their weights, and the head was trained on a separate split of 2,500 questions drawn from the same three collections, so that no test question was seen during training.",
+            "Baselines included the model's raw token probability, a temperature-scaled version of that probability, and a self-reported confidence prompt. Each condition was evaluated on the same questions, and the results were averaged over three training seeds for the head, so that differences between methods are not driven by one lucky initialization or one favourable split of the data. Results are reported as means with the spread across seeds, and no baseline was tuned on the test questions."
+          ]
+        },
+        {
+          "heading": "Results",
+          "paragraphs": [
+            "On the questions with withheld facts, the head reduced confident errors by 43 percent relative to the model's own token probabilities. Scores from the head fell sharply on withheld-fact questions, while the raw probabilities barely changed between the complete and withheld prompts, which is the pattern one would expect if the probabilities ignore what the prompt contains. The head's own scores moved in the same direction on every collection we tested.",
+            "When the withheld facts were restored, the head's scores returned to their original ordering, with a rank correlation of 0.91 between the two conditions. The ranking of answers within a question was preserved in both cases, which suggests that the head is responding to evidence rather than to surface features of the prompt such as length or phrasing. We also checked that prompt length alone did not predict the score."
+          ]
+        },
+        {
+          "heading": "Limitations",
+          "paragraphs": [
+            "The context measure is a heuristic, and it works best when the questions are factual and the supporting facts can be matched to entities named in the question. Open-ended questions, where no single fact is decisive, are not well served by it, and we did not test them. A measure built for a different kind of question would need its own validation before it could be trusted.",
+            "The head was trained on data from three collections, and the amount of shrinkage was tuned on one of them. Teams that adopt the approach should check that the head does not become overly cautious on their own traffic, since a thin context measure can also arise when the material is simply concise rather than incomplete, and in that case the lower score would be a false signal."
+          ]
+        }
+      ]
+    },
+    {
+      "paper_id": "demo-0024",
+      "title": "Aligning Stated Confidence With Observed Accuracy in Instruction-Tuned Models",
+      "authors": [
+        "Jamal Arkenmoss",
+        "Haruto Okonjera",
+        "Oluwaseun Brinkwhistle",
+        "Mateo Gerrinstad",
+        "Elif Marrowdale"
+      ],
+      "abstract": "Instruction-tuned models often describe their certainty in fluent sentences that sound precise but bear little relation to how often they are right. We study whether a short fine-tuning stage can align these descriptions with observed accuracy. Training pairs were built from the model's own answers, labelled by whether a grader accepted them, and paired with certainty statements that matched the empirical hit rate of each answer band on a held-out set. After alignment, the gap between stated and observed accuracy dropped from 17 to 5 points on new domains, and the statements kept most of their ranking quality. The method needs only a few thousand labelled answers. We caution that alignment on one domain can make the statements sound confident elsewhere, and recommend testing transfer before deployment.",
+      "published_days_ago": 6,
+      "doi": "10.5555/demo.0024",
+      "references": [
+        "demo-0019",
+        "demo-0022"
+      ],
+      "relevant_to": {
+        "model-uncertainty": 4
+      },
+      "seed": false,
+      "full_text_sections": [
+        {
+          "heading": "Introduction",
+          "paragraphs": [
+            "Instruction-tuned models frequently describe their certainty in words. A reply may say that it is certain, that it is likely, or that the model is not sure, and users take these phrases at face value. The difficulty is that the phrases are produced by the same fluent process that produces the answer, so they can sound precise while bearing little relation to how often the answer turns out to be right when a grader checks it.",
+            "This paper asks whether a short fine-tuning stage can bring those descriptions into line with observed accuracy. We do not change the answers themselves. We change only the certainty statements that accompany them, so that a statement claiming a given level of confidence corresponds to the rate at which answers of that kind are accepted by a grader on material the model did not see during alignment."
+          ]
+        },
+        {
+          "heading": "Method",
+          "paragraphs": [
+            "We sampled answers from the model on a set of training questions and asked a grader to accept or reject each one. Answers were then grouped into bands according to how many of the sampled answers agreed with them, and each band received an empirical hit rate from the grader's decisions. The band's hit rate was rendered as a certainty statement drawn from a fixed set of phrases ordered by strength.",
+            "The model was fine-tuned on pairs of answers and matching statements. Phrases were chosen so that their stated level tracked the band's hit rate on a held-out split, which prevented the model from learning to sound confident in general. The stage used a low learning rate and stopped early once accuracy on the held-out split stopped improving, so that the model did not overfit the phrasing to the training domain."
+          ]
+        },
+        {
+          "heading": "Experiments",
+          "paragraphs": [
+            "We tested alignment on the model's home domain and on three new domains: legal summaries, product support and travel questions. For each domain we measured the gap between stated and observed accuracy, and we measured the ranking quality of the statements within each question, asking whether more certain statements were attached to answers that were more often right. The same protocol was applied to every domain so that the comparison stayed fair.",
+            "The method used a few thousand labelled answers for training and a separate held-out set for choosing the stopping point. Baseline models were the same instruction-tuned model without alignment and a version given a fixed instruction to be cautious in its wording. Each comparison was repeated with three random seeds, and the spread across seeds is reported alongside the means."
+          ]
+        },
+        {
+          "heading": "Results",
+          "paragraphs": [
+            "On the new domains the gap between stated and observed accuracy fell from 17 points to 5 points. Ranking quality stayed close to that of the unaligned model, with the statements still ordering answers in the expected direction in most cases, which indicates that the alignment changed the level of the statements more than their relative meaning. This matters because users compare statements across answers as well as reading each one alone.",
+            "The fixed cautious instruction reduced the gap on the home domain but made the statements vague on the new domains, where many answers were hedged without being any less accurate. The aligned model kept its statements specific, and its gains transferred better to unfamiliar material, though not perfectly, since the gap on the least similar domain remained larger than on the home domain."
+          ]
+        },
+        {
+          "heading": "Limitations",
+          "paragraphs": [
+            "Alignment was measured against a grader's acceptance decisions, which are themselves imperfect. Where the grader was lenient, the statements may have been tuned to a generous standard, and this would be invisible in our measurements because the same grader defined the target. An independent check on a subset of answers would be needed to rule this out. Such a check is cheap relative to the cost of a miscalibrated interface.",
+            "Because the training data came from one domain, the statements can sound confident elsewhere even when they should not. We recommend testing transfer on a sample from each deployment domain before the statements are shown to users, and monitoring the gap after release, since the gap can drift as the user population and the question mix change over time. A simple dashboard of the gap per domain is usually enough."
+          ]
+        }
+      ]
+    },
+    {
+      "paper_id": "demo-0025",
+      "title": "Stated Certainty for Assistants Reading Documents That Disagree",
+      "authors": [
+        "Bram Lumberwick",
+        "Thandi Mollinghaus",
+        "Jamal Caldermoor",
+        "Amara Ludgrave",
+        "Mateo Heldenwray"
+      ],
+      "abstract": "An assistant that reads several documents may find that they disagree, and the certainty it reports should reflect that disagreement rather than the confidence of its drafting. We propose a reporting format in which the model states a certainty level together with the share of its sources that support the chosen answer, and we measure whether users calibrate their trust when given both. In a controlled study with 320 participants reading answers drawn from disagreeing sources, the two-part format reduced over-trust in wrong answers by 26 percent compared with a single certainty label. The format added little reading time. Scores for the certainty level alone still drifted when sources were weighted unevenly, so the proposal is best read as a presentation layer over a sound underlying estimate.",
+      "published_days_ago": 150,
+      "doi": "10.5555/demo.0025",
+      "references": [
+        "demo-0020"
+      ],
+      "relevant_to": {
+        "model-uncertainty": 4,
+        "rag-evaluation": 2
+      },
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0026",
+      "title": "Disagreement Among Sampled Answers as a Signal of Uncertainty",
+      "authors": [
+        "Elif Wexcombe",
+        "Mateo Ibbotswell",
+        "Mei Vandermoss"
+      ],
+      "abstract": "Sampling several answers to the same question is a cheap way to see whether a model is settled. We look at how often the sampled answers disagree, after normalizing paraphrases, and use the disagreement rate as an estimate of how uncertain the model is. Across six open-ended tasks, disagreement predicted error with an AUROC of 0.79, close to the value obtained from a trained probe and above that of the top-token probability. The method costs eight to twelve extra generations per query and fails when the model is consistently wrong, which happens on questions built around a common misconception. We report where the signal is strong and where it misleads, and we suggest pairing it with a check on the answers themselves.",
+      "published_days_ago": 2,
+      "doi": "10.5555/demo.0026",
+      "references": [
+        "demo-0021"
+      ],
+      "relevant_to": {
+        "model-uncertainty": 3
+      },
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0027",
+      "title": "Self-Consistency Checks for Judging How Reliable a Generated Output Is",
+      "authors": [
+        "Nikolai Okonjera",
+        "Ibrahim Pellmarrow",
+        "Sigrid Hobblewren",
+        "Mateo Ibbotswell",
+        "Lucia Bessarine"
+      ],
+      "abstract": "Reliability checks for generated text often ask whether an output agrees with itself when it is regenerated under small changes to the prompt. We formalize this idea as a consistency score, computed over paraphrased prompts and reordered options, and test whether it tracks errors in a code and reasoning benchmark. The consistency score separated correct from wrong outputs with an AUROC of 0.74 for reasoning and 0.68 for code. It was most useful for multiple-choice items, where a reversal of options exposed brittle answers. The check doubles inference cost and cannot detect errors that are reproduced across every variant. We argue that consistency should be one signal among several, reported together with the cost it imposes.",
+      "published_days_ago": 610,
+      "doi": "10.5555/demo.0027",
+      "references": [
+        "demo-0021"
+      ],
+      "relevant_to": {
+        "model-uncertainty": 3
+      },
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0028",
+      "title": "Token Probability Calibration Under Distribution Shift",
+      "authors": [
+        "Ayesha Ibbotswell",
+        "Priya Wexcombe"
+      ],
+      "abstract": "When the inputs to a classifier move away from its training distribution, probabilities fitted on the original data can become badly miscalibrated. We study post-hoc recalibration methods, including histogram binning, isotonic regression and temperature scaling, applied to the token probabilities of text classifiers as the domain changes. Across five shifts in product reviews, clinical notes and forum posts, temperature scaling reduced expected calibration error by about half on average, while isotonic regression overfit when the adaptation set was small. The best method depended on how much labelled data the target domain offered, which argues against a single default. We release code for the three methods and a table of shift-specific recommendations.",
+      "published_days_ago": 12,
+      "doi": "10.5555/demo.0028",
+      "references": [
+        "demo-0020"
+      ],
+      "relevant_to": {
+        "model-uncertainty": 3
+      },
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0029",
+      "title": "Reporting Uncertainty to Clinicians Who Read Model Outputs",
+      "authors": [
+        "Yara Mollinghaus",
+        "Ingrid Wexcombe"
+      ],
+      "abstract": "Clinicians reading an automated summary want to know which statements the system is sure of and which it is guessing about, but most interfaces show the output with no marking at all. We designed three presentations of model uncertainty for discharge summaries, varying the use of colour, inline hedges and a separate panel, and tested them with 48 physicians reading 30 cases. Inline hedges produced the most accurate judgments about which statements to check, while the panel was rated most useful but was ignored when time was short. Physicians preferred that uncertainty be shown per claim rather than per summary. We discuss the design trade-offs and the risk that hedges are read as hedges on everything.",
+      "published_days_ago": 44,
+      "doi": "10.5555/demo.0029",
+      "references": [
+        "demo-0022"
+      ],
+      "relevant_to": {
+        "model-uncertainty": 3
+      },
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0030",
+      "title": "Verbalized Confidence Versus Logit Scores in Dialogue Systems",
+      "authors": [
+        "Ingrid Kalvenhurst",
+        "Amara Pellmarrow",
+        "Tariq Vandermoss",
+        "Jamal Ombrewick"
+      ],
+      "abstract": "Dialogue systems can express doubt either through their wording or through the scores attached to their tokens, and it is not obvious which channel is more reliable. We compared verbalized confidence, in which the model says how sure it is, against logit-based scores on 3,000 dialogue turns drawn from customer support and tutoring logs. Verbalized confidence ranked answers about as well as logit scores, but it was more stable across paraphrased prompts and more often matched the grader's view on partial answers. Logit scores were better at catching outright fabrication. Combining the two gave the best separation, with an AUROC of 0.87. The study suggests the two channels catch different failures and should be reported together rather than chosen between.",
+      "published_days_ago": 58,
+      "doi": "10.5555/demo.0030",
+      "references": [
+        "demo-0022"
+      ],
+      "relevant_to": {
+        "model-uncertainty": 3
+      },
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0031",
+      "title": "Language Model Calibration Techniques Reviewed for Practitioners",
+      "authors": [
+        "Freya Gerrinstad",
+        "Tomasz Ombrewick"
+      ],
+      "abstract": "Language model calibration has grown from a niche concern into a standard item on evaluation checklists, and practitioners now face a long list of options. This review groups the main approaches into post-hoc rescaling, training-time regularization, ensembling and prompting, and summarizes the conditions under which each has been reported to work. Most published comparisons use accuracy-matched sets, and few report performance under distribution shift, which limits their usefulness for deployment. The review also discusses metrics, including expected calibration error and its known sensitivity to binning, and it ends with a short list of open questions. It is intended as a map for engineers who need to choose a method rather than as an argument for any one of them.",
+      "published_days_ago": 180,
+      "doi": "10.5555/demo.0031",
+      "references": [
+        "demo-0019",
+        "demo-0020"
+      ],
+      "relevant_to": {
+        "model-uncertainty": 2
+      },
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0032",
+      "title": "Dropout-Based Variance Estimates in Transformer Classifiers",
+      "authors": [
+        "Thandi Marrowdale",
+        "Mateo Caldermoor"
+      ],
+      "abstract": "Keeping dropout active at inference time produces a spread of outputs that is often used as a crude estimate of model variance. We examine how well this Monte Carlo dropout signal reflects uncertainty in transformer classifiers trained on sentiment, topic and intent data, and whether it adds information beyond the softmax output. The variance estimate was correlated with error on two of three tasks, but the correlation was weak on the intent set, where most errors came from label noise rather than from model uncertainty. The method is a common baseline in uncertainty estimation for language models and is cheap to add. Our results show that it measures something different from confidence in the answer, and that the two should not be conflated in reports.",
+      "published_days_ago": 5,
+      "doi": "10.5555/demo.0032",
+      "references": [
+        "demo-0021"
+      ],
+      "relevant_to": {
+        "model-uncertainty": 1
+      },
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0033",
+      "title": "Confidence Hedging in Chat Models That Read Search Results",
+      "authors": [
+        "Tariq Hobblewren",
+        "Hana Pellmarrow",
+        "Jamal Heldenwray"
+      ],
+      "abstract": "Chat models that answer from search results often hedge their statements with phrases such as probably or according to one page, and the hedges are meant to signal how much weight a reader should give the answer. We measured how well hedging tracks support in the results, using 1,100 answers graded against the pages they cited. Hedged answers were more often unsupported than unhedged ones, but the difference was small, and many hedges appeared on answers that were fully supported. Verbalized confidence in this setting carried some information, though not enough to replace a source check. Conflicting pages produced hedges more reliably than they produced wrong answers, which is a helpful property for users who read the hedges carefully.",
+      "published_days_ago": 540,
+      "doi": "10.5555/demo.0033",
+      "references": [
+        "demo-0022"
+      ],
+      "relevant_to": {
+        "model-uncertainty": 2,
+        "rag-evaluation": 1
+      },
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0034",
+      "title": "Out-of-Distribution Detection Benchmarks for Text Classifiers",
+      "authors": [
+        "Haruto Ferrowby",
+        "Amara Quillfeather",
+        "Jamal Ombrewick",
+        "Hana Lindqueth"
+      ],
+      "abstract": "Detecting inputs that a text classifier was not trained to handle is a neighbouring problem to uncertainty estimation, and it has its own set of benchmarks. We assemble a suite of eight out-of-distribution tests built from news, reviews and scientific abstracts and evaluate six detection scores, including maximum softmax probability and energy-based scores. No score dominated across the suite; energy scores did best on near-domain shifts and were no better than chance on far-domain shifts in two cases. We discuss why benchmark construction choices, such as the source of negatives, shape rankings more than the choice of scoring method does, and we release the splits.",
+      "published_days_ago": 690,
+      "doi": "10.5555/demo.0034",
+      "references": [],
+      "relevant_to": {
+        "model-uncertainty": 1
+      },
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0035",
+      "title": "Conformal Prediction Sets for Structured Language Outputs",
+      "authors": [
+        "Bram Mollinghaus",
+        "Priya Marrowdale",
+        "Ayesha Caldermoor",
+        "Dmitri Fathomlea"
+      ],
+      "abstract": "Conformal prediction offers a route to coverage guarantees for prediction sets, and it has recently been applied to outputs from language models that must select among labelled options. We adapt split conformal prediction to multi-token outputs, scoring each complete candidate by its probability, and measure set size and coverage on extraction and classification tasks. Coverage held at the target level, but sets grew large on open-ended items, and the guarantee assumes exchangeable data that deployed systems rarely see. The approach is principled but does not by itself say how confident a model is in the single answer it would give. We see it as a complement to calibration work and report settings in which it is most useful.",
+      "published_days_ago": 300,
+      "doi": "10.5555/demo.0035",
+      "references": [
+        "demo-0021"
+      ],
+      "relevant_to": {
+        "model-uncertainty": 2
+      },
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0036",
+      "title": "Human Ratings of Model Hedging Language in Customer Chats",
+      "authors": [
+        "Kenji Lumberwick",
+        "Amara Sundaryk",
+        "Chiara Caldermoor",
+        "Thandi Ferrowby"
+      ],
+      "abstract": "Customers who chat with a support assistant form judgments about how far to trust it, partly from the hedging language it uses. We collected ratings from 600 participants who read chat transcripts in which the assistant varied its hedges, and asked how much confidence they would place in each reply and whether they would act on it. Heavy hedging lowered willingness to act even when the answer was right, while light hedging on wrong answers did little harm. The ratings suggest that hedging is read as a tone signal more than as a probability, and that teams should test wording with real customers. The study used a single product domain and a single rating scale, so the effect sizes should be treated as indicative rather than general.",
+      "published_days_ago": 0,
+      "doi": "10.5555/demo.0036",
+      "references": [],
+      "relevant_to": {
+        "model-uncertainty": 1
+      },
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0037",
+      "title": "Early Prediction of Cycle Life From Charge Curves",
+      "authors": [
+        "Thandi Arkenmoss",
+        "Ingrid Hobblewren"
+      ],
+      "abstract": "Lithium-ion cells are commonly tested for hundreds of cycles before their life is known, which makes manufacturing feedback slow. We ask whether the shape of the first charging curves carries enough information to predict total cycle life. Using 124 commercial cells cycled to failure, we extracted voltage-curve features from the first ten cycles and fed them to a regularized linear model and a boosted-tree ensemble. The best model predicted log cycle life with a mean absolute error of 0.09 decades, which corresponds to a typical error of about 18 percent on the original scale. Predictions made after ten cycles outperformed those made from capacity alone by a wide margin. The results suggest that screening can begin long before a cell has aged visibly, which would shorten development cycles considerably.",
+      "published_days_ago": 1260,
+      "doi": "10.5555/demo.0037",
+      "references": [],
+      "relevant_to": {
+        "battery-health": 4
+      },
+      "seed": true
+    },
+    {
+      "paper_id": "demo-0038",
+      "title": "Capacity Fade Modeling With Gaussian Processes",
+      "authors": [
+        "Mei Lindqueth",
+        "Bram Brinkwhistle",
+        "Ayesha Quorrimond",
+        "Tomasz Vandermoss",
+        "Lucia Wexcombe"
+      ],
+      "abstract": "Capacity fade is the most common way lithium cells lose usefulness, and a model that describes it probabilistically is valuable for warranty planning. We fit Gaussian process regressions to capacity measurements from 60 cells cycled at three temperatures, using kernels that separate a slow calendar trend from a faster cycling term. The model captured held-out fade curves with a coverage of 92 percent for its 90 percent intervals, and its uncertainty widened sensibly at high temperature where data were sparse. Extrapolation beyond the observed 500 cycles was less reliable, and the intervals reflected that. We argue that a probabilistic fade model is a practical way to quantify risk for decisions made before field data exist.",
+      "published_days_ago": 1120,
+      "doi": "10.5555/demo.0038",
+      "references": [],
+      "relevant_to": {
+        "battery-health": 4
+      },
+      "seed": true
+    },
+    {
+      "paper_id": "demo-0039",
+      "title": "Voltage Relaxation Features for Lithium Cell Aging",
+      "authors": [
+        "Ibrahim Kalvenhurst",
+        "Rafael Ondrachek",
+        "Amara Ombrewick"
+      ],
+      "abstract": "After a charging pulse, the voltage of a lithium cell relaxes over several minutes toward its open-circuit value, and the rate of that relaxation changes as the cell ages. We study whether features extracted from the relaxation curve, measured during routine rest periods, can track aging without any dedicated diagnostic test. Across 38 cells aged over 800 cycles, the relaxation time constants shifted by roughly 25 percent by end of life, and a linear combination of three such features followed capacity with a correlation of 0.93. The features were stable across ambient temperatures from 15 to 35 degrees Celsius. Because they come from ordinary idle periods, a battery management system could log them at no extra hardware cost.",
+      "published_days_ago": 980,
+      "doi": "10.5555/demo.0039",
+      "references": [],
+      "relevant_to": {
+        "battery-health": 4
+      },
+      "seed": true
+    },
+    {
+      "paper_id": "demo-0040",
+      "title": "Data-Driven Forecasts of Cell End-of-Life From Limited Cycling",
+      "authors": [
+        "Haruto Caldermoor",
+        "Sven Arkenmoss",
+        "Arjun Ludgrave",
+        "Kenji Kalvenhurst",
+        "Hana Marrowdale"
+      ],
+      "abstract": "Users of a battery often want to know when it will reach its end-of-life threshold, but the answer is needed before the battery has cycled long enough to show the trend. We propose a forecasting approach that fits a population model to earlier test campaigns and updates it with the first few dozen cycles of a new cell. Tested on 210 cells from four campaigns, the forecasts placed the end-of-life point within 12 percent of the true value for most cells once 40 cycles were available. Forecasts from the first 10 cycles were much less precise and were biased toward longer lives. The population prior was the key ingredient, since cell-specific fits alone overfitted badly. We discuss how the approach could be used to rank cell designs quickly.",
+      "published_days_ago": 870,
+      "doi": "10.5555/demo.0040",
+      "references": [],
+      "relevant_to": {
+        "battery-health": 4
+      },
+      "seed": true
+    },
+    {
+      "paper_id": "demo-0041",
+      "title": "Forecasting End of Life From the First Hundred Cycles of a Cell",
+      "authors": [
+        "Dmitri Ombrewick",
+        "Hana Tamsorrow",
+        "Oluwaseun Ferrowby",
+        "Sven Brinkwhistle",
+        "Thandi Caldermoor"
+      ],
+      "abstract": "Early forecasts of when a cell will stop meeting its specification are valuable only if they are accurate enough to act on, and most published models are validated on cells that were tested to failure in the same laboratory. We present a forecasting pipeline that uses features from the first hundred cycles and a survival-style model to produce a distribution over the remaining life of each cell. On a set of 320 cells from three laboratories, the median forecast error was 14 percent of the true remaining life, and the 80 percent intervals covered the observed value in 81 percent of cases. Accuracy degraded for cells with unusual rest schedules, which we traced to a feature that was sensitive to the protocol. The pipeline is designed to be retrained by a manufacturer on its own test data.",
+      "published_days_ago": 3,
+      "doi": "10.5555/demo.0041",
+      "references": [
+        "demo-0037",
+        "demo-0040"
+      ],
+      "relevant_to": {
+        "battery-health": 4
+      },
+      "seed": false,
+      "full_text_sections": [
+        {
+          "heading": "Introduction",
+          "paragraphs": [
+            "A manufacturer that can forecast when a cell will fall below its specification can make decisions months earlier than one that waits for field returns. Early forecasts are useful, however, only if they are accurate enough to act on. Many published models are validated on cells that were all tested in one laboratory to failure, and their accuracy is rarely shown on cells that come from another site, another production run or another test schedule.",
+            "We present a forecasting pipeline that uses features from the first hundred cycles of a cell and a survival-style model to produce a distribution over its remaining life. The pipeline is built to be retrained by a manufacturer on its own test data, so that the forecasts reflect the cells and protocols that the manufacturer actually uses, rather than those of the laboratory where a published model was first fitted."
+          ]
+        },
+        {
+          "heading": "Method",
+          "paragraphs": [
+            "Features are extracted from capacity, voltage and temperature traces over the first hundred cycles. They include the slope of capacity fade, the shape of the constant-voltage phase and summaries of the rest periods between cycles. Features are normalized by each cell's nominal capacity so that cells from different production runs can be compared on the same scale without manual adjustment.",
+            "The survival-style model estimates a hazard function for the end-of-life event and integrates it to give a distribution over the remaining cycles. Training uses censored observations from cells that were still operating when their campaign ended, and the output is a set of quantiles from which the prediction intervals are read directly, without a separate calibration step. The hazard model is fitted once per campaign and takes a few minutes on a laptop."
+          ]
+        },
+        {
+          "heading": "Experiments",
+          "paragraphs": [
+            "We used 320 cells from three laboratories, each tested under its own charging and rest schedule. Cells from two laboratories were used for training and validation, and cells from the third were held out entirely to measure transfer across sites. Each cell was tested either to end of life or to the end of its campaign, whichever came first, and censored cells were kept in the analysis.",
+            "We compared the pipeline with a linear baseline on the same features and with a model that used only capacity. Accuracy was measured as the error in predicted remaining life relative to the true value, and interval coverage was measured for the nominal eighty percent intervals, so that a model with narrow but wrong intervals would be penalized as clearly as one with wide intervals."
+          ]
+        },
+        {
+          "heading": "Results",
+          "paragraphs": [
+            "On the held-out laboratory the median forecast error was 14 percent of the true remaining life. The eighty percent intervals covered the observed value in 81 percent of cases, which is close to the nominal level. The linear baseline had a median error of 21 percent and the capacity-only model a median error of 27 percent, so the gain came from the richer feature set rather than from the choice of survival model alone.",
+            "Accuracy degraded for cells with unusual rest schedules. We traced most of the loss to one rest-period feature, which changed when the rest duration differed from the training protocol. Removing that feature restored accuracy on those cells, at a small cost on the standard schedule, which is why we recommend checking every feature for sensitivity to the test protocol before deployment."
+          ]
+        },
+        {
+          "heading": "Limitations",
+          "paragraphs": [
+            "All three laboratories used lithium-ion cells of similar chemistry, so the transfer results may not carry over to very different designs. The forecasts also assume that future use resembles the test protocol, and a change in the duty cycle after deployment would invalidate the distribution that the model produces for a given cell. Field data should therefore be checked against the forecast at regular intervals.",
+            "The censoring model is sensitive to how long the campaigns ran. Short campaigns give wide intervals, and we recommend that manufacturers plan test durations with the forecast precision they need in mind, rather than simply extending every test until failure, which can take months for long-lived designs. A staged plan that reviews the forecast at fixed checkpoints is often a better compromise for both cost and precision."
+          ]
+        }
+      ]
+    },
+    {
+      "paper_id": "demo-0042",
+      "title": "Transfer Learning From Lab Cells to Fleet Packs for Early Aging Forecasts",
+      "authors": [
+        "Amara Pellmarrow",
+        "Ayesha Ondrachek"
+      ],
+      "abstract": "Laboratory data are plentiful for small cells but scarce for the large packs installed in vehicles and grid stores, and forecasts trained on one format rarely carry over to the other. We examine whether a model trained on laboratory cycling can be adapted to fleet packs using only a short campaign on the packs. The adaptation step reweights laboratory features to match the operating ranges seen in the field, then fine-tunes a small output layer. With 12 fleet packs and two months of data, the adapted model predicted capacity at 300 cycles with an error of 3.1 percent, compared with 9.4 percent for a model trained on laboratory data alone. The gains depended on matching depth of discharge. We suggest that the method suits fleet operators who can afford a short pilot.",
+      "published_days_ago": 27,
+      "doi": "10.5555/demo.0042",
+      "references": [
+        "demo-0038"
+      ],
+      "relevant_to": {
+        "battery-health": 4
+      },
+      "seed": false,
+      "full_text_sections": [
+        {
+          "heading": "Introduction",
+          "paragraphs": [
+            "Laboratory cycling data are plentiful for small coin and pouch cells, but the large packs installed in vehicles and grid stores are tested far less often. A forecast trained on laboratory cells therefore has to be carried across to a different format, with different thermal behaviour and a different typical range of depth of discharge, before it can be trusted for fleet decisions such as warranty reserves or early replacement planning.",
+            "This paper asks whether a short campaign on fleet packs is enough to adapt a laboratory model. We keep the laboratory model's structure and reuse its learned relationships, changing only the parts that encode operating conditions and the final output layer. The question is practical: fleet operators can often afford a pilot of a few months, but they rarely can afford a full characterization programme for every pack design they operate."
+          ]
+        },
+        {
+          "heading": "Method",
+          "paragraphs": [
+            "The laboratory model was trained on capacity trajectories and operating histories from small cells. Before transfer, each feature was reweighted according to how far the field operating range of the packs differed from the laboratory range. Features with little overlap were down-weighted rather than discarded, so that information about the underlying chemistry was retained for the adaptation step. Weights were set once from the operating histories and then held fixed.",
+            "The adaptation step then fine-tunes a small output layer on the fleet packs while keeping the rest of the network frozen. The output layer is a linear map with a few hundred parameters, which keeps the adaptation stable when only twelve packs are available and limits the risk of fitting the noise in two months of field data. A larger output layer was tried and overfitted within the same campaign."
+          ]
+        },
+        {
+          "heading": "Experiments",
+          "paragraphs": [
+            "We instrumented twelve fleet packs for two months. Each pack was cycled through its normal duty pattern, and capacity was measured at regular checkpoints. The first two months of each pack's data were used for adaptation, and capacity at 300 cycles was the target, extrapolated from the observed trend using the same procedure for every pack. No pack was excluded from the analysis.",
+            "We compared the adapted model with the laboratory model applied without change, and with a model trained from scratch on the fleet data alone. Depth of discharge was used to split the packs into groups, so that the effect of matching the operating range could be examined directly rather than averaged away across the whole fleet. The grouping was fixed before any results were seen."
+          ]
+        },
+        {
+          "heading": "Results",
+          "paragraphs": [
+            "The adapted model predicted capacity at 300 cycles with an error of 3.1 percent. The laboratory model applied without change had an error of 9.4 percent, and the model trained from scratch on the twelve packs had an error of 7.8 percent, which shows that the laboratory data carried real information even though the format differed. The advantage held on each of the three subgroups of packs.",
+            "The gains depended on how closely the pack's depth of discharge matched the laboratory range. Packs that spent most of their time in a shallow range benefited most, while packs with deep cycling showed the smallest improvement, which suggests that the reweighting step is most useful when the mismatch between laboratory and field conditions is moderate rather than extreme. Packs at the extreme of the range were too few to draw firm conclusions."
+          ]
+        },
+        {
+          "heading": "Limitations",
+          "paragraphs": [
+            "Twelve packs from one operator is a small sample, and the duty cycles in that fleet may not represent those of other operators. The two-month campaign also limits how well the adaptation can see slow degradation, so the forecast at 300 cycles is an extrapolation of the observed trend rather than a measured value. Readers should treat the 300-cycle figure as an estimate with a wide plausible band.",
+            "We suggest that the method suits fleet operators who can afford a short pilot, but we would not recommend it as a substitute for longer characterization where pack designs differ substantially from those represented in the laboratory data, since the reweighting cannot create information that the laboratory data never contained. A short pilot can reveal whether that gap exists before a larger commitment is made."
+          ]
+        }
+      ]
+    },
+    {
+      "paper_id": "demo-0043",
+      "title": "Health Indicators From Incremental Capacity Curves Early in Life",
+      "authors": [
+        "Sigrid Gerrinstad",
+        "Nikolai Marrowdale"
+      ],
+      "abstract": "Incremental capacity analysis turns a voltage curve into a peak map that shifts as electrodes degrade, and the peaks are widely used as health indicators. We ask whether peak positions can be read reliably from the first few cycles, when the signal is weakest. We applied peak detection with smoothing to incremental curves from 86 cells and tracked three peaks over the first 50 cycles. A regression on peak height and position predicted end-of-life capacity with a root mean square error of 2.2 percent, and the indicators were consistent across two charging rates. The approach needs no reference test, but peak detection failed on about 7 percent of curves recorded at high rates, which should be filtered before use.",
+      "published_days_ago": 6,
+      "doi": "10.5555/demo.0043",
+      "references": [
+        "demo-0039"
+      ],
+      "relevant_to": {
+        "battery-health": 4
+      },
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0044",
+      "title": "Sparse Regression Over Charge Features for Remaining Cycle Life",
+      "authors": [
+        "Arjun Tessaly",
+        "Soledad Ombrewick",
+        "Nikolai Ondrachek",
+        "Noor Caldermoor",
+        "Tomasz Quillfeather"
+      ],
+      "abstract": "Sparse regression is attractive for battery analytics because the fitted model names the few features that matter, which helps engineers audit a prediction. We applied an L1-penalized regression to a library of 400 charge and discharge features and asked which subsets predicted the remaining cycle life of 150 cells. Five features were selected in most resamples, including a summary of the constant-voltage phase and the slope of late-cycle temperature. The model predicted remaining life with a median relative error of 11 percent, close to a neural baseline that used every feature. We discuss how stable the selected set is when the test protocol changes, and we recommend reporting selection frequencies alongside the coefficients.",
+      "published_days_ago": 512,
+      "doi": "10.5555/demo.0044",
+      "references": [
+        "demo-0037"
+      ],
+      "relevant_to": {
+        "battery-health": 3
+      },
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0045",
+      "title": "Neural Sequence Models for Capacity Trajectories Using Early Data",
+      "authors": [
+        "Mei Caldermoor",
+        "Freya Bessarine",
+        "Ibrahim Quillfeather",
+        "Lucia Okonjera"
+      ],
+      "abstract": "Recurrent and attention-based sequence models can learn the shape of a capacity trajectory from its first observations, which makes them candidates for early prediction. We trained a small sequence model on the capacity sequences of 700 cells, using only the first 30 cycles as input, and compared it with a Gaussian process and a gradient-boosted baseline. The sequence model had the lowest held-out error at 30 cycles, but its advantage vanished when the input was shortened to 15 cycles, where the simpler baselines were more robust. Training required careful normalization by nominal capacity. We conclude that sequence models are worth trying for early prediction, provided the evaluation includes short inputs and a simple baseline.",
+      "published_days_ago": 52,
+      "doi": "10.5555/demo.0045",
+      "references": [
+        "demo-0038"
+      ],
+      "relevant_to": {
+        "battery-health": 3
+      },
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0046",
+      "title": "Gradient-Boosted Estimators of Battery Health From Partial Charging",
+      "authors": [
+        "Rafael Tamsorrow",
+        "Kenji Mollinghaus"
+      ],
+      "abstract": "Many vehicles charge only partially before they are plugged in again, so state of health estimation has to work from short segments of a charge rather than from complete cycles. We trained gradient-boosted trees on features from partial charge segments of 2,600 vehicle packs, labelled with the capacity measured during periodic full charges. The model estimated capacity within 2.8 percent on average, and its error was lowest when the segment covered the mid-voltage plateau. Errors rose for packs in cold climates, where the plateau shifts. We discuss how the estimator could run on board and what calibration data would be needed for each pack model.",
+      "published_days_ago": 133,
+      "doi": "10.5555/demo.0046",
+      "references": [
+        "demo-0039"
+      ],
+      "relevant_to": {
+        "battery-health": 3
+      },
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0047",
+      "title": "Impedance Spectra as Predictors of Early Fade in Lithium Packs",
+      "authors": [
+        "Lucia Tamsorrow",
+        "Mei Bessarine",
+        "Soledad Pellmarrow",
+        "Kwame Strandavik"
+      ],
+      "abstract": "Electrochemical impedance spectroscopy probes how a cell responds across frequencies, and changes in its spectrum often precede visible capacity loss. We recorded impedance spectra at fixed intervals for 96 pack modules and asked whether spectral changes in the first month predicted fade later in life. Two features, the low-frequency resistance and the diffusion-tail slope, explained most of the variance in fade rate, with an adjusted R-squared of 0.71. The measurement needs a dedicated instrument and a stable temperature, which limits its use in the field. Even so, the spectra revealed early aging mechanisms that voltage-based features could not separate, and the study suggests a role for occasional spectroscopy during cell qualification.",
+      "published_days_ago": 809,
+      "doi": "10.5555/demo.0047",
+      "references": [
+        "demo-0039"
+      ],
+      "relevant_to": {
+        "battery-health": 3
+      },
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0048",
+      "title": "Physics-Informed Priors for Predicting Life From Initial Cycling",
+      "authors": [
+        "Priya Sundaryk",
+        "Soledad Strandavik",
+        "Nikolai Kalvenhurst",
+        "Sigrid Brinkwhistle"
+      ],
+      "abstract": "Purely statistical models of cell life can produce physically implausible predictions when data are few, such as a capacity that rises with age. We add physical constraints to a Bayesian life model, encoding that capacity cannot increase and that the fade rate depends monotonically on temperature and depth of discharge. Tested on 180 cells, the constrained model made no implausible forecasts, and its interval coverage matched the nominal level more closely than an unconstrained counterpart. Accuracy was similar on central cases and slightly better on cells with few cycles. The constraints are cheap to implement and could be used by any group that already fits a probabilistic life model.",
+      "published_days_ago": 5,
+      "doi": "10.5555/demo.0048",
+      "references": [
+        "demo-0040"
+      ],
+      "relevant_to": {
+        "battery-health": 3
+      },
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0049",
+      "title": "A Review of Battery Remaining Useful Life Prediction Methods",
+      "authors": [
+        "Yara Lumberwick",
+        "Mei Brightwhistle"
+      ],
+      "abstract": "Battery remaining useful life prediction has become a crowded field, with model-based, data-driven and hybrid approaches each claiming advantages. This review organizes the literature into three families, describes the data sets that are most often used, and summarizes reported errors on a common set of test conditions where such a comparison is possible. Most studies rely on capacity as the target and on cells cycled at a single temperature, which limits transfer. Early prediction, which uses only the first cycles, is treated in a small minority of papers. The review ends with recommendations for reporting, including the minimum number of cells and the form the uncertainty estimate should take.",
+      "published_days_ago": 210,
+      "doi": "10.5555/demo.0049",
+      "references": [
+        "demo-0037",
+        "demo-0038"
+      ],
+      "relevant_to": {
+        "battery-health": 2
+      },
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0050",
+      "title": "Coulomb Counting Error Analysis in Electric Vehicle Packs",
+      "authors": [
+        "Noor Ondrachek",
+        "Ibrahim Brinkwhistle",
+        "Yara Heldenwray",
+        "Tariq Gerrinstad",
+        "Sven Bessarine"
+      ],
+      "abstract": "Coulomb counting remains the default way to estimate how much charge a pack holds, and its errors accumulate over time unless they are corrected. We analyzed drift in counting error for 75 vehicle packs over two years, separating the contributions of current sensor offset, temperature and sampling interval. Most of the error came from offset, and the drift was largest in packs that spent long periods near full charge. The paper focuses on state-of-charge estimation and does not model capacity loss, so it does not address state of health directly, although the two interact in practice. We recommend periodic recalibration at known states and a logged record of offset for every pack.",
+      "published_days_ago": 470,
+      "doi": "10.5555/demo.0050",
+      "references": [],
+      "relevant_to": {
+        "battery-health": 1
+      },
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0051",
+      "title": "Early Cycle Battery Degradation Under Fast Charging Protocols",
+      "authors": [
+        "Jamal Tessaly",
+        "Arjun Ondrachek",
+        "Soledad Hobblewren"
+      ],
+      "abstract": "Fast charging is attractive to drivers but is widely expected to accelerate battery degradation, and early cycle battery degradation under different protocols is one way to study the effect quickly. We tested eight charging protocols on 64 cells, recording capacity and resistance over the first 100 cycles, and compared the early trends with the eventual fade. Protocols with high constant-current rates showed an early drop in capacity that was visible within 30 cycles, but the early drop predicted final fade for only two of the eight protocols. The study is about protocol design rather than prediction, and its conclusions should not be generalized to other chemistries without testing.",
+      "published_days_ago": 34,
+      "doi": "10.5555/demo.0051",
+      "references": [],
+      "relevant_to": {
+        "battery-health": 2
+      },
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0052",
+      "title": "Thermal Runaway Detection Sensors in Battery Enclosures",
+      "authors": [
+        "Kenji Heldenwray",
+        "Sven Mollinghaus",
+        "Ayesha Lindqueth",
+        "Arjun Fathomlea"
+      ],
+      "abstract": "Thermal runaway is the most serious failure mode for lithium packs, and enclosure designers rely on sensors to detect its first signs. We compared three sensor layouts, gas detection, temperature arrays and acoustic monitoring, in a series of abuse tests on modules housed in a representative enclosure. Gas sensors gave the earliest warning, roughly 40 seconds before venting, while temperature arrays were more reliable for localizing the hot cell. The work concerns safety monitoring rather than aging, so it does not estimate battery degradation, although its sensor data could complement health monitoring in future systems. We release the test protocol and the sensor placement drawings.",
+      "published_days_ago": 890,
+      "doi": "10.5555/demo.0052",
+      "references": [],
+      "relevant_to": {
+        "battery-health": 1
+      },
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0053",
+      "title": "Cell Balancing Strategies for Series Strings",
+      "authors": [
+        "Kwame Heldenwray",
+        "Arjun Lumberwick",
+        "Nikolai Brinkwhistle"
+      ],
+      "abstract": "Cells in a series string drift apart over time, and balancing circuits are used to keep their charge levels aligned. We simulated three passive and active balancing strategies over a range of cell spreads and measured the energy lost and the usable capacity gained. Active balancing recovered more usable capacity in strings with a wide initial spread, but the gain shrank as the cells matched. The paper uses battery degradation models only to set the spread and does not predict life, so its results concern operation rather than prognostics. We discuss how balancing decisions interact with errors in state of charge estimation.",
+      "published_days_ago": 620,
+      "doi": "10.5555/demo.0053",
+      "references": [],
+      "relevant_to": {
+        "battery-health": 1
+      },
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0054",
+      "title": "Open Benchmarks for Battery Dataset Sharing",
+      "authors": [
+        "Kwame Heldenwray",
+        "Soledad Ferrowby",
+        "Sigrid Ombrewick"
+      ],
+      "abstract": "Progress on state of health estimation has been slowed by data sets that are hard to compare, because each group uses different cells, protocols and error definitions. We describe a shared benchmark format that records cell identity, test protocol, capacity definition and the train and test split, along with a reference set of 40 cells contributed by three groups. We re-ran three common estimator designs on the shared split and found that their ranking changed once the split was fixed. Benchmark design is a neighbouring problem to model design and deserves the same scrutiny. The format and scripts are openly available for groups who want to contribute additional cells.",
+      "published_days_ago": 1,
+      "doi": "10.5555/demo.0054",
+      "references": [],
+      "relevant_to": {
+        "battery-health": 2
+      },
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0055",
+      "title": "Log-Structured Indexes for Fast Key Retrieval in Embedded Databases",
+      "authors": [
+        "Mateo Yarrowend",
+        "Priya Caldermoor"
+      ],
+      "abstract": "Embedded databases on phones and sensors need lookups that finish within a few milliseconds even when the store holds millions of keys. We compare three log-structured index layouts for key retrieval, measuring write amplification, read latency and the memory needed for the in-core summary. A layout that groups keys into sorted runs with per-run Bloom filters kept median read latency under 0.4 milliseconds while cutting write amplification by 35 percent relative to a hash-table index. Compaction schedules dominated tail latency, and tuning the run size mattered more than the filter choice. The benchmark uses synthetic key distributions and a flash-backed storage model, so the results depend on the device's write behaviour.",
+      "published_days_ago": 460,
+      "doi": "10.5555/demo.0055",
+      "references": [],
+      "relevant_to": {},
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0056",
+      "title": "Eyewitness Accounts That Disagree: Memory Conflicts in Laboratory Studies",
+      "authors": [
+        "Freya Strandavik",
+        "Tariq Caldermoor"
+      ],
+      "abstract": "Witnesses who describe the same event often give accounts that conflict in small and large details, and psychologists have long asked how such conflicts arise. In two laboratory experiments, 412 adults watched a short staged scene and later recalled it after being exposed to a misleading co-witness account. Participants adopted the co-witness detail in about a quarter of trials, and adoption was stronger when the co-witness was described as confident. Recall accuracy fell most for peripheral objects rather than for the central action. The findings concern how memory is revised after exposure to conflicting information and have implications for interview protocols, though they do not address any computational system.",
+      "published_days_ago": 640,
+      "doi": "10.5555/demo.0056",
+      "references": [],
+      "relevant_to": {},
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0057",
+      "title": "Calibration Drift in MEMS Accelerometers Under Thermal Cycling",
+      "authors": [
+        "Yara Wexcombe",
+        "Haruto Quillfeather"
+      ],
+      "abstract": "Micro-electromechanical accelerometers are calibrated at the factory, but their scale factors drift as the package goes through thermal cycles in service. We exposed 40 devices to repeated cycles between minus 20 and 70 degrees Celsius and measured offset and sensitivity at each step against a reference shaker. Sensitivity drifted by up to 1.8 percent after 200 cycles, and a two-term polynomial correction in temperature reduced the residual error to under 0.2 percent. The correction was consistent across production lots, which suggests that a one-time characterization could replace repeated field calibration for most applications. The paper concerns sensor hardware and its metrology rather than statistical models.",
+      "published_days_ago": 300,
+      "doi": "10.5555/demo.0057",
+      "references": [],
+      "relevant_to": {},
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0058",
+      "title": "Uncertainty Budgets for Dimensional Metrology in Machine Shops",
+      "authors": [
+        "Mateo Kalvenhurst",
+        "Ayesha Vandermoss",
+        "Tariq Quorrimond"
+      ],
+      "abstract": "Shops that measure parts with coordinate machines need an uncertainty budget to show that a tolerance can be verified, and the budget must combine effects from the probe, the fixture and the environment. We describe a procedure for building such a budget from repeated measurements of a calibrated gauge block, following the standard propagation approach. Applied to three machines in one plant, the budget showed that thermal expansion of the workpiece contributed more than probe repeatability for steel parts above 300 millimetres. The procedure is intended for quality engineers and is written to be audited, with each term traced to a measurement record.",
+      "published_days_ago": 515,
+      "doi": "10.5555/demo.0058",
+      "references": [],
+      "relevant_to": {},
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0059",
+      "title": "Cognitive Test Battery Norms for Adults Over Sixty",
+      "authors": [
+        "Lucia Quorrimond",
+        "Thandi Quillfeather",
+        "Tariq Marrowdale"
+      ],
+      "abstract": "Clinicians often screen older adults with a battery of cognitive tests, and the interpretation of each score depends on norms drawn from a comparable population. We collected scores from 1,640 healthy adults aged 60 to 89 on a battery of seven tasks covering memory, attention and language, and estimated age- and education-specific norms. Scores on the delayed recall task declined by about 0.3 standard deviations per decade after age 70, while vocabulary scores were stable. The norms are provided in tabular form with confidence intervals, and we discuss how to apply them when a patient's education history is incomplete.",
+      "published_days_ago": 780,
+      "doi": "10.5555/demo.0059",
+      "references": [],
+      "relevant_to": {},
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0060",
+      "title": "Self-Reported State of Health in a Rural Public Survey",
+      "authors": [
+        "Sigrid Ondrachek",
+        "Haruto Sundaryk",
+        "Priya Heldenwray",
+        "Ibrahim Quorrimond"
+      ],
+      "abstract": "Self-rated health remains one of the most widely used single items in population surveys, and rural areas are often underrepresented in its analysis. We report results from a household survey of 3,200 residents in a region with limited clinic access, asking respondents to describe their state of health on a five-point scale and linking the answers to age, income and travel time to care. Respondents who lived more than an hour from a clinic were 1.6 times as likely to rate their health as fair or poor. The item behaved consistently across subgroups, but its reliability was lower among respondents with limited schooling. We discuss the survey design and the limits of single-item measures.",
+      "published_days_ago": 150,
+      "doi": "10.5555/demo.0060",
+      "references": [],
+      "relevant_to": {},
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0061",
+      "title": "Document-Level Translation With Sentence Alignment Penalties",
+      "authors": [
+        "Oluwaseun Bessarine",
+        "Soledad Caldermoor",
+        "Mateo Sundaryk",
+        "Chiara Brinkwhistle",
+        "Thandi Quillfeather"
+      ],
+      "abstract": "Neural machine translation is usually trained on sentence pairs, which loses the discourse links that carry meaning across a paragraph. We add an alignment penalty that discourages the decoder from dropping or duplicating content when it moves across sentence boundaries in a long document. Tested on three document-level corpora for European language pairs, the penalty improved a discourse-aware score by 1.9 points and reduced omissions by about a fifth. Gains were smaller for short documents and for language pairs with similar word order. The method adds little training cost and works with standard encoder-decoder architectures.",
+      "published_days_ago": 88,
+      "doi": "10.5555/demo.0061",
+      "references": [],
+      "relevant_to": {},
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0062",
+      "title": "Low-Resource Translation Through Back-Translated Dialect Pairs",
+      "authors": [
+        "Lucia Ferrowby",
+        "Jamal Quorrimond",
+        "Hana Caldermoor"
+      ],
+      "abstract": "Machine translation for languages with few parallel corpora often relies on back-translation, in which monolingual text is translated into the source language to create synthetic pairs. We study whether the approach works when the target is a regional dialect with no standard orthography. Building synthetic data from dialect transcripts and a neighbouring standard variety, we trained systems for four low-resource pairs and measured character-level quality. Back-translated dialect pairs improved scores by 4.6 points on average, but gains were concentrated in pairs where the dialect shares most of its vocabulary with the standard. We describe the data cleaning steps that mattered most.",
+      "published_days_ago": 402,
+      "doi": "10.5555/demo.0062",
+      "references": [],
+      "relevant_to": {},
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0063",
+      "title": "Session-Aware Recommendation Models for Podcast Listening",
+      "authors": [
+        "Kwame Arkenmoss",
+        "Sigrid Okonjera",
+        "Thandi Ombrewick",
+        "Ibrahim Yarrowend",
+        "Freya Kalvenhurst"
+      ],
+      "abstract": "Podcast platforms recommend episodes to listeners who often return for a short session and leave before a second recommendation. We model each session as a sequence of plays, skips and follows, and train a recurrent recommender that weights recent sessions more strongly than older ones. On a log of two million listening sessions, the model improved click-through on the first recommendation by 8 percent and increased the share of episodes finished. Cold-start listeners benefited less, because their sessions gave the model little to work with. We discuss the design of skip signals and the risk that session models narrow the range of shows a listener sees.",
+      "published_days_ago": 19,
+      "doi": "10.5555/demo.0063",
+      "references": [],
+      "relevant_to": {},
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0064",
+      "title": "Fairness Constraints in Two-Sided Marketplace Ranking",
+      "authors": [
+        "Tomasz Lumberwick",
+        "Tariq Arkenmoss",
+        "Ingrid Quillfeather",
+        "Rafael Kalvenhurst",
+        "Soledad Pellmarrow"
+      ],
+      "abstract": "Ranking systems in online marketplaces must balance the interests of buyers and of sellers, and a ranking that is optimal for one side can exclude small sellers from the other. We propose a constrained ranking objective that guarantees each seller group a minimum share of exposure while keeping buyer satisfaction within a set tolerance. Experiments on simulated and logged marketplace data show that the constraint costs less than one percent of buyer utility when the exposure floor is moderate. The approach is compatible with learning-to-rank models and can be audited with standard exposure metrics.",
+      "published_days_ago": 341,
+      "doi": "10.5555/demo.0064",
+      "references": [],
+      "relevant_to": {},
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0065",
+      "title": "Distributed Voltage Control for Rooftop Solar Clusters",
+      "authors": [
+        "Sigrid Quorrimond",
+        "Arjun Strandavik",
+        "Noor Ibbotswell",
+        "Hana Lumberwick",
+        "Kwame Bessarine"
+      ],
+      "abstract": "Rooftop solar installations in residential neighbourhoods can push local voltages above their limits at midday, and central control of every inverter is impractical. We develop a distributed control scheme in which each inverter adjusts its reactive power using only measurements from its neighbours on a communication graph. Simulations on a feeder model with 240 households show that the scheme kept voltages within limits for 99 percent of the day while keeping curtailed energy below 2 percent. The convergence analysis assumes slowly varying load and a connected communication graph, and both assumptions are discussed.",
+      "published_days_ago": 675,
+      "doi": "10.5555/demo.0065",
+      "references": [],
+      "relevant_to": {},
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0066",
+      "title": "Frequency Response Coordination in Islanded Microgrids",
+      "authors": [
+        "Sigrid Lumberwick",
+        "Mei Ondrachek"
+      ],
+      "abstract": "An islanded microgrid has no external grid to absorb disturbances, so its frequency can fall quickly after a generator trips. We coordinate the droop settings of battery storage units and diesel generators to share the frequency response in proportion to their ramp rates. Hardware-in-the-loop tests on a campus microgrid showed that the coordinated scheme limited the frequency nadir to 0.6 hertz below nominal after a simulated loss of generation, compared with 1.1 hertz for fixed droop settings. Recovery times were also shorter, though the battery state of charge drifted during long events.",
+      "published_days_ago": 233,
+      "doi": "10.5555/demo.0066",
+      "references": [],
+      "relevant_to": {},
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0067",
+      "title": "Streaming Speech Recognition for Noisy Call-Center Audio",
+      "authors": [
+        "Tomasz Fathomlea",
+        "Bram Quorrimond"
+      ],
+      "abstract": "Call-center recordings are captured over poor lines and often contain overlapping speakers, which makes streaming transcription harder than on clean read speech. We train a streaming acoustic model with chunked attention and a noise-robust front end, and evaluate it on 900 hours of recorded calls from four service lines. The system reached a word error rate of 13.2 percent at a latency of 400 milliseconds, roughly 3 points better than a hybrid baseline. Errors concentrated in numbers and proper names, which matter most for account verification. We describe the chunk size trade-off and the data augmentation used to simulate line noise.",
+      "published_days_ago": 58,
+      "doi": "10.5555/demo.0067",
+      "references": [],
+      "relevant_to": {},
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0068",
+      "title": "Speaker-Adaptive Acoustic Models for Accented Dictation",
+      "authors": [
+        "Nikolai Brightwhistle",
+        "Ayesha Wexcombe",
+        "Jamal Tamsorrow",
+        "Thandi Ondrachek",
+        "Arjun Fathomlea"
+      ],
+      "abstract": "Dictation software works well for speakers of the majority accent in a language and poorly for others, even when the vocabulary is the same. We study speaker adaptation for accented English using a small amount of enrollment audio per speaker, and compare feature-space adaptation with fine-tuning of the top layers. On a dataset of 300 speakers from six accent groups, adaptation with two minutes of audio reduced word errors by 22 percent for the most divergent accent. Fine-tuning gave larger gains but required more storage per user. We discuss fairness across accent groups and report error rates by group rather than only in aggregate.",
+      "published_days_ago": 827,
+      "doi": "10.5555/demo.0068",
+      "references": [],
+      "relevant_to": {},
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0069",
+      "title": "Message Passing Networks for Polymer Property Prediction",
+      "authors": [
+        "Tomasz Tessaly",
+        "Chiara Okonjera"
+      ],
+      "abstract": "Polymers have repeating units whose arrangement determines properties such as glass transition temperature and tensile strength, and predicting these from structure remains difficult. We represent each repeat unit as a graph of atoms and bonds and train a message passing network with edge features that encode chain connectivity. On a set of 9,400 polymers with measured glass transition temperatures, the model reached a mean absolute error of 14 kelvin, improving on fingerprint-based regression by about 20 percent. Performance was weakest for copolymers with more than two monomer types, which were rare in the training data.",
+      "published_days_ago": 99,
+      "doi": "10.5555/demo.0069",
+      "references": [],
+      "relevant_to": {},
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0070",
+      "title": "Sample-Efficient Policy Learning for Dexterous Grasping",
+      "authors": [
+        "Sigrid Quorrimond",
+        "Nikolai Marrowdale"
+      ],
+      "abstract": "Robotic hands must grasp objects of unfamiliar shape with few real trials, which makes sample efficiency the central constraint. We train a grasping policy in simulation using a curriculum over object shapes and a reward that favours stable multi-finger contact, then transfer it to a physical hand with a small amount of fine-tuning. On a set of 40 household objects, the transferred policy achieved a grasp success rate of 81 percent after 200 real attempts, compared with 58 percent for a policy trained without the curriculum. Failures were most common for thin and deformable objects, which the simulator modelled poorly.",
+      "published_days_ago": 551,
+      "doi": "10.5555/demo.0070",
+      "references": [],
+      "relevant_to": {},
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0071",
+      "title": "Anomaly Detection in Multivariate Factory Sensor Streams",
+      "authors": [
+        "Arjun Pellmarrow",
+        "Ingrid Marrowdale",
+        "Chiara Hobblewren",
+        "Amara Gerrinstad"
+      ],
+      "abstract": "Factory lines generate many correlated sensor streams, and a fault often appears as a shift in the relationship between channels rather than as an outlier in any single one. We propose an anomaly detector based on a sparse graph of channel dependencies, learned on normal operation and updated as the process drifts. On logged data from three production lines, the detector flagged 91 percent of recorded faults with a false alarm rate of 2 per shift, outperforming a single-channel threshold rule. The graph needs periodic relearning after maintenance, and we describe a simple trigger for doing so.",
+      "published_days_ago": 748,
+      "doi": "10.5555/demo.0071",
+      "references": [],
+      "relevant_to": {},
+      "seed": false
+    },
+    {
+      "paper_id": "demo-0072",
+      "title": "Repository-Level Code Completion With Dependency Graphs",
+      "authors": [
+        "Chiara Yarrowend",
+        "Ingrid Tessaly"
+      ],
+      "abstract": "Code completion tools often see only the file being edited, which misses the functions and types defined elsewhere in a repository. We build a dependency graph over modules and symbols, retrieve the most relevant definitions for the cursor position, and place them in the prompt ahead of the completion request. On a benchmark of 1,200 completions drawn from open-source projects, the approach raised exact-match accuracy from 31 to 44 percent for identifiers that were defined in other files. Gains were smaller for code that calls only standard libraries. We discuss the cost of maintaining the graph as a repository changes during editing sessions.",
+      "published_days_ago": 16,
+      "doi": "10.5555/demo.0072",
+      "references": [],
+      "relevant_to": {},
+      "seed": false
+    }
+  ]
+}

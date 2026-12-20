@@ -5,8 +5,8 @@
 # The model server may answer local clients (replies belong to established connections) but may not open any new
 # outbound connection, on IPv4 or IPv6.
 #
-# NOT loaded by default: by owner decision (2026-11-19) llama-server still runs as a desktop user, and matching that
-# UID would cut the whole desktop session off from the network.
+# NOT loaded by default: llama-server often runs as a desktop user, and matching that UID would cut the whole
+# desktop session off from the network.
 
 table inet paperwatch_model_egress
 delete table inet paperwatch_model_egress

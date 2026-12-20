@@ -8,18 +8,22 @@ model is slowed down with PAPERWATCH_FAKE_MODEL_DELAY_SECONDS so a "model call" 
 
 from __future__ import annotations
 
+import os
 import signal
+import subprocess
+import sys
 import time
+from pathlib import Path
 
 import pytest
 from conftest import ARXIV_ROUTE_FIXTURE, OPENALEX_ROUTE_FIXTURE, RECORDED_PAPER_FIXTURE, PaperwatchHome
 
-from paperwatch.app_context import AppContext
-from paperwatch.commands import work_command
-from paperwatch.commands.work_command import WorkCycleOutcome, handle_review_paper_job, run_single_work_cycle
-from paperwatch.jobs import claim_next_due_job, finish_job_with_writes
-from paperwatch.llm import FAKE_MODEL_DELAY_ENVIRONMENT_VARIABLE
-from paperwatch.llm.fake_client import FakeModelClient
+from paperwatch.app.context import FAKE_MODEL_DELAY_ENVIRONMENT_VARIABLE, AppContext
+from paperwatch.app.worker import work_cycle
+from paperwatch.app.worker.job_handlers import handle_review_paper_job
+from paperwatch.app.worker.work_cycle import WorkCycleOutcome, run_single_work_cycle
+from paperwatch.roles.fake_answers import build_fake_model_client
+from paperwatch.storage.jobs import claim_next_due_job, finish_job_with_writes
 
 SLOW_FAKE_MODEL = {FAKE_MODEL_DELAY_ENVIRONMENT_VARIABLE: "6"}
 # Stored timestamps have whole-second resolution, so a lease of N seconds lasts between N-1 and N seconds. A 3 s
@@ -54,11 +58,14 @@ def test_paper_imported_by_two_routes_is_one_canonical_paper_with_one_review(ini
     arxiv_result = initialized_home.run_cli("collect", "--fixture", str(ARXIV_ROUTE_FIXTURE))
     openalex_result = initialized_home.run_cli("collect", "--fixture", str(OPENALEX_ROUTE_FIXTURE))
     assert "1 new, 0 already known" in arxiv_result.stdout
-    assert "Promotion: 1 paper(s) queued for review now" in arxiv_result.stdout
-    # The linked record joins the arXiv paper (same text: no new job); the look-alike is new, flagged, and screened.
-    assert "2 record(s), 1 new, 1 already known, 0 new reading(s) of promoted papers queued" in openalex_result.stdout
-    assert "Promotion: 1 paper(s) queued for review now" in openalex_result.stdout
-    assert "1 possible duplicate(s) flagged" in openalex_result.stdout
+    assert "Promotion: 1 paper queued for review now" in arxiv_result.stdout
+    # The linked record joins the arXiv paper (same text: no new job); the look-alike is new and flagged. It shares
+    # the title but no author, so the pair is only suspected: it keeps nobody out, and the look-alike is ranked and
+    # promoted on its own.
+    assert "2 records, 1 new, 1 already known, 0 new readings of promoted papers queued" in openalex_result.stdout
+    assert "Promotion: 1 paper queued for review now" in openalex_result.stdout
+    assert "not ranked (possible copy)" not in openalex_result.stdout
+    assert "1 possible duplicate flagged" in openalex_result.stdout
 
     linked_papers = initialized_home.query(
         "SELECT DISTINCT paper_id FROM paper_aliases WHERE provider_paper_id IN ('2411.01234', 'W4400000001')"
@@ -70,7 +77,7 @@ def test_paper_imported_by_two_routes_is_one_canonical_paper_with_one_review(ini
     assert initialized_home.run_cli("work", "--once").exit_code == 0
     assert initialized_home.run_cli("work", "--once").exit_code == 0
     assert len(initialized_home.query("SELECT * FROM reviews WHERE paper_id = ?", (linked_paper_id,))) == 1
-    assert "Possible duplicate papers (not merged): 1 unresolved" in initialized_home.run_cli("status").stdout
+    assert "Possible duplicate papers (not merged): 1 unresolved" in initialized_home.run_cli("status", "--all").stdout
 
     # Report links use the trusted, normalized identifiers.
     report_date = initialized_home.make_todays_report_publishable_early()
@@ -87,10 +94,10 @@ def test_worker_killed_after_claim_is_reclaimed_and_completes_once(initialized_h
     doomed_worker.wait(timeout=10)
 
     # Before the short lease expires, the job is still held; afterwards a new worker reclaims it.
-    status_text = initialized_home.run_cli("status").stdout
+    status_text = initialized_home.run_cli("status", "--all").stdout
     assert "reviewing 1" in status_text
     time.sleep(SECONDS_UNTIL_UNRENEWED_LEASE_EXPIRES)
-    assert "expired lease" in initialized_home.run_cli("status").stdout
+    assert "expired lease" in initialized_home.run_cli("status", "--all").stdout
     recovery_result = initialized_home.run_cli("work", "--once")
     assert recovery_result.exit_code == 0 and "completed review_paper" in recovery_result.stdout
 
@@ -103,23 +110,23 @@ def test_worker_killed_after_claim_is_reclaimed_and_completes_once(initialized_h
 def test_worker_killed_right_after_commit_leaves_exactly_one_review(tmp_path, monkeypatch):
     from test_paper_identity_and_readings import BASE_RECORD, collect, load_test_app
 
-    fake_model = FakeModelClient()
+    fake_model = build_fake_model_client()
     app = load_test_app(tmp_path, fake_model)
     collect(app, BASE_RECORD)
 
-    original_finish = finish_job_with_writes  # the defining module's function (work_command imports it)
+    original_finish = finish_job_with_writes  # the defining module's function (work_cycle imports it)
 
     def finish_then_die(*arguments, **keyword_arguments):
         assert original_finish(*arguments, **keyword_arguments)
         raise KeyboardInterrupt("simulated crash right after the commit")
 
-    monkeypatch.setattr(work_command, "finish_job_with_writes", finish_then_die)
+    monkeypatch.setattr(work_cycle, "finish_job_with_writes", finish_then_die)
     with pytest.raises(KeyboardInterrupt):
         run_single_work_cycle(app, probe_paused_model_now=False)
     monkeypatch.undo()
     app.close()
 
-    restarted_app = AppContext.load(tmp_path, model_client=fake_model)
+    restarted_app = AppContext.load(tmp_path, model_backend=fake_model)
     assert run_single_work_cycle(restarted_app, probe_paused_model_now=False).outcome == WorkCycleOutcome.NO_JOB_DUE
     assert collect(restarted_app, BASE_RECORD)[1] is False
     assert restarted_app.connection.execute("SELECT COUNT(*) FROM reviews").fetchone()[0] == 1
@@ -130,14 +137,14 @@ def test_worker_killed_right_after_commit_leaves_exactly_one_review(tmp_path, mo
 def test_stale_worker_cannot_overwrite_the_reclaiming_workers_result(tmp_path):
     from test_paper_identity_and_readings import BASE_RECORD, collect, load_test_app
 
-    stale_app = load_test_app(tmp_path, FakeModelClient())
+    stale_app = load_test_app(tmp_path, build_fake_model_client())
     collect(stale_app, BASE_RECORD)
     stale_claim = claim_next_due_job(stale_app.connection, lease_duration_seconds=1)
     assert stale_claim is not None
     stale_result = handle_review_paper_job(stale_app, stale_claim)  # its "model call" finished, not yet committed
     time.sleep(2.1)  # the stale worker stalled past its lease without renewing
 
-    fresh_app = AppContext.load(tmp_path, model_client=FakeModelClient())
+    fresh_app = AppContext.load(tmp_path, model_backend=build_fake_model_client())
     assert run_single_work_cycle(fresh_app, probe_paused_model_now=False).outcome == WorkCycleOutcome.JOB_COMPLETED
     [fresh_review] = fresh_app.connection.execute("SELECT review_id, completed_at FROM reviews").fetchall()
 
@@ -149,6 +156,8 @@ def test_stale_worker_cannot_overwrite_the_reclaiming_workers_result(tmp_path):
 
 def test_two_concurrent_workers_share_the_queue_without_duplicate_reviews(initialized_home):
     prepare_home(initialized_home, RECORDED_PAPER_FIXTURE, ARXIV_ROUTE_FIXTURE, OPENALEX_ROUTE_FIXTURE)
+    # Three readings: the OpenAlex look-alike shares the arXiv paper's title but no author, so the pair is only
+    # suspected and the look-alike is promoted on its own.
     assert len(initialized_home.query("SELECT * FROM jobs WHERE status = 'queued'")) == 3
     slow_model = {FAKE_MODEL_DELAY_ENVIRONMENT_VARIABLE: "1"}
     workers = [initialized_home.start_cli("work", environment_overrides=slow_model) for _ in range(2)]
@@ -188,3 +197,32 @@ def test_live_worker_renews_its_lease_so_a_second_worker_cannot_steal_the_job(in
     [job_row] = initialized_home.query("SELECT status, attempts FROM jobs")
     assert (job_row["status"], job_row["attempts"]) == ("done", 1)
     assert len(initialized_home.query("SELECT * FROM reviews")) == 1
+
+
+STOP_SIGNALS_DURING_WAITS = """
+import signal, sys, time
+from paperwatch.core import worker_stop
+signal.signal(signal.SIGALRM, lambda *_: worker_stop.request_worker_stop())
+signal.setitimer(signal.ITIMER_REAL, 0.0001, 0.0001)
+deadline = time.monotonic() + 1.5
+while time.monotonic() < deadline:
+    worker_stop.reset_worker_stop_request()
+    worker_stop.wait_for_stop_request(0)
+signal.setitimer(signal.ITIMER_REAL, 0)
+signal.signal(signal.SIGALRM, signal.SIG_IGN)
+print("no deadlock")
+"""
+
+
+def test_a_stop_signal_arriving_at_any_moment_of_the_wait_never_deadlocks_the_worker():
+    """A worker hung for good in its SIGTERM handler: setting a threading.Event from a signal handler takes the lock
+    that the interrupted Event.wait can be holding. The stop request is a plain flag, so no signal can block on it."""
+    completed = subprocess.run(
+        [sys.executable, "-c", STOP_SIGNALS_DURING_WAITS],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+        env={**os.environ, "PYTHONPATH": str(Path(__file__).parent.parent / "src")},
+    )
+    assert completed.stdout.strip() == "no deadlock", completed.stderr

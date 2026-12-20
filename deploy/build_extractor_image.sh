@@ -3,6 +3,8 @@
 #
 # Usage: deploy/build_extractor_image.sh [collector account]      (run as your normal user, NOT with sudo)
 #        An empty account ("") keeps the image in your own store only (the `local` setup mode). ./setup.sh runs this.
+#        PAPERWATCH_CONTAINER_RUNTIME=docker builds with Docker instead of Podman (local mode only: the collector
+#        account of the hardened mode uses rootless Podman).
 #
 # Needs the network once, for the Debian base image and packages. PAPERWATCH_EXTRACTOR_BASE_IMAGE (name:tag) may
 # name another registry's copy of the same official image (CI uses public.ecr.aws/docker/library/debian:bookworm-slim).
@@ -15,20 +17,34 @@
 set -euo pipefail
 
 COLLECTOR_ACCOUNT="${1-paperwatch-collector}"
+CONTAINER_RUNTIME="${PAPERWATCH_CONTAINER_RUNTIME:-podman}"
 BUILD_TAG=localhost/paperwatch-extractor:build
 BASE_IMAGE_NAME="${PAPERWATCH_EXTRACTOR_BASE_IMAGE:-docker.io/library/debian:bookworm-slim}"
 BASE_IMAGE_REPOSITORY="${BASE_IMAGE_NAME%:*}"  # without the tag: the build pins the pulled digest
 [[ $EUID -ne 0 ]] || { echo "run as your normal user; the script calls sudo only for the load step" >&2; exit 1; }
-command -v podman >/dev/null || { echo "podman is not installed: sudo apt install podman" >&2; exit 1; }
+case "$CONTAINER_RUNTIME" in
+    podman) ;;
+    docker) [[ -z "$COLLECTOR_ACCOUNT" ]] || { echo "Docker is for the local mode only (pass \"\" as the account)" >&2; exit 1; } ;;
+    *) echo "PAPERWATCH_CONTAINER_RUNTIME must be podman or docker, not $CONTAINER_RUNTIME" >&2; exit 1 ;;
+esac
+command -v "$CONTAINER_RUNTIME" >/dev/null || { echo "$CONTAINER_RUNTIME is not installed" >&2; exit 1; }
 
 cd "$(dirname "$0")/extractor"
-podman pull "$BASE_IMAGE_NAME"
-BASE_IMAGE_DIGEST="$(podman image inspect --format '{{.Digest}}' "$BASE_IMAGE_NAME")"
-podman build --pull=never --build-arg "BASE_IMAGE=${BASE_IMAGE_REPOSITORY}@${BASE_IMAGE_DIGEST}" \
-    --tag "$BUILD_TAG" .
-IMAGE_ID="$(podman image inspect --format '{{.Id}}' "$BUILD_TAG")"
+"$CONTAINER_RUNTIME" pull "$BASE_IMAGE_NAME"
+if [[ "$CONTAINER_RUNTIME" == docker ]]; then
+    BASE_IMAGE_DIGEST="$(docker image inspect --format '{{index .RepoDigests 0}}' "$BASE_IMAGE_NAME")"
+    BASE_IMAGE_DIGEST="${BASE_IMAGE_DIGEST#*@}"
+    docker build --pull=false --build-arg "BASE_IMAGE=${BASE_IMAGE_REPOSITORY}@${BASE_IMAGE_DIGEST}" \
+        --tag "$BUILD_TAG" --file Containerfile .
+else
+    BASE_IMAGE_DIGEST="$(podman image inspect --format '{{.Digest}}' "$BASE_IMAGE_NAME")"
+    podman build --pull=never --build-arg "BASE_IMAGE=${BASE_IMAGE_REPOSITORY}@${BASE_IMAGE_DIGEST}" \
+        --tag "$BUILD_TAG" .
+fi
+IMAGE_ID="$("$CONTAINER_RUNTIME" image inspect --format '{{.Id}}' "$BUILD_TAG")"
+IMAGE_ID="${IMAGE_ID#sha256:}"   # Docker prints the id with its algorithm
 echo "built $BUILD_TAG = $IMAGE_ID (base ${BASE_IMAGE_REPOSITORY}@${BASE_IMAGE_DIGEST})"
-podman run --rm --pull=never --network=none --read-only --entrypoint cat "$IMAGE_ID" \
+"$CONTAINER_RUNTIME" run --rm --pull=never --network=none --read-only --entrypoint cat "$IMAGE_ID" \
     /opt/paperwatch-extractor/PACKAGE_VERSIONS
 
 if [[ -z "$COLLECTOR_ACCOUNT" ]]; then

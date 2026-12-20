@@ -16,17 +16,17 @@ that every number in the claim occurs in a cited passage (so the writer cannot i
 A comparison may be named by id, but only one from the input.
 
 Quotations and numbers are checked against the FULL text of the passages the selected reviews cite
-(`citable_passages`); the model is shown them cut to a length (paperwatch.reporting.report_synthesis).
+(`citable_passages`); the model is shown them cut to a length (paperwatch.pipeline.reporting.report_synthesis).
 
-Lengths: the prompt asks for TARGET_* characters; the host rejects only beyond MAXIMUM_* (third pilot, 2026-11-23:
-every paper reason and connected finding of the first answer was 563-903 characters against a stated 600).
+Lengths: the prompt asks for TARGET_* characters; the host rejects only beyond MAXIMUM_* (a model's paper reasons run
+a little over a stated 600 characters, and a repair call for that costs more than the extra words).
 
-"Fix, then drop" (as for the evidence readers, roles/answer_salvage.py; second pilot, 2026-11-22: the writer's repair
-was rejected for two miscited excerpts and the whole overview was lost). Before an answer is rejected, the host
+"Fix, then drop" (as for the evidence readers, roles/answer_salvage.py; without it a repair rejected for two
+miscited excerpts would lose the whole overview). Before an answer is rejected, the host
   * moves an evidence item whose excerpt is not in its passage to the ONE passage of the same review that holds it,
   * adds evidence for a number the claim's evidence does not state: a short quotation, taken word for word from
     the passage chosen as for the reviewer (answer_salvage.choose_passages_for_numbers), among the passages of the
-    reviews the claim already cites (third pilot: "a systematic review of 38 studies" cost the whole overview),
+    reviews the claim already cites ("a systematic review of 38 studies" restated from a summary would otherwise cost the whole overview),
   * drops evidence items that still fail, unknown comparison ids, and duplicate or unknown paper reasons,
   * drops a connected finding or a paper reason whose claim still fails (the report shows that paper's saved topic
     rationale instead),
@@ -34,7 +34,7 @@ and the corrected answer must pass every check again, except that it may lack so
 read_first are given up only as a last resort: such a corrected answer (overview empty; read_first back to the top
 paper, without an explanation) is used only when the repair call cannot do better, never instead of it.
 
-Role input (plain data, built by paperwatch.reporting.report_synthesis):
+Role input (plain data, built by paperwatch.pipeline.reporting.report_synthesis):
     report_date, topics [{topic_id, question}],
     papers       [{review_id, entry_label, title, year, coverage, best_topic_id, summary, research_question, method,
                    evaluation_setting, assumptions, results, limitations, topic_rationale, passages}]
@@ -49,15 +49,16 @@ import copy
 import json
 from typing import Any
 
-from paperwatch.reading.evidence_checks import check_excerpt_matches_passage, check_numbers_occur_in_passages
+from paperwatch.core.plurals import count_noun
 from paperwatch.roles.answer_salvage import AnswerSalvage
 from paperwatch.roles.base import RoleDefinition, RoleInput
+from paperwatch.roles.evidence_checks import check_excerpt_matches_passage, check_numbers_occur_in_passages
 from paperwatch.roles.keyed_evidence import KeyedEvidenceCorrections, evidence_passage_key
 from paperwatch.roles.output_guards import find_invented_web_addresses
 
 WRITER_ROLE_NAME = "writer"
-# v2 (2026-11-21): the prompt states the length limits the host checks (the first pilot's first answer broke them)
-# and asks for the passage that holds each quoted number.
+# Prompt versions: v2: the prompt states the length limits the host checks and asks for the passage that holds each
+# quoted number.
 WRITER_PROMPT_VERSION = "writer-v2"
 TARGET_OVERVIEW_CHARACTERS = 900  # what the prompt asks for
 MAXIMUM_OVERVIEW_CHARACTERS = 1300  # what the host accepts
@@ -214,17 +215,17 @@ def _find_writer_problems(
         for evidence_index, item in enumerate(evidence, start=1):
             item_where = f"{where}.evidence[{evidence_index}]"
             if item["review_id"] not in selected_review_ids:
-                problems.append(f"{item_where}: review id '{item['review_id']}' is not one of today's papers")
+                problems.append(f"{item_where}: review id {item['review_id']!r} is not one of today's papers")
                 continue
             if only_review_id is not None and item["review_id"] != only_review_id:
                 problems.append(
-                    f"{item_where}: cite passages of review '{only_review_id}' here, not '{item['review_id']}'"
+                    f"{item_where}: cite passages of review {only_review_id!r} here, not {item['review_id']!r}"
                 )
                 continue
             passage_key = evidence_passage_key(item["review_id"], item["passage_id"])
             if passage_key not in passage_text_by_key:
                 problems.append(
-                    f"{item_where}: passage '{item['passage_id']}' is not a passage of review '{item['review_id']}'"
+                    f"{item_where}: passage {item['passage_id']!r} is not a passage of review {item['review_id']!r}"
                 )
                 continue
             problems.extend(
@@ -255,11 +256,11 @@ def _find_writer_problems(
             problems.append(f"{where}: a finding must cite at least one passage of today's papers")
         for comparison_id in finding["comparison_ids"]:
             if comparison_id not in known_comparison_ids:
-                problems.append(f"{where}: comparison id '{comparison_id}' is not in the input")
+                problems.append(f"{where}: comparison id {comparison_id!r} is not in the input")
 
     read_first = validated_output["read_first"]
     if read_first["review_id"] not in selected_review_ids:
-        problems.append(f"read_first: review id '{read_first['review_id']}' is not one of today's papers")
+        problems.append(f"read_first: review id {read_first['review_id']!r} is not one of today's papers")
     elif allow_given_up_parts and is_given_up_read_first(read_first):
         pass
     else:
@@ -278,10 +279,10 @@ def _find_writer_problems(
         where = f"paper_reasons[{index}]"
         review_id = paper_reason["review_id"]
         if review_id not in selected_review_ids:
-            problems.append(f"{where}: review id '{review_id}' is not one of today's papers")
+            problems.append(f"{where}: review id {review_id!r} is not one of today's papers")
             continue
         if review_id in reasons_seen:
-            problems.append(f"{where}: review '{review_id}' already has a reason; give exactly one per paper")
+            problems.append(f"{where}: review {review_id!r} already has a reason; give exactly one per paper")
             continue
         reasons_seen.append(review_id)
         check_evidence(
@@ -292,7 +293,7 @@ def _find_writer_problems(
             only_review_id=review_id,
         )
         if review_id in reviews_with_passages and not paper_reason["evidence"]:
-            problems.append(f"{where}: cite at least one passage of review '{review_id}'")
+            problems.append(f"{where}: cite at least one passage of review {review_id!r}")
     missing_reasons = [review_id for review_id in selected_review_ids if review_id not in reasons_seen]
     if missing_reasons and require_every_paper_reason:
         problems.append(f"paper_reasons: give a reason for every paper; missing {', '.join(missing_reasons)}")
@@ -367,7 +368,7 @@ def _salvage_writer_answer(answer: dict[str, Any], role_input: RoleInput) -> Ans
     read_first = corrected["read_first"]
     read_first_problem = ""
     if read_first["review_id"] not in corrections.passage_text_by_review_id:
-        read_first_problem = f"read_first: review id '{read_first['review_id']}' is not one of today's papers"
+        read_first_problem = f"read_first: review id {read_first['review_id']!r} is not one of today's papers"
     else:
         read_first_review_id = read_first["review_id"]
         read_first["evidence"] = corrections.fix_evidence(
@@ -402,7 +403,9 @@ def _salvage_writer_answer(answer: dict[str, Any], role_input: RoleInput) -> Ans
             if comparison_id not in corrections.known_comparison_ids
         ]
         if unknown_comparison_ids:
-            corrections.dropped_items.append(f"{where}: unknown comparison id(s) {', '.join(unknown_comparison_ids)}")
+            corrections.dropped_items.append(
+                f"{where}: {count_noun(len(unknown_comparison_ids), 'unknown comparison id')} {', '.join(unknown_comparison_ids)}"
+            )
             finding["comparison_ids"] = [
                 comparison_id
                 for comparison_id in finding["comparison_ids"]
@@ -424,7 +427,7 @@ def _salvage_writer_answer(answer: dict[str, Any], role_input: RoleInput) -> Ans
         where = f"paper_reasons[{reason_index}]"
         review_id = paper_reason["review_id"]
         if review_id not in corrections.passage_text_by_review_id or review_id in kept_reasons:
-            corrections.dropped_items.append(f"{where}: unknown or repeated review '{review_id}'")
+            corrections.dropped_items.append(f"{where}: unknown or repeated review {review_id!r}")
             continue
         paper_reason["evidence"] = corrections.fix_evidence(paper_reason["evidence"], where, only_review_id=review_id)
         paper_reason["evidence"] = corrections.add_number_evidence(
@@ -445,7 +448,7 @@ def _salvage_writer_answer(answer: dict[str, Any], role_input: RoleInput) -> Ans
         if review_id not in kept_reasons and not any(
             reason["review_id"] == review_id for reason in answer["paper_reasons"]
         ):
-            corrections.dropped_items.append(f"paper_reasons: no reason for review '{review_id}'")
+            corrections.dropped_items.append(f"paper_reasons: no reason for review {review_id!r}")
     corrected["paper_reasons"] = list(kept_reasons.values())
 
     return AnswerSalvage(

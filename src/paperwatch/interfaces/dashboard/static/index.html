@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>paperwatch</title>
+<link rel="stylesheet" href="/css/dashboard.css">
+<script type="module" src="/js/main.js"></script>
+</head>
+<body>
+<a class="skip-link" href="#view">Skip to the content</a>
+<header class="top">
+  <div class="brand">
+    <span class="brand-name">paperwatch</span>
+    <span class="clock" id="clock" aria-label="Current time"></span>
+    <span class="clock-zone" id="clock-zone"></span>
+  </div>
+  <nav id="nav" class="nav" aria-label="Views" hidden>
+    <a href="#/">Overview</a>
+    <a href="#/reports">Reports</a>
+    <a href="#/papers">Papers</a>
+    <a href="#/topics">Topics</a>
+    <a href="#/activity">Activity</a>
+    <a href="#/models">Models</a>
+    <a href="#/quality">Quality</a>
+    <a href="#/requests">Requests</a>
+  </nav>
+  <div class="tools">
+    <span class="freshness" id="freshness" aria-live="polite"></span>
+    <span class="update-notice" id="update-notice" role="status" hidden></span>
+    <div class="session-area" id="session-area"></div>
+    <button type="button" class="theme-switch" id="theme-switch">Theme: system</button>
+  </div>
+</header>
+<p class="banner" id="banner" role="note" hidden></p>
+<p class="connection-problem" id="connection" role="alert" hidden></p>
+<main id="view" class="main" tabindex="-1">
+  <noscript><p class="empty-state">The dashboard needs JavaScript. The same data is in <code>paperwatch status</code> and the daily report files.</p></noscript>
+</main>
+<footer class="footer" id="footer">paperwatch</footer>
+</body>
+</html>

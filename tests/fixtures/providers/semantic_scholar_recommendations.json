@@ -1,0 +1,123 @@
+{
+ "recommendedPapers": [
+  {
+   "paperId": "2f400a794365efc791e297537d807d085a6f65a8",
+   "externalIds": {
+    "CorpusId": 296430046
+   },
+   "title": "Transformer Models: Key Methodologies, Next Sentence Prediction, GLUE Benchmark, and Transfer Learning",
+   "venue": "International Journal of Intelligent Systems and Applications in Engineering",
+   "year": 2020,
+   "citationCount": 0,
+   "publicationTypes": [
+    "JournalArticle"
+   ],
+   "publicationDate": null,
+   "authors": [
+    {
+     "authorId": "2469424608",
+     "name": "Pratap Singh Barth"
+    }
+   ],
+   "abstract": "This research work undertakes a comprehensive examination of the nascent yet rapidly"
+  },
+  {
+   "paperId": "ec8180f5d4744299aee8b01bc495211ef62ddb67",
+   "externalIds": {
+    "DOI": "10.20944/preprints202208.0238.v1",
+    "CorpusId": 297437169
+   },
+   "title": "A Simple Survey of Pre-trained Language Models",
+   "venue": "Preprints.org",
+   "year": 2022,
+   "citationCount": 3,
+   "publicationTypes": [
+    "Study",
+    "Review"
+   ],
+   "publicationDate": null,
+   "authors": [
+    {
+     "authorId": "2312825201",
+     "name": "Zhen-Yi Zhu"
+    }
+   ],
+   "abstract": "Pre-trained Language Models (PTLM) have remarkable and successful performance in solving lots"
+  },
+  {
+   "paperId": "6592c5f57632483304238d7bfb6db1e50d90b2e9",
+   "externalIds": {
+    "ArXiv": "2611.41554",
+    "CorpusId": 296642576
+   },
+   "title": "What Makes Decoder-Based Sentence Embeddings Strong? Rethinking Encoder and Decoder Architectures for Sentence Embeddings",
+   "venue": "",
+   "year": 2026,
+   "citationCount": 0,
+   "publicationTypes": null,
+   "publicationDate": "2026-11-30",
+   "authors": [
+    {
+     "authorId": "2535060880",
+     "name": "Tatsuki Okada"
+    },
+    {
+     "authorId": "2375227",
+     "name": "Toru Sugimoto"
+    },
+    {
+     "authorId": "2204051777",
+     "name": "Yusuke Sakai"
+    }
+   ],
+   "abstract": "It is known that adapting large pre-trained decoder models for sentence embeddings"
+  },
+  {
+   "paperId": "7ecac0f0763fa2c0098535ebd7fe19f869e79a46",
+   "externalIds": {
+    "DOI": "10.21203/rs.3.rs-2764424/v1",
+    "CorpusId": 297599169
+   },
+   "title": "Grammatical Error Correction with Pre-trained Embeddings and Masked-Language Modeling",
+   "venue": "Research Square",
+   "year": 2023,
+   "citationCount": 0,
+   "publicationTypes": [
+    "Study"
+   ],
+   "publicationDate": null,
+   "authors": [
+    {
+     "authorId": "2597006757",
+     "name": "Debartha Saha"
+    },
+    {
+     "authorId": "2305086",
+     "name": "Thoudam Doren Singh"
+    }
+   ],
+   "abstract": ". In recent years, use of pre-trained model for a sequence-to-sequence is"
+  },
+  {
+   "paperId": "ea57f9b029cb787b9a5e777c0079ca72a90ffe06",
+   "externalIds": {
+    "CorpusId": 296675547
+   },
+   "title": "Natural Language Processing Using Transformer-Based Deep Learning Models",
+   "venue": "International Journal of Artificial Intelligence, Computer Science, Management and Technology",
+   "year": 2025,
+   "citationCount": 0,
+   "publicationTypes": [
+    "JournalArticle"
+   ],
+   "publicationDate": null,
+   "authors": [
+    {
+     "authorId": "2291678223",
+     "name": "Shubham Soni"
+    }
+   ],
+   "abstract": "The advent of deep learning models based on transformers has revolutionized natural"
+  }
+ ]
+}

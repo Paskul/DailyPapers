@@ -22,11 +22,16 @@ from typing import Any
 import pytest
 from conftest import RECORDED_PAPER_FIXTURE, build_in_process_app, find_unused_local_port
 
-from paperwatch.commands.access_check_command import build_minimal_pdf_bytes
-from paperwatch.commands.work_command import WorkCycleOutcome, run_single_work_cycle
+from paperwatch.app.worker.work_cycle import WorkCycleOutcome, run_single_work_cycle
 from paperwatch.config import ExtractorSettings
-from paperwatch.errors import ExtractionError, ExtractionTimedOut, SourceAccessDenied
-from paperwatch.network.egress_guard import (
+from paperwatch.core.errors import ExtractionError, ExtractionTimedOut, SourceAccessDenied
+from paperwatch.interfaces.cli.commands.access_check_command import build_minimal_pdf_bytes
+from paperwatch.pipeline.fulltext.sandboxed_extractor import (
+    build_extractor_container_command,
+    describe_extractor_readiness,
+    extract_text_in_sandbox,
+)
+from paperwatch.security.egress_guard import (
     EgressBlocked,
     build_collector_policy,
     build_local_model_policy,
@@ -34,8 +39,7 @@ from paperwatch.network.egress_guard import (
     is_public_internet_address,
     temporarily_armed_egress_policy,
 )
-from paperwatch.sandboxed_extractor import build_extractor_container_command, extract_text_in_sandbox
-from paperwatch.source_cache import store_source_bytes
+from paperwatch.storage.source_cache import store_source_bytes
 
 REPOSITORY_DIR = Path(__file__).resolve().parents[1]
 EXTRACTOR_ENTRYPOINT = REPOSITORY_DIR / "deploy" / "extractor" / "extract_text.py"
@@ -121,9 +125,9 @@ def test_cli_arms_the_policy_of_each_command(initialized_home):
     """Run the real CLI wiring in a fresh process and try a forbidden connection from inside it."""
     probe_script = textwrap.dedent(f"""
         import socket, sys
-        from paperwatch.cli import arm_egress_policy_for_command
+        from paperwatch.interfaces.cli.main import arm_egress_policy_for_command
         from paperwatch.config import load_app_config
-        from paperwatch.network.egress_guard import EgressBlocked
+        from paperwatch.security.egress_guard import EgressBlocked
         arm_egress_policy_for_command(sys.argv[1], load_app_config(__import__("pathlib").Path({str(initialized_home.home_dir)!r})))
         try:
             socket.create_connection(("192.0.2.1", 443), timeout=2)
@@ -181,6 +185,37 @@ def test_extractor_command_has_no_network_a_read_only_root_and_one_read_only_inp
     assert mounts == [f"--mount=type=bind,source={input_path},target=/input/source,readonly"]
     assert command[-1] == PINNED_TEST_IMAGE  # fixed entrypoint: nothing after the image
     assert not any(option.startswith(("--env", "-e", "--secret", "--device")) for option in command)
+
+
+@pytest.mark.parametrize("runtime", ["podman", "docker", "/usr/local/bin/docker"])
+def test_both_runtimes_get_the_same_isolation_and_docker_never_runs_as_root(tmp_path, runtime):
+    input_path = cached_pdf(tmp_path / "cache")
+    settings = ExtractorSettings(container_runtime=runtime, image=PINNED_TEST_IMAGE)
+    command = build_extractor_container_command(settings, input_path, "c1")
+    assert command[0] == runtime and command[1] == "run"
+    for required_option in ("--network=none", "--read-only", "--pull=never", "--cap-drop=all", "--rm"):
+        assert required_option in command
+    assert "--security-opt=no-new-privileges" in command
+    assert command[-1] == PINNED_TEST_IMAGE
+    if runtime == "podman":
+        assert "--no-hosts" in command and any(option.startswith("--timeout=") for option in command)
+        assert not any(option.startswith("--user") for option in command)  # rootless: root maps to this account
+    else:
+        [user_option] = [option for option in command if option.startswith("--user=")]
+        user_id, group_id = user_option.removeprefix("--user=").split(":")
+        assert int(user_id) != 0 and int(group_id) != 0
+        assert "--no-hosts" not in command and not any(option.startswith("--timeout") for option in command)
+
+
+def test_extractor_readiness_names_what_is_missing_and_collect_skips_extraction_without_a_runtime(tmp_path):
+    missing_runtime = ExtractorSettings(container_runtime=str(tmp_path / "no-such-runtime"), image=PINNED_TEST_IMAGE)
+    readiness = describe_extractor_readiness(missing_runtime)
+    assert not readiness.ready and "no container runtime" in readiness.detail and "abstracts" in readiness.detail
+    assert readiness.hint and "docker" in readiness.hint
+    stub_path = write_stub_container_runtime(tmp_path, "exit 0")
+    no_image = describe_extractor_readiness(ExtractorSettings(container_runtime=str(stub_path)))
+    assert not no_image.ready and "image is not set" in no_image.detail
+    assert describe_extractor_readiness(stub_extractor_settings(stub_path)).ready
 
 
 def test_parser_timeout_stops_the_container_and_the_next_file_still_extracts(tmp_path):
@@ -287,9 +322,9 @@ def test_real_podman_sandbox_extracts_text(tmp_path):
 
 
 def test_worker_rechecks_a_queued_edition_against_the_catalog_before_reading(tmp_path):
-    from paperwatch.catalog import record_collected_paper
-    from paperwatch.screening.review_promotion import promote_paper_directly_and_queue_review
-    from paperwatch.sources.fixture_source import RecordedFixtureSource
+    from paperwatch.providers.fixture_source import RecordedFixtureSource
+    from paperwatch.storage.catalog import record_collected_paper
+    from paperwatch.storage.promotions import promote_paper_directly_and_queue_review
 
     app = build_in_process_app(tmp_path / "home")
     paper_id = record_collected_paper(
@@ -300,7 +335,7 @@ def test_worker_rechecks_a_queued_edition_against_the_catalog_before_reading(tmp
     cycle_report = run_single_work_cycle(app, probe_paused_model_now=False)
     assert cycle_report.outcome == WorkCycleOutcome.JOB_RETRY_SCHEDULED
     assert "not in the catalog" in str(cycle_report.failure)
-    assert app.model_client.received_requests == []  # nothing was read
+    assert app.model_backend.received_requests == []  # nothing was read
     app.close()
 
 
@@ -316,13 +351,14 @@ def test_public_topic_terms_are_validated_before_they_can_leave_the_machine(
     initialized_home, topic_line, expected_message
 ):
     (initialized_home.home_dir / "topics.toml").write_text(f'[[topics]]\nid = "t"\nquestion = "Q?"\n{topic_line}\n')
-    result = initialized_home.run_cli("status")
+    result = initialized_home.run_cli("init")  # imports topics.toml into the database, which has none yet
     assert result.exit_code == 2 and expected_message in result.stderr
+    assert initialized_home.query("SELECT COUNT(*) AS n FROM topics")[0]["n"] == 0
 
 
 def test_unpinned_extractor_image_is_refused(initialized_home):
     initialized_home.replace_in_config('image = ""', 'image = "localhost/paperwatch-extractor:latest"')
-    result = initialized_home.run_cli("status")
+    result = initialized_home.run_cli("status", "--all")
     assert result.exit_code == 2 and "is not pinned" in result.stderr
 
 

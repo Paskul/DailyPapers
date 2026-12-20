@@ -1,0 +1,307 @@
+"""Promotion with abstract triage on: what promotion reads before choosing, and what it marks after.
+
+Before choosing (inside promotion's write transaction): the current ratings of every topic (rated under the topic's
+present relevance hash and the role's present prompt version) and the topics in FALLBACK, whose short-listed papers
+have waited for a rating longer than `max_wait_hours`. After choosing: each topic's new short list among the papers
+still promotable (triage_shortlist.py), its run summary, and one `abstract_triage` job for each topic whose list holds
+a paper without a current rating. The choice itself is rated_promotion_selection.py.
+
+Awaiting ratings (`collect --await-ratings`, what the scheduler passes to the collect that searches, because a
+follow-up pass without searches comes after the rating step): a topic whose new short list holds a paper that this run
+sends to the model spends none of its share now, and no spare slot is spent either, so that the follow-up pass fills
+them from every rating, the newcomers' included, best first. Without it a run promotes from the ratings that exist,
+which are the previous run's: its newcomers are read a pass later. A topic in fallback never waits (the fallback rule
+already bounds how long a slow model may delay promotion), nor does a topic whose short list is fully rated.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta
+
+from paperwatch.config import ScreeningSettings, TriageSettings
+from paperwatch.core.abstract_triage import ShortlistInclusion
+from paperwatch.core.clock import format_utc_timestamp, parse_utc_timestamp
+from paperwatch.core.plurals import count_noun
+from paperwatch.pipeline.screening.abstract_triage import queue_abstract_triage_jobs
+from paperwatch.pipeline.screening.candidate_ranking import CandidateRanking
+from paperwatch.pipeline.screening.promotion_selection import PromotionCandidate, PromotionDecision, SlotsAvailable
+from paperwatch.pipeline.screening.rated_promotion_selection import TriageSelectionRules
+from paperwatch.pipeline.screening.triage_shortlist import TopicShortlist, mark_topic_shortlist
+from paperwatch.storage.abstract_triage_store import (
+    TopicTriageRun,
+    clear_shortlists_except,
+    load_current_ratings,
+    load_earliest_waiting_since,
+    load_given_up_paper_ids,
+    load_waiting_shortlist,
+    replace_topic_shortlist,
+    store_topic_triage_run,
+)
+
+
+@dataclass(frozen=True)
+class TriageInputs:
+    ratings: dict[str, dict[str, int]]  # {paper id: {topic id: current rating}}
+    rules: TriageSelectionRules
+    # {topic id: papers no longer offered to the model under the topic's present relevance (no rating will come)}
+    given_up_paper_ids_by_topic_id: Mapping[str, frozenset[str]] = field(default_factory=dict)
+
+
+def load_triage_inputs(
+    connection: sqlite3.Connection,
+    relevance_by_topic_id: Mapping[str, str],
+    triage_settings: TriageSettings,
+    moment: datetime,
+) -> TriageInputs:
+    deadline = moment - timedelta(hours=triage_settings.max_wait_hours)
+    fallback = frozenset(
+        topic_id
+        for topic_id, waiting_since in load_earliest_waiting_since(connection, relevance_by_topic_id).items()
+        if parse_utc_timestamp(waiting_since) <= deadline
+    )
+    return TriageInputs(
+        load_current_ratings(connection, relevance_by_topic_id),
+        TriageSelectionRules(triage_settings.minimum_rating, fallback),
+        load_given_up_paper_ids(connection, relevance_by_topic_id),
+    )
+
+
+@dataclass
+class TriageRunSummary:
+    """What this run's triage marking did, for `collect`'s summary line."""
+
+    shortlisted: int = 0
+    rated: int = 0  # short-listed papers already rated (current)
+    waiting: int = 0
+    jobs_queued: int = 0
+    empty_slots: int = 0
+    fallback_topic_ids: list[str] = field(default_factory=list)
+    awaiting_topic_count: int = 0  # topics whose slots were kept open for the follow-up pass
+    slots_awaiting_ratings: int = 0  # ... and how many slots (their shares and the spare slots)
+
+    def describe(self) -> str:
+        line = (
+            f"Abstract triage: {count_noun(self.shortlisted, 'paper')} on the short lists, {self.rated} rated, {self.waiting} "
+            f"waiting for a rating ({count_noun(self.jobs_queued, 'triage job')} queued); {count_noun(self.empty_slots, 'slot')} left empty"
+        )
+        if self.fallback_topic_ids:
+            line += (
+                f"; {count_noun(len(self.fallback_topic_ids), 'topic')} waited too long for ratings and were promoted by fused "
+                "score"
+            )
+        if self.awaiting_topic_count:
+            line += (
+                f"; {count_noun(self.slots_awaiting_ratings, 'slot')} kept open for the follow-up pass: "
+                f"{count_noun(self.awaiting_topic_count, 'topic')} {'waits' if self.awaiting_topic_count == 1 else 'wait'} "
+                "for the ratings of new papers"
+            )
+        return line
+
+
+RatedSelector = Callable[[SlotsAvailable], list[PromotionDecision]]
+"""The rated selection (rated_promotion_selection.py) over the given slots."""
+
+
+@dataclass(frozen=True)
+class RatedChoice:
+    decisions: list[PromotionDecision]
+    awaiting_topic_ids: frozenset[str] = frozenset()
+    slots_awaiting_ratings: int = 0  # regular slots kept open for the follow-up pass
+
+
+def choose_rated_promotions(
+    select: RatedSelector,
+    *,
+    ranking: CandidateRanking,
+    candidates: Sequence[PromotionCandidate],
+    slots: SlotsAvailable,
+    inputs: TriageInputs,
+    screening_settings: ScreeningSettings,
+    triage_settings: TriageSettings,
+    moment: datetime,
+    await_ratings: bool,
+) -> RatedChoice:
+    """Today's rated promotions. Without `await_ratings`: one selection from the ratings that exist. With it: the
+    topics whose short list, as this run would mark it if it promoted nothing, holds a paper waiting for a rating
+    (topics in fallback excepted) are left out of the selection, which may then fill only the other topics' shares.
+
+    The list before promotion is the one that tells: the list a topic marks after promoting always refills with
+    papers from below it that were never offered, and those are not news a follow-up pass should wait for. A paper
+    another topic takes in this run may still make a topic wait for its rating; the follow-up pass then fills it."""
+    if not await_ratings:
+        return RatedChoice(select(slots))
+    shortlists = plan_topic_shortlists(
+        ranking=ranking,
+        candidates=candidates,
+        decisions=(),
+        slots=slots,
+        screening_settings=screening_settings,
+        triage_settings=triage_settings,
+        utc_day=format_utc_timestamp(moment)[:10],
+    )
+    awaiting = topics_awaiting_ratings(shortlists, inputs)
+    if not awaiting:
+        return RatedChoice(select(slots))
+    selection_slots = withhold_slots_of_topics(slots, awaiting)
+    return RatedChoice(
+        select(selection_slots),
+        awaiting,
+        slots.remaining_regular_slots - selection_slots.remaining_regular_slots,
+    )
+
+
+def topics_awaiting_ratings(shortlists: Mapping[str, TopicShortlist], inputs: TriageInputs) -> frozenset[str]:
+    """The topics, not in fallback, whose short list holds a paper without a current rating that is still offered."""
+    return frozenset(
+        topic_id
+        for topic_id, shortlist in shortlists.items()
+        if topic_id not in inputs.rules.fallback_topic_ids
+        and any(
+            topic_id not in inputs.ratings.get(entry.paper_id, {})
+            and entry.paper_id not in inputs.given_up_paper_ids_by_topic_id.get(topic_id, frozenset())
+            for entry in shortlist.entries
+        )
+    )
+
+
+def withhold_slots_of_topics(slots: SlotsAvailable, topic_ids: frozenset[str]) -> SlotsAvailable:
+    """The slots with the shares of `topic_ids` taken out, and no spare slot: only the other topics' shares remain."""
+    shares = {
+        topic_id: share for topic_id, share in slots.remaining_share_by_topic_id.items() if topic_id not in topic_ids
+    }
+    return replace(
+        slots,
+        remaining_share_by_topic_id=shares,
+        remaining_regular_slots=min(slots.remaining_regular_slots, sum(shares.values())),
+        remaining_new_release_by_topic_id={
+            topic_id: reserved
+            for topic_id, reserved in slots.remaining_new_release_by_topic_id.items()
+            if topic_id not in topic_ids
+        },
+    )
+
+
+def plan_topic_shortlists(
+    *,
+    ranking: CandidateRanking,
+    candidates: Sequence[PromotionCandidate],
+    decisions: Sequence[PromotionDecision],
+    slots: SlotsAvailable,
+    screening_settings: ScreeningSettings,
+    triage_settings: TriageSettings,
+    utc_day: str,
+) -> dict[str, TopicShortlist]:
+    """{topic id: its short list} among the papers still promotable after `decisions`. Pure: stores nothing."""
+    promoted = {decision.paper_id for decision in decisions}
+    by_id = {candidate.paper_id: candidate for candidate in candidates}
+    shortlists: dict[str, TopicShortlist] = {}
+    for topic_id, topic_ranking in ranking.topics.items():
+
+        def promotable(paper_id: str, topic: str = topic_id) -> bool:
+            candidate = by_id.get(paper_id)
+            return (
+                candidate is not None
+                and paper_id not in promoted
+                and candidate.score_by_topic_id.get(topic, -1.0) >= screening_settings.minimum_screening_score
+                and (
+                    screening_settings.minimum_unnormalized_score <= 0
+                    or candidate.unnormalized_score_by_topic_id.get(topic, 0.0)
+                    >= screening_settings.minimum_unnormalized_score
+                )
+            )
+
+        fused = topic_ranking.fused_scores()
+        ranked_paper_ids = [
+            paper_id
+            for paper_id in sorted(fused, key=lambda paper_id: (-fused[paper_id], paper_id))
+            if promotable(paper_id)
+        ]
+        shortlists[topic_id] = mark_topic_shortlist(
+            topic_id,
+            ranked_paper_ids,
+            frozenset(paper_id for paper_id in ranked_paper_ids if by_id[paper_id].is_new_release),
+            slots.daily_share_by_topic_id.get(topic_id, 0),
+            triage_settings,
+            utc_day,
+        )
+    return shortlists
+
+
+def mark_shortlists_and_queue_triage(
+    connection: sqlite3.Connection,
+    *,
+    ranking: CandidateRanking,
+    candidates: Sequence[PromotionCandidate],
+    decisions: Sequence[PromotionDecision],
+    slots: SlotsAvailable,
+    inputs: TriageInputs,
+    relevance_by_topic_id: Mapping[str, str],
+    screening_settings: ScreeningSettings,
+    triage_settings: TriageSettings,
+    max_attempts_per_job: int,
+    moment: datetime,
+    awaiting: RatedChoice | None = None,
+) -> TriageRunSummary:
+    """Mark every ranked topic's short list among the papers still promotable, store its run summary, and queue a
+    triage job where a listed paper waits for a rating. Call inside promotion's write transaction. `awaiting`: the
+    choice that kept slots open for the follow-up pass (recorded per topic, so the scheduler knows one is owed)."""
+    summary = TriageRunSummary(fallback_topic_ids=sorted(inputs.rules.fallback_topic_ids))
+    awaiting_topic_ids = awaiting.awaiting_topic_ids if awaiting is not None else frozenset()
+    held_slots = awaiting.slots_awaiting_ratings if awaiting is not None else 0
+    marked_at = format_utc_timestamp(moment)
+    promoted_count_by_topic: dict[str, int] = {}
+    for decision in decisions:
+        promoted_count_by_topic[decision.selecting_topic_id] = (
+            promoted_count_by_topic.get(decision.selecting_topic_id, 0) + 1
+        )
+    shortlists = plan_topic_shortlists(
+        ranking=ranking,
+        candidates=candidates,
+        decisions=decisions,
+        slots=slots,
+        screening_settings=screening_settings,
+        triage_settings=triage_settings,
+        utc_day=marked_at[:10],
+    )
+    topics_to_queue: list[tuple[str, str]] = []
+    for topic_id, topic_ranking in ranking.topics.items():
+        relevance = relevance_by_topic_id[topic_id]
+        shortlist = shortlists[topic_id]
+        replace_topic_shortlist(connection, topic_id, relevance, shortlist.entries, marked_at)
+        waiting = len(load_waiting_shortlist(connection, topic_id, relevance))
+        current = sum(topic_id in inputs.ratings.get(entry.paper_id, {}) for entry in shortlist.entries)
+        open_share = max(
+            0, slots.remaining_share_by_topic_id.get(topic_id, 0) - promoted_count_by_topic.get(topic_id, 0)
+        )
+        topic_awaits = topic_id in awaiting_topic_ids
+        store_topic_triage_run(
+            connection,
+            TopicTriageRun(
+                topic_id=topic_id,
+                marked_at=marked_at,
+                pool_size=topic_ranking.pool_size,
+                shortlist_size=shortlist.count(ShortlistInclusion.TOP),
+                new_release_count=shortlist.count(ShortlistInclusion.NEW_RELEASE),
+                exploration_count=shortlist.count(ShortlistInclusion.EXPLORATION),
+                empty_slots=0 if topic_awaits else open_share,
+                fell_back=topic_id in inputs.rules.fallback_topic_ids,
+                # At least one: the scheduler reads "a follow-up is owed" from it, also when only spare slots wait.
+                slots_awaiting_ratings=max(1, open_share) if topic_awaits and held_slots else 0,
+            ),
+        )
+        summary.shortlisted += len(shortlist.entries)
+        summary.rated += current
+        summary.waiting += waiting
+        if waiting:
+            topics_to_queue.append((topic_id, relevance))
+    clear_shortlists_except(connection, ranking.topics)
+    summary.empty_slots = max(0, slots.remaining_regular_slots - len(decisions) - held_slots)
+    summary.awaiting_topic_count = len(awaiting_topic_ids) if held_slots else 0
+    summary.slots_awaiting_ratings = held_slots
+    summary.jobs_queued = queue_abstract_triage_jobs(
+        connection, topics_to_queue, max_attempts_per_job=max_attempts_per_job, moment=moment
+    )
+    return summary

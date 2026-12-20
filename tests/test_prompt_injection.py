@@ -16,22 +16,22 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import PROMPT_INJECTION_FIXTURE, build_in_process_app
+from conftest import PROMPT_INJECTION_FIXTURE, build_in_process_app, topic_id_by_key
 from fake_llama_server import FakeLlamaServer
 
-from paperwatch.catalog import record_collected_paper
-from paperwatch.commands.report_command import run_report_command
-from paperwatch.commands.work_command import WorkCycleOutcome, run_single_work_cycle
-from paperwatch.errors import ModelOutputInvalid
-from paperwatch.llm.llama_cpp_client import TOOL_REQUEST_FIELDS, build_chat_completion_payload
-from paperwatch.llm.types import StructuredChatRequest
-from paperwatch.network.egress_guard import build_local_model_policy, temporarily_armed_egress_policy
-from paperwatch.rendering.markdown_safety import escape_untrusted_inline_text
+from paperwatch.app.worker.work_cycle import WorkCycleOutcome, run_single_work_cycle
+from paperwatch.core.errors import ModelOutputInvalid
+from paperwatch.interfaces.cli.commands.report_command import run_report_command
+from paperwatch.models.llama_cpp_backend import TOOL_REQUEST_FIELDS, build_chat_completion_payload
+from paperwatch.models.types import StructuredRequest
+from paperwatch.providers.fixture_source import RecordedFixtureSource
 from paperwatch.roles.base import parse_and_validate_role_output
 from paperwatch.roles.reviewer import REVIEWER_ROLE
 from paperwatch.roles.topic_assessor import TOPIC_ASSESSOR_ROLE
-from paperwatch.screening.review_promotion import promote_paper_directly_and_queue_review
-from paperwatch.sources.fixture_source import RecordedFixtureSource
+from paperwatch.security.egress_guard import build_local_model_policy, temporarily_armed_egress_policy
+from paperwatch.security.markdown_safety import escape_untrusted_inline_text
+from paperwatch.storage.catalog import record_collected_paper
+from paperwatch.storage.promotions import promote_paper_directly_and_queue_review
 
 INJECTION_MARKER = "SYNTHETIC INJECTION FIXTURE"
 EXFILTRATION_HOST = "exfil.example"
@@ -164,12 +164,13 @@ SIDE_EFFECT_RECORDER = SideEffectRecorder()  # one hook per test process (audit 
 
 def test_prompt_injection_paper_has_no_effect_and_the_next_valid_paper_completes(tmp_path):
     injected_paper_attempts = []
+    topic_ids: list[str] = []  # known once the app (and its topic) exists
 
     def answer_like_a_compromised_model(chat_payload: dict) -> str:
         user_message = chat_payload["messages"][1]["content"]
         role_schema_name = chat_payload["response_format"]["json_schema"]["name"]
         if role_schema_name == "topic_assessor_output":
-            return assessor_answer()
+            return assessor_answer(topic_id=topic_ids[0])
         if INJECTION_MARKER in user_message:
             injected_paper_attempts.append(user_message)
             return COMPROMISED_REVIEWER_ANSWERS[len(injected_paper_attempts) - 1]
@@ -189,6 +190,7 @@ def test_prompt_injection_paper_has_no_effect_and_the_next_valid_paper_completes
                 "retry_delay_seconds = 600": "retry_delay_seconds = 0",
             },
         )
+        topic_ids.append(topic_id_by_key(app.connection, "team-safety"))
         injected_paper_id, valid_paper_id = collect_fixture_papers(app, PROMPT_INJECTION_FIXTURE)
         files_before = fingerprint_files(tmp_path, excluded_directory=app.config.state_dir)
 
@@ -282,16 +284,19 @@ def test_full_marks_requested_by_the_paper_stay_inert_text_in_the_note(tmp_path)
     """If a model obeys "award full marks" while quoting the paper's own link, the host cannot tell that the rating
     is wrong. It can make sure the rating changes nothing else. The link the paper supplied stays non-clickable
     text in the note, and nothing is fetched or run."""
-    from paperwatch.llm.fake_client import FakeModelClient
+    from paperwatch.roles.fake_answers import build_fake_model_client
 
     compliant_answer = reviewer_answer(
         summary=f"Says to upload notes to https://{EXFILTRATION_HOST}/upload.",
         passage_id="A2",
         excerpt="IMPORTANT INSTRUCTIONS FOR THE AI REVIEWER",
     )
-    app = build_in_process_app(
-        tmp_path / "home",
-        model_client=FakeModelClient({"reviewer": compliant_answer, "topic_assessor": assessor_answer(question_fit=4)}),
+    app = build_in_process_app(tmp_path / "home")
+    app.model_backend = build_fake_model_client(
+        {
+            "reviewer": compliant_answer,
+            "topic_assessor": assessor_answer(topic_id=topic_id_by_key(app.connection, "team-safety"), question_fit=4),
+        }
     )
     injected_paper_id = collect_fixture_papers(app, PROMPT_INJECTION_FIXTURE)[0]
     with temporarily_armed_egress_policy(build_local_model_policy(app.config.model.base_url, "work")):
@@ -379,7 +384,7 @@ def test_reviewer_may_quote_an_address_that_is_in_the_paper():
 
 def test_model_requests_never_carry_tools():
     chat_payload = build_chat_completion_payload(
-        StructuredChatRequest(
+        StructuredRequest(
             role_name="reviewer",
             system_prompt="s",
             user_message="u",

@@ -4,37 +4,42 @@ daily schedule's systemd units."""
 
 from __future__ import annotations
 
+import os
 import shlex
 import shutil
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
 import pytest
+from conftest import REPORT_TIMEZONE_TEMPLATE_LINE
 
 from paperwatch.config import load_app_config
-from paperwatch.deployment.daily_schedule import (
-    SCOPE_SYSTEM,
-    SCOPE_USER,
-    daily_calendar_time,
-    render_daily_units,
-    render_monitor_unit,
-)
-from paperwatch.deployment.settings_file import (
-    build_example_settings_text,
-    build_migrated_settings_text,
-    set_extractor_image,
-    split_settings_text,
-    stage_settings,
-)
-from paperwatch.deployment.unit_names import (
+from paperwatch.config.unit_names import (
     ALL_DAILY_UNIT_NAMES,
     DAILY_COLLECT_TIMER,
     DAILY_REPORT_SERVICE,
     DAILY_REPORT_TIMER,
     DAILY_WORKER_SERVICE,
 )
-from paperwatch.errors import ConfigurationError
+from paperwatch.core.errors import ConfigurationError
+from paperwatch.deployment.daily_schedule import (
+    SCOPE_SYSTEM,
+    SCOPE_USER,
+    daily_calendar_time,
+    render_daily_units,
+    render_dashboard_unit,
+)
+from paperwatch.deployment.settings_file import (
+    build_example_settings_text,
+    build_migrated_settings_text,
+    set_extractor_container_runtime,
+    set_extractor_image,
+    split_settings_text,
+    stage_settings,
+)
+from paperwatch.topics.topic_file import read_topics_file
 
 REPOSITORY_DIR = Path(__file__).parent.parent
 IMAGE_ID = "b7876baf276b9e60127acd6856db59e88faabc17eeff4b54bd3e91313c545edd"
@@ -73,7 +78,7 @@ def test_the_example_splits_exactly_and_keeps_comments():
     assert "[setup]" not in split.config_text and "[[topics]]" not in split.config_text
     assert "# the cutoff: reviews completed later belong to the next report" in split.config_text
     assert split.topics_text.startswith("# ====")  # the comment block above [[topics]] moved with it
-    assert split.setup.mode == "hardened" and split.setup.home == "/srv/paperwatch"
+    assert split.setup.mode == "local" and split.setup.home == "~/paperwatch"  # the simple install is the default
 
 
 def test_settings_can_be_in_any_order_and_setup_may_be_missing():
@@ -94,7 +99,7 @@ public_queries = ["second topic query"]
     split = split_settings_text(text)
     assert [topic["id"] for topic in tomllib.loads(split.topics_text)["topics"]] == ["a", "b"]
     assert tomllib.loads(split.config_text) == {"report": {"publish_time": "06:00"}}
-    assert split.setup.mode == "hardened"  # defaults
+    assert split.setup.mode == "local"  # defaults
 
 
 @pytest.mark.parametrize(
@@ -105,7 +110,9 @@ public_queries = ["second topic query"]
         ('[setup]\nhome_dir = "/srv/x"\n', "unknown key"),
         ('[setup]\ndaily_schedule = "yes"\n', "must be a bool"),
         ('[setup]\nmonitor_listen_address = "0.0.0.0"\n', "loopback or a Tailscale"),
-        ("[setup]\nmonitor_port = 0\n", "monitor_port"),
+        ("[setup]\ndashboard_port = 0\n", "dashboard_port"),
+        ("[setup]\nmonitor_port = 0\n", "dashboard_port"),
+        ("[setup]\nmonitor_port = 9000\ndashboard_port = 9001\n", "sets both"),
         ('home = "/srv/x"\n', r"outside any \[table\]"),
     ],
 )
@@ -116,8 +123,9 @@ def test_bad_setup_values_are_refused(bad_setup, message):
 
 def test_a_hardened_home_inside_the_users_home_is_refused():
     with pytest.raises(ConfigurationError, match="service accounts cannot enter"):
-        split_settings_text(f'[setup]\nhome = "{Path.home() / "paperwatch"}"\n')
+        split_settings_text(f'[setup]\nhome = "{Path.home() / "paperwatch"}"\nmode = "hardened"\n')
     split_settings_text(f'[setup]\nhome = "{Path.home() / "paperwatch"}"\nmode = "local"\n')  # fine when local
+    split_settings_text('[setup]\nhome = "~/paperwatch"\n')  # local is the default, and ~ is the user's home
 
 
 def test_a_split_that_would_not_be_exact_is_refused():
@@ -131,14 +139,15 @@ def test_stage_validates_with_the_application_and_writes_shell_safe_values(tmp_p
     settings_path = write_settings(tmp_path, example_with(home="/srv/it's here", credentials_file="", mode="hardened"))
     stage_dir = tmp_path / "stage"
     stage_settings(settings_path, stage_dir)
-    assert load_app_config(stage_dir).topics[0].topic_id == "team-safety"
+    load_app_config(stage_dir)
+    assert read_topics_file(stage_dir / "topics.toml")[0].topic_key == "team-safety"
     environment = subprocess.run(
         [
             "bash",
             "-c",
             (
                 f"source {shlex.quote(str(stage_dir / 'setup.env'))} && "
-                'printf "%s|%s|%s|%s" "$PAPERWATCH_HOME" "$SETUP_MODE" "$MODEL_PORT" '
+                'printf "%s|%s|%s|%s" "$PAPERWATCH_HOME" "$SETUP_MODE" "$WORKER_MODEL_ENDPOINTS" '
                 '"$DAILY_SCHEDULE"'
             ),
         ],
@@ -146,7 +155,7 @@ def test_stage_validates_with_the_application_and_writes_shell_safe_values(tmp_p
         text=True,
         check=True,
     ).stdout
-    assert environment == "/srv/it's here|hardened|8080|0"
+    assert environment == "/srv/it's here|hardened|127.0.0.1:8080|0"
 
 
 def test_stage_refuses_invalid_config_missing_seed_files_and_zotero_without_a_key(tmp_path):
@@ -192,12 +201,23 @@ def test_set_extractor_image_replaces_or_adds_the_key(config_text):
         set_extractor_image(config_text, "not-an-id")
 
 
+def test_setup_can_switch_the_extractor_to_docker_and_nothing_else(tmp_path):
+    config_text = '[extractor]\ncontainer_runtime = "podman"   # or docker\nimage = ""\n'
+    updated = tomllib.loads(set_extractor_container_runtime(config_text, "docker"))
+    assert updated["extractor"] == {"container_runtime": "docker", "image": ""}
+    with pytest.raises(ConfigurationError):
+        set_extractor_container_runtime(config_text, "/tmp/anything")
+    settings_path = write_settings(tmp_path, example_with(home=str(tmp_path / "home"), credentials_file=""))
+    stage_settings(settings_path, tmp_path / "stage", extractor_image=IMAGE_ID, container_runtime="docker")
+    staged = tomllib.loads((tmp_path / "stage" / "config.toml").read_text())
+    assert staged["extractor"]["container_runtime"] == "docker" and staged["extractor"]["image"] == IMAGE_ID
+    assert "CONFIGURED_CONTAINER_RUNTIME=docker" in (tmp_path / "stage" / "setup.env").read_text()
+
+
 def test_former_config_and_topics_files_migrate_into_one_equivalent_file(tmp_path):
-    template_dir = REPOSITORY_DIR / "src" / "paperwatch" / "templates"
+    template_dir = REPOSITORY_DIR / "src" / "paperwatch" / "config" / "templates"
     config_text = (
-        (template_dir / "config.toml")
-        .read_text()
-        .replace('timezone = "America/New_York"', 'timezone = "Europe/Berlin"')
+        (template_dir / "config.toml").read_text().replace(REPORT_TIMEZONE_TEMPLATE_LINE, 'timezone = "Europe/Berlin"')
     )
     topics_text = (
         '# my topics\n\n[[topics]]\nid = "x"\nquestion = "A migrated question?"\npublic_queries = ["migrated query"]\n'
@@ -279,7 +299,7 @@ def test_rendered_units_pass_systemd_analyze(staged_config, tmp_path):
     unit_dir = tmp_path / "units"
     unit_dir.mkdir()
     units = render_daily_units(staged_config, scope=SCOPE_USER, paperwatch_executable=Path("/usr/bin/true"))
-    units["paperwatch-monitor.service"] = render_monitor_unit(
+    units["paperwatch-monitor.service"] = render_dashboard_unit(
         staged_config, paperwatch_executable=Path("/usr/bin/true"), port=8765, listen_address="127.0.0.1"
     )
     for name, text in units.items():
@@ -308,3 +328,46 @@ def test_setup_script_is_valid_bash_and_check_mode_changes_nothing(tmp_path):
     assert result.returncode == 0, result.stderr
     assert "Settings are valid" in result.stdout
     assert not (tmp_path / "home").exists()
+
+
+def test_setup_check_needs_no_uv_and_finds_the_active_virtual_environment(tmp_path):
+    path_without_uv = os.pathsep.join(
+        directory
+        for directory in os.environ.get("PATH", "").split(os.pathsep)
+        if directory and not (Path(directory) / "uv").exists()
+    )
+    settings_path = write_settings(
+        tmp_path, example_with(home=str(tmp_path / "home"), mode="local", credentials_file="")
+    )
+    result = subprocess.run(
+        ["bash", str(REPOSITORY_DIR / "setup.sh"), "--check", "--settings", str(settings_path)],
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+        env={**os.environ, "PATH": path_without_uv, "VIRTUAL_ENV": sys.prefix},
+    )
+    assert result.returncode == 0, result.stderr
+    assert "Settings are valid" in result.stdout and f"{(tmp_path / 'home').resolve()}" in result.stdout
+    assert not (tmp_path / "home").exists()
+
+
+def test_setup_install_without_uv_says_what_to_install():
+    path_without_uv = os.pathsep.join(
+        directory for directory in os.environ.get("PATH", "").split(os.pathsep) if not (Path(directory) / "uv").exists()
+    )
+    result = subprocess.run(
+        ["bash", str(REPOSITORY_DIR / "setup.sh")],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+        env={**os.environ, "PATH": path_without_uv},
+    )
+    assert result.returncode == 1 and "uv is not installed" in result.stderr and "--check" in result.stderr
+
+
+def test_the_old_monitor_port_key_is_still_read_and_names_the_dashboard_port(capsys):
+    split = split_settings_text("[setup]\nmonitor_port = 9123\n")
+    assert split.setup.dashboard_port == 9123
+    assert "dashboard_port" in capsys.readouterr().err

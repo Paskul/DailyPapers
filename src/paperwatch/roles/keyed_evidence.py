@@ -4,10 +4,12 @@ The writer (the daily report) and the comparison role write statements about sev
 with such items; a passage is keyed by its review ("r_ab12#P7"), because every review has a P1. Before an answer is
 rejected, each claim's evidence is corrected the same way ("fix, then drop", roles/answer_salvage.py):
   * an item whose excerpt is not in its passage moves to the ONE passage of the same review that holds it, else it is
-    dropped (owner decision, 2026-11-21: a quotation is never moved by a guess);
+    dropped (a quotation is never moved by a guess);
   * a number the claim states but none of its passages does gets a host quotation, word for word, of the passage
     that states it, chosen among the passages of the reviews the claim may cite, with the same rules as for the
-    reviewer (answer_salvage.choose_passages_for_numbers), within the evidence limit;
+    reviewer (answer_salvage.choose_passages_for_numbers), within the evidence limit. "States" is the one number
+    rule of evidence_checks ("Numbers" in its module doc), applied to the passage and again to the quotation itself:
+    the host never quotes words that would not pass as evidence for the number they are attached to;
   * `claim_problem` then says whether the corrected claim passes (length, evidence left, numbers backed).
 Every change is logged in the form AnswerSalvage.describe reports.
 """
@@ -17,16 +19,16 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from paperwatch.reading.evidence_checks import (
+from paperwatch.roles.answer_salvage import NumberSources, choose_passages_for_numbers
+from paperwatch.roles.evidence_checks import (
     MAXIMUM_EXCERPT_WORDS,
     MINIMUM_EXCERPT_WORDS,
-    NUMBER_PATTERN,
     check_excerpt_matches_passage,
     check_numbers_occur_in_passages,
     find_numbers_backed_by_passage,
-    normalize_number_text,
+    number_is_backed,
+    text_states_any_of,
 )
-from paperwatch.roles.answer_salvage import NumberSources, choose_passages_for_numbers
 
 HOST_QUOTE_WORDS = 30  # the length of a quotation the host takes to show where a number is stated
 SENTENCE_BOUNDARY_PATTERN = re.compile(r"(?<=[.!?;])\s+|\n+")
@@ -66,7 +68,7 @@ class KeyedEvidenceCorrections:
             item_where = f"{where}.evidence[{evidence_index}]"
             review_passages = self.passage_text_by_review_id.get(item["review_id"])
             if review_passages is None or (only_review_id is not None and item["review_id"] != only_review_id):
-                self.dropped_items.append(f"{item_where}: review '{item['review_id']}' cannot be cited here")
+                self.dropped_items.append(f"{item_where}: review {item['review_id']!r} cannot be cited here")
                 continue
             cited_text = review_passages.get(item["passage_id"])
             if cited_text is not None and not check_excerpt_matches_passage(
@@ -133,31 +135,31 @@ class KeyedEvidenceCorrections:
 
 def quote_stating_numbers(passage_text: str, numbers: list[str]) -> str | None:
     """A short quotation, word for word, of the first sentence of the passage that states one of `numbers` (the
-    HOST_QUOTE_WORDS words around the number when the sentence is longer); None if no sentence gives a quotation
-    that passes the excerpt rules (e.g. every candidate contains '...')."""
-    wanted_values = {number.lstrip("+-") for number in numbers}
+    HOST_QUOTE_WORDS words around the number when the sentence is longer), which itself states every one of
+    `numbers` its sentence states; None if no sentence gives a quotation that passes the excerpt and number rules
+    (e.g. every candidate contains '...')."""
     for sentence in SENTENCE_BOUNDARY_PATTERN.split(passage_text):
-        stated_values = {value.lstrip("+-") for value in find_numbers_backed_by_passage(sentence)}
-        if not wanted_values & stated_values:
+        backed_numbers = find_numbers_backed_by_passage(sentence)
+        if not any(number_is_backed(number, backed_numbers) for number in numbers):
             continue
         words = sentence.split()
         if len(words) > min(HOST_QUOTE_WORDS, MAXIMUM_EXCERPT_WORDS):
             number_word_index = next(
-                (
-                    word_index
-                    for word_index, word in enumerate(words)
-                    if any(
-                        normalize_number_text(number_match.group()).lstrip("+-") in wanted_values
-                        for number_match in NUMBER_PATTERN.finditer(word)
-                    )
-                ),
+                (word_index for word_index, word in enumerate(words) if text_states_any_of(word, numbers)),
                 0,
             )
             first_word = max(0, min(number_word_index - HOST_QUOTE_WORDS // 2, len(words) - HOST_QUOTE_WORDS))
             words = words[first_word : first_word + HOST_QUOTE_WORDS]
         quotation = " ".join(words)
-        if len(words) >= MINIMUM_EXCERPT_WORDS and not check_excerpt_matches_passage(
-            quotation, "passage", passage_text, "quotation"
+        quotation_numbers = find_numbers_backed_by_passage(quotation)
+        if (
+            len(words) >= MINIMUM_EXCERPT_WORDS
+            and all(
+                number_is_backed(number, quotation_numbers)
+                for number in numbers
+                if number_is_backed(number, backed_numbers)
+            )
+            and not check_excerpt_matches_passage(quotation, "passage", passage_text, "quotation")
         ):
             return quotation
     return None

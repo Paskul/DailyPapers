@@ -1,0 +1,456 @@
+{
+ "meta": {
+  "count": 6,
+  "page": 1,
+  "per_page": 10,
+  "cost_usd": 0.0001
+ },
+ "results": [
+  {
+   "id": "https://openalex.org/W2089123513",
+   "doi": "https://doi.org/10.1016/j.joi.2007.04.001",
+   "display_name": "Do open access articles have greater citation impact?A critical review of the literature",
+   "title": "Do open access articles have greater citation impact?A critical review of the literature",
+   "publication_date": "2007-06-22",
+   "publication_year": 2007,
+   "authorships": [
+    {
+     "author": {
+      "display_name": "Iain Craig"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Andrew Plume"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Marie McVeigh"
+     }
+    }
+   ],
+   "abstract_inverted_index": null,
+   "ids": {
+    "openalex": "https://openalex.org/W2089123513",
+    "doi": "https://doi.org/10.1016/j.joi.2007.04.001",
+    "mag": "2089123513"
+   },
+   "locations": [
+    {
+     "id": "doi:10.1016/j.joi.2007.04.001",
+     "doi": "https://doi.org/10.1016/j.joi.2007.04.001",
+     "landing_page_url": "https://doi.org/10.1016/j.joi.2007.04.001"
+    },
+    {
+     "id": "pmh:oai:RePEc:eee:infome:v:1:y:2007:i:3:p:239-248",
+     "doi": null,
+     "landing_page_url": "http://www.sciencedirect.com/science/article/pii/S1751157707000466"
+    }
+   ],
+   "is_retracted": false,
+   "type": "review",
+   "cited_by_count": 469
+  },
+  {
+   "id": "https://openalex.org/W1944943415",
+   "doi": "https://doi.org/10.48550/arxiv.1206.3664",
+   "display_name": "Green and Gold Open Access Percentages and Growth, by Discipline",
+   "title": "Green and Gold Open Access Percentages and Growth, by Discipline",
+   "publication_date": "2012-06-16",
+   "publication_year": 2012,
+   "authorships": [
+    {
+     "author": {
+      "display_name": "Yassine Gargouri"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Vincent Larivière"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Yves Gingras"
+     }
+    }
+   ],
+   "abstract_inverted_index": {
+    "Most": [
+     0
+    ],
+    "refereed": [
+     1
+    ],
+    "journal": [
+     2
+    ],
+    "articles": [
+     3
+    ],
+    "today": [
+     4
+    ],
+    "are": [
+     5
+    ],
+    "published": [
+     6
+    ],
+    "in": [
+     7
+    ],
+    "subscription": [
+     8
+    ],
+    "journals,": [
+     9
+    ],
+    "accessible": [
+     10
+    ],
+    "only": [
+     11
+    ]
+   },
+   "ids": {
+    "openalex": "https://openalex.org/W1944943415",
+    "doi": "https://doi.org/10.48550/arxiv.1206.3664",
+    "mag": "1944943415",
+    "arxiv": "https://arxiv.org/abs/1206.3664"
+   },
+   "locations": [
+    {
+     "id": "pmh:oai:arXiv.org:1206.3664",
+     "doi": "https://doi.org/10.48550/arxiv.1206.3664",
+     "landing_page_url": "http://arxiv.org/abs/1206.3664"
+    },
+    {
+     "id": "pmh:oai:eprints.soton.ac.uk:340294",
+     "doi": null,
+     "landing_page_url": "https://eprints.soton.ac.uk/id/eprint/340294/1/stiGargouri.pdf"
+    },
+    {
+     "id": "pmh:oai:www.archipel.uqam.ca:6450",
+     "doi": null,
+     "landing_page_url": "http://www.archipel.uqam.ca/6450/1/stiGargouri.pdf"
+    }
+   ],
+   "is_retracted": false,
+   "type": "preprint",
+   "cited_by_count": 216
+  },
+  {
+   "id": "https://openalex.org/W2980172586",
+   "doi": "https://doi.org/10.1101/795310",
+   "display_name": "The Future of OA: A large-scale analysis projecting Open Access publication and readership",
+   "title": "The Future of OA: A large-scale analysis projecting Open Access publication and readership",
+   "publication_date": "2019-10-09",
+   "publication_year": 2019,
+   "authorships": [
+    {
+     "author": {
+      "display_name": "Heather A. Piwowar"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Jason R Priem"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Richard Orr"
+     }
+    }
+   ],
+   "abstract_inverted_index": {
+    "Summary": [
+     0
+    ],
+    "Understanding": [
+     1
+    ],
+    "the": [
+     2
+    ],
+    "growth": [
+     3
+    ],
+    "of": [
+     4
+    ],
+    "open": [
+     5
+    ],
+    "access": [
+     6
+    ],
+    "(OA)": [
+     7
+    ],
+    "is": [
+     8
+    ],
+    "important": [
+     9
+    ],
+    "for": [
+     10
+    ],
+    "deciding": [
+     11
+    ]
+   },
+   "ids": {
+    "openalex": "https://openalex.org/W2980172586",
+    "doi": "https://doi.org/10.1101/795310",
+    "mag": "2980172586"
+   },
+   "locations": [
+    {
+     "id": "doi:10.1101/795310",
+     "doi": "https://doi.org/10.1101/795310",
+     "landing_page_url": "https://doi.org/10.1101/795310"
+    }
+   ],
+   "is_retracted": false,
+   "type": "preprint",
+   "cited_by_count": 132
+  },
+  {
+   "id": "https://openalex.org/W2745347329",
+   "doi": "https://doi.org/10.1093/reseval/rvx035",
+   "display_name": "Prevalence and citation advantage of gold open access in the subject areas of the Scopus database",
+   "title": "Prevalence and citation advantage of gold open access in the subject areas of the Scopus database",
+   "publication_date": "2017-10-05",
+   "publication_year": 2017,
+   "authorships": [
+    {
+     "author": {
+      "display_name": "Pablo Dorta–González"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Yolanda Santana-Jiménez"
+     }
+    }
+   ],
+   "abstract_inverted_index": {
+    "The": [
+     0
+    ],
+    "potential": [
+     1
+    ],
+    "benefit": [
+     2
+    ],
+    "of": [
+     3
+    ],
+    "open": [
+     4
+    ],
+    "access": [
+     5
+    ],
+    "(OA)": [
+     6
+    ],
+    "in": [
+     7
+    ],
+    "relation": [
+     8
+    ],
+    "to": [
+     9
+    ],
+    "citation": [
+     10
+    ],
+    "impact": [
+     11
+    ]
+   },
+   "ids": {
+    "openalex": "https://openalex.org/W2745347329",
+    "doi": "https://doi.org/10.1093/reseval/rvx035",
+    "mag": "2745347329",
+    "arxiv": "https://arxiv.org/abs/1708.06242"
+   },
+   "locations": [
+    {
+     "id": "doi:10.1093/reseval/rvx035",
+     "doi": "https://doi.org/10.1093/reseval/rvx035",
+     "landing_page_url": "https://doi.org/10.1093/reseval/rvx035"
+    },
+    {
+     "id": "pmh:oai:arXiv.org:1708.06242",
+     "doi": "https://doi.org/10.48550/arxiv.1708.06242",
+     "landing_page_url": "http://arxiv.org/abs/1708.06242"
+    },
+    {
+     "id": "pmh:oai:RePEc:oup:rseval:v:27:y:2018:i:1:p:1-15.",
+     "doi": null,
+     "landing_page_url": "http://hdl.handle.net/10.1093/reseval/rvx035"
+    },
+    {
+     "id": "pmh:oai:accedacris.ulpgc.es:10553/23487",
+     "doi": null,
+     "landing_page_url": "http://hdl.handle.net/10553/23487"
+    }
+   ],
+   "is_retracted": false,
+   "type": "article",
+   "cited_by_count": 60
+  },
+  {
+   "id": "https://openalex.org/W4321102419",
+   "doi": "https://doi.org/10.6087/kcse.296",
+   "display_name": "Changes in the absolute numbers and proportions of open access articles from 2000 to 2021 based on the Web of Science Core Collection: a bibliometric study",
+   "title": "Changes in the absolute numbers and proportions of open access articles from 2000 to 2021 based on the Web of Science Core Collection: a bibliometric study",
+   "publication_date": "2023-02-16",
+   "publication_year": 2023,
+   "authorships": [
+    {
+     "author": {
+      "display_name": "Jeong‐Wook Seo"
+     }
+    }
+   ],
+   "abstract_inverted_index": {
+    "Purpose:": [
+     0
+    ],
+    "The": [
+     1
+    ],
+    "ultimate": [
+     2
+    ],
+    "goal": [
+     3
+    ],
+    "of": [
+     4
+    ],
+    "current": [
+     5
+    ],
+    "open": [
+     6
+    ],
+    "access": [
+     7
+    ],
+    "(OA)": [
+     8
+    ],
+    "initiatives": [
+     9
+    ],
+    "is": [
+     10
+    ],
+    "for": [
+     11
+    ]
+   },
+   "ids": {
+    "openalex": "https://openalex.org/W4321102419",
+    "doi": "https://doi.org/10.6087/kcse.296"
+   },
+   "locations": [
+    {
+     "id": "doi:10.6087/kcse.296",
+     "doi": "https://doi.org/10.6087/kcse.296",
+     "landing_page_url": "https://doi.org/10.6087/kcse.296"
+    },
+    {
+     "id": "pmh:oai:doaj.org/article:84125991befc4de78fc880358e65e25c",
+     "doi": null,
+     "landing_page_url": "https://doaj.org/article/84125991befc4de78fc880358e65e25c"
+    }
+   ],
+   "is_retracted": false,
+   "type": "article",
+   "cited_by_count": 9
+  },
+  {
+   "id": "https://openalex.org/W2947429641",
+   "doi": null,
+   "display_name": "An investigation of open access citation advantage through multiple measures and across subject areas for articles published from 2005 to 2014",
+   "title": "An investigation of open access citation advantage through multiple measures and across subject areas for articles published from 2005 to 2014",
+   "publication_date": "2019-04-01",
+   "publication_year": 2019,
+   "authorships": [
+    {
+     "author": {
+      "display_name": "Isabel Basson"
+     }
+    }
+   ],
+   "abstract_inverted_index": {
+    "ENGLISH": [
+     0
+    ],
+    "ABSTRACT:": [
+     1
+    ],
+    "Advocates": [
+     2
+    ],
+    "for": [
+     3
+    ],
+    "open": [
+     4
+    ],
+    "access": [
+     5
+    ],
+    "(OA)": [
+     6
+    ],
+    "practices": [
+     7
+    ],
+    "proclaim": [
+     8
+    ],
+    "it": [
+     9
+    ],
+    "to": [
+     10
+    ],
+    "have": [
+     11
+    ]
+   },
+   "ids": {
+    "openalex": "https://openalex.org/W2947429641",
+    "mag": "2947429641"
+   },
+   "locations": [
+    {
+     "id": "pmh:oai:scholar.sun.ac.za:10019.1/105966",
+     "doi": null,
+     "landing_page_url": "http://hdl.handle.net/10019.1/105966"
+    },
+    {
+     "id": "mag:2947429641",
+     "doi": null,
+     "landing_page_url": "https://scholar.sun.ac.za:443/bitstream/10019.1/105966/1/basson_open_2019.pdf"
+    }
+   ],
+   "is_retracted": false,
+   "type": "dissertation",
+   "cited_by_count": 5
+  }
+ ]
+}

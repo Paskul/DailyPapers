@@ -24,39 +24,46 @@ from conftest import build_in_process_app
 from test_collection import START_OF_TEST_WEEK, test_clock  # noqa: F401  (pytest fixture)
 from test_evidence_reading import PARAGRAPH_FILLER, drain, install_extracted_text
 
-from paperwatch.catalog import record_collected_paper
-from paperwatch.clock import utc_now
-from paperwatch.commands import report_command
-from paperwatch.commands.report_command import run_report_command
-from paperwatch.commands.reread_command import run_reread_command
+from paperwatch.app import report_run
 from paperwatch.config import ReportSettings
-from paperwatch.db import connect_database, write_transaction
-from paperwatch.dispatch_order import dispatch_order_for_operator_request
-from paperwatch.errors import ModelOutputInvalid, ModelServerUnavailable, ReportNotDueYet, ReportPublicationInProgress
-from paperwatch.llm.fake_answers import build_fake_report_synthesis, build_fake_topic_assessments
-from paperwatch.llm.fake_client import FakeModelClient
-from paperwatch.llm.inference_lock import hold_inference_lock
-from paperwatch.llm.inference_reservation import (
-    release_inference_reservation,
-    reserve_inference_slot,
-    wait_while_inference_is_reserved,
+from paperwatch.core.clock import utc_now
+from paperwatch.core.errors import (
+    ModelOutputInvalid,
+    ModelServiceUnavailable,
+    ReportNotDueYet,
+    ReportPublicationInProgress,
 )
-from paperwatch.readings import enqueue_reading_if_needed
-from paperwatch.rendering.file_output import write_output_file_atomically
-from paperwatch.reporting.publication_lock import hold_report_publication_lock
-from paperwatch.reporting.report_schedule import (
+from paperwatch.core.file_output import write_output_file_atomically
+from paperwatch.core.paper_records import CollectedPaperRecord
+from paperwatch.interfaces.cli.commands.report_command import run_report_command
+from paperwatch.interfaces.cli.commands.reread_command import run_reread_command
+from paperwatch.models.fake_client import FakeModelClient
+from paperwatch.models.inference_lock import hold_inference_lock
+from paperwatch.models.inference_reservation import wait_while_inference_is_reserved
+from paperwatch.pipeline.reporting.publication_lock import hold_report_publication_lock
+from paperwatch.pipeline.reporting.report_schedule import (
     latest_due_report_date,
     resolve_report_timing,
     scheduled_cutoff_for_report_date,
 )
-from paperwatch.reporting.report_selection import select_report_entries
-from paperwatch.reporting.report_synthesis import MAXIMUM_WRITER_PASSAGE_CHARACTERS, cut_passage_for_writer
-from paperwatch.reporting.revision_changes import ReviewedVersion, describe_material_revision_changes
+from paperwatch.pipeline.reporting.report_selection import select_report_entries
+from paperwatch.pipeline.reporting.report_synthesis import MAXIMUM_WRITER_PASSAGE_CHARACTERS, cut_passage_for_writer
+from paperwatch.pipeline.reporting.revision_changes import ReviewedVersion, describe_material_revision_changes
 from paperwatch.roles.base import parse_and_validate_role_output, run_role_once
+from paperwatch.roles.fake_answers import (
+    FAKE_ANSWER_BUILDERS_BY_ROLE,
+    build_fake_model_client,
+    build_fake_report_synthesis,
+    build_fake_topic_assessments,
+)
 from paperwatch.roles.healthcheck import HEALTHCHECK_ROLE
 from paperwatch.roles.writer import WRITER_ROLE
-from paperwatch.screening.review_promotion import promote_paper_directly_and_queue_review
-from paperwatch.sources.types import CollectedPaperRecord
+from paperwatch.storage.catalog import record_collected_paper
+from paperwatch.storage.database import connect_database, write_transaction
+from paperwatch.storage.dispatch_order import dispatch_order_for_operator_request
+from paperwatch.storage.inference_reservations import release_inference_reservation, reserve_inference_slot
+from paperwatch.storage.promotions import promote_paper_directly_and_queue_review
+from paperwatch.storage.reading_queue import enqueue_reading_if_needed
 
 FIRST_REPORT_DATE = "2026-11-16"  # START_OF_TEST_WEEK is 2026-11-16 11:00 UTC = 06:00 in New York
 HOURS_TO_PASS_THE_FIRST_CUTOFF = 2  # 13:00 UTC = 08:00 New York, after the 07:00 cutoff
@@ -73,7 +80,7 @@ def rate_strong_papers_high(request) -> str:
 
 
 def open_app(tmp_path, *, model_client: FakeModelClient | None = None, **extra_replacements: str):
-    client = model_client or FakeModelClient({"topic_assessor": rate_strong_papers_high})
+    client = model_client or build_fake_model_client({"topic_assessor": rate_strong_papers_high})
     return build_in_process_app(tmp_path / "home", model_client=client, config_replacements=extra_replacements)
 
 
@@ -135,7 +142,7 @@ def count_ranked_entries(report_text: str) -> int:
 
 
 def writer_calls(app) -> int:
-    return len(app.model_client.requests_for_role("writer"))
+    return len(app.model_backend.requests_for_role("writer"))
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -163,11 +170,11 @@ def test_six_qualifying_papers_are_published_with_a_grounded_overview(app, test_
 
     assert sorted(reported_paper_ids(app, FIRST_REPORT_DATE)) == sorted(strong_paper_ids)
     assert count_ranked_entries(report_text) == 6 and "### 6." in report_text and "### 7." not in report_text
-    assert "Weak runtime monitor" not in report_text
+    assert "Weak runtime monitor" not in report_text.split("## Also read")[0], "below the floor: listed, not ranked"
     assert writer_calls(app) == 1
     for heading in ("## What matters today", "## Ranked papers", "## Comparisons and corrections"):
         assert heading in report_text
-    assert "Overview and reasons written by the local model" in report_text
+    assert "Overview and reasons written by the model" in report_text
     assert "**Read first:** #1" in report_text and "**Why read it.**" in report_text
     # Citations name the ranked entry, the passage and its section, and link the saved note.
     first_review_id = app.connection.execute("SELECT review_id FROM report_items WHERE rank = 1").fetchone()[0]
@@ -177,7 +184,7 @@ def test_six_qualifying_papers_are_published_with_a_grounded_overview(app, test_
     )
     assert "— 82/100 · new release · abstract only" in report_text
     assert "Comparison `" in report_text  # some of these reviews were compared; the report links those notes
-    # Third pilot (2026-11-23): the report now says how the window's new releases fared.
+    # The report says how the window's new releases fared.
     assert "- New releases: 9 reviewed since then, 6 selected (best reading priority 85/100)" in report_text
 
 
@@ -193,14 +200,14 @@ def test_twenty_qualifying_papers_publish_fifteen_and_keep_five_for_the_next_day
     )
     order_keys = [(-first_day_scores[paper_id], paper_id) for paper_id in first_day]
     assert len(first_day) == 15 and order_keys == sorted(order_keys)  # by score, then (same coverage) paper id
-    assert "5 qualifying review(s) held for later reports" in first_report
+    assert "5 qualifying reviews held for later reports" in first_report
 
     test_clock.advance(days=1)
     second_report = publish(app, "2026-11-17")
     second_day = reported_paper_ids(app, "2026-11-17")
     assert len(second_day) == 5 and not set(first_day) & set(second_day)
     assert "Previous report: 2026-11-16, 24 h earlier" in second_report
-    assert "0 qualifying review(s) held" in second_report
+    assert "0 qualifying reviews held" in second_report
 
 
 def test_a_late_completion_belongs_to_the_next_report(app, test_clock):  # noqa: F811
@@ -234,17 +241,19 @@ class WriterOutageModelClient(FakeModelClient):
 
     def check_health(self) -> None:
         if self.server_is_down:
-            raise ModelServerUnavailable("connection refused (test outage)")
+            raise ModelServiceUnavailable("connection refused (test outage)")
 
-    def request_structured_completion(self, request):
+    def complete(self, request):
         if self.server_is_down:
             self.received_requests.append(request)
-            raise ModelServerUnavailable("connection refused (test outage)")
-        return super().request_structured_completion(request)
+            raise ModelServiceUnavailable("connection refused (test outage)")
+        return super().complete(request)
 
 
 def test_a_model_outage_renders_the_same_selection_from_saved_summaries(tmp_path, test_clock):  # noqa: F811
-    model_client = WriterOutageModelClient({"topic_assessor": rate_strong_papers_high})
+    model_client = WriterOutageModelClient(
+        {"topic_assessor": rate_strong_papers_high}, answer_builders_by_role=FAKE_ANSWER_BUILDERS_BY_ROLE
+    )
     app = open_app(tmp_path, model_client=model_client)
     add_reviewed_papers(app, 3, strong=True)
     model_client.server_is_down = True
@@ -252,9 +261,10 @@ def test_a_model_outage_renders_the_same_selection_from_saved_summaries(tmp_path
     report_text = publish(app, FIRST_REPORT_DATE)
 
     assert len(reported_paper_ids(app, FIRST_REPORT_DATE)) == 3  # the same selection the writer would have had
-    assert "**Fallback report:** the writer was unavailable (model-server: " in report_text
+    assert "**Fallback report:** the writer was unavailable (local model server 'default': " in report_text
     assert "> Fallback: no overview was written today." in report_text
-    assert "**Why read it** (from the saved topic assessment). Offline fake assessment." in report_text
+    assert "**Why read it** (from the saved topic assessment). " in report_text
+    assert "Offline stand-in: it compares words, it does not read." in report_text.replace("\\", "")
     report_row = app.connection.execute("SELECT synthesis_status, fallback_reason FROM reports").fetchone()
     assert report_row["synthesis_status"] == "fallback" and "test outage" in report_row["fallback_reason"]
     assert writer_calls(app) == 1  # one attempt: an outage is not retried or repaired within the deadline
@@ -268,21 +278,21 @@ def test_kill_between_rename_and_database_update_republishes_the_same_bytes(
 ):
     add_reviewed_papers(app, 3, strong=True)
     test_clock.advance(hours=HOURS_TO_PASS_THE_FIRST_CUTOFF)
-    original_write = write_output_file_atomically  # rendering.file_output's (report_command imports it)
+    original_write = write_output_file_atomically  # core.file_output's (report_run imports it)
 
-    def write_then_die(destination_path, file_bytes):
-        original_write(destination_path, file_bytes)
+    def write_then_die(destination_path, file_bytes, **keywords):
+        original_write(destination_path, file_bytes, **keywords)
         if destination_path.parent == app.config.daily_reports_dir:
             raise KeyboardInterrupt("killed right after the rename")
 
-    monkeypatch.setattr(report_command, "write_output_file_atomically", write_then_die)
+    monkeypatch.setattr(report_run, "write_output_file_atomically", write_then_die)
     with pytest.raises(KeyboardInterrupt):
         run_report_command(app, argparse.Namespace(report_date=FIRST_REPORT_DATE, publish_early=False))
     report_path = app.config.daily_reports_dir / f"{FIRST_REPORT_DATE}.md"
     bytes_before_kill = report_path.read_bytes()
     assert app.connection.execute("SELECT status FROM reports").fetchone()[0] == "pending"
 
-    monkeypatch.setattr(report_command, "write_output_file_atomically", original_write)
+    monkeypatch.setattr(report_run, "write_output_file_atomically", original_write)
     test_clock.advance(minutes=10)
     publish(app, FIRST_REPORT_DATE)
     assert report_path.read_bytes() == bytes_before_kill
@@ -305,7 +315,7 @@ def test_a_crash_between_freezing_and_rendering_resumes_with_the_frozen_selectio
     def crash(*_arguments, **_options):
         raise KeyboardInterrupt("killed during the synthesis")
 
-    monkeypatch.setattr(report_command, "write_report_synthesis", crash)
+    monkeypatch.setattr(report_run, "write_report_synthesis", crash)
     with pytest.raises(KeyboardInterrupt):
         run_report_command(app, argparse.Namespace(report_date=FIRST_REPORT_DATE, publish_early=False))
     assert app.connection.execute("SELECT status FROM reports").fetchone()[0] == "writing"
@@ -333,6 +343,7 @@ def test_floor_order_and_seed_exclusion(app, test_clock):  # noqa: F811
         minimum_reading_priority=65,
         maximum_entries=15,
         excluded_paper_ids=frozenset({strong_ids[1]}),
+        reportable_topic_ids=frozenset(topic.topic_id for topic in app.load_active_topics()),
     )
     assert {entry.paper_id for entry in selection.entries} == {strong_ids[0], strong_ids[2]}
     assert [entry.rank for entry in selection.entries] == [1, 2] and selection.below_floor_count == 2
@@ -343,6 +354,7 @@ def test_floor_order_and_seed_exclusion(app, test_clock):  # noqa: F811
         minimum_reading_priority=0,
         maximum_entries=15,
         excluded_paper_ids=frozenset(),
+        reportable_topic_ids=frozenset(topic.topic_id for topic in app.load_active_topics()),
     )
     order_keys = [(-(entry.reading_priority or 0), entry.paper_id) for entry in everything.entries]
     assert order_keys == sorted(order_keys) and len(order_keys) == 5  # score, then (same coverage) paper id
@@ -362,7 +374,8 @@ def test_a_revision_with_different_results_is_reported_again_as_an_update(app, t
     publish(app, "2026-11-17")
     assert reported_paper_ids(app, "2026-11-17") == []
 
-    # Full text with different numeric results is an update.
+    # The full text of the same version is an update only because the reading priority moved; the report says it
+    # was read from the full text, never that numbers changed (two readings rarely state the same numbers).
     install_extracted_text(
         app,
         paper_id,
@@ -382,18 +395,26 @@ def test_a_revision_with_different_results_is_reported_again_as_an_update(app, t
     report_text = publish(app, "2026-11-18")
     assert reported_paper_ids(app, "2026-11-18") == [paper_id]
     assert "· update ·" in report_text and "Recommended on 2026-11-16" in report_text
-    assert (
-        f"../papers/{paper_id}/{first_review_id}.md" in report_text and "numbers in the reported results" in report_text
-    )
+    assert f"../papers/{paper_id}/{first_review_id}.md" in report_text
+    assert "read the same version from more text" in report_text
+    assert "What changed: now read from its full text, in part; reading priority moved from" in report_text
+    assert "numbers in the reported results" not in report_text
+
+
+def version(review_content: dict, text_fingerprint: str, priority: int, edition_id: str, coverage: str = "full_text"):
+    return ReviewedVersion(review_content, text_fingerprint, priority, edition_id=edition_id, coverage=coverage)
 
 
 def test_revision_rule_needs_different_text_and_a_material_change():
     finding = {"claim": "c", "conditions": "", "excerpt": "rejected 7 of 9 plans", "passage_id": "P1"}
-    reported = ReviewedVersion({"results": [finding], "assumptions": [], "insufficient_evidence": False}, "aaa", 70)
-    same_text = ReviewedVersion({"results": [], "assumptions": [], "insufficient_evidence": True}, "aaa", 40)
+    reported = version({"results": [finding], "assumptions": [], "insufficient_evidence": False}, "aaa", 70, "e_v1")
+    same_text = version({"results": [], "assumptions": [], "insufficient_evidence": True}, "aaa", 40, "e_v1")
     assert describe_material_revision_changes(reported, same_text) == []
-    reworded = ReviewedVersion(
-        {"results": [dict(finding, claim="other words")], "assumptions": [], "insufficient_evidence": False}, "bbb", 75
+    reworded = version(
+        {"results": [dict(finding, claim="other words")], "assumptions": [], "insufficient_evidence": False},
+        "bbb",
+        75,
+        "e_v2",
     )
     assert describe_material_revision_changes(reported, reworded) == []
     assumption = {
@@ -401,7 +422,7 @@ def test_revision_rule_needs_different_text_and_a_material_change():
         "evidence_status": "supported",
         "supporting_passage_ids": ["P2"],
     }
-    changed = ReviewedVersion(
+    changed = version(
         {
             "results": [dict(finding, excerpt="rejected 8 of 9 plans")],
             "assumptions": [assumption],
@@ -409,9 +430,46 @@ def test_revision_rule_needs_different_text_and_a_material_change():
         },
         "bbb",
         85,
+        "e_v2",
     )
     kinds = [change.change_kind for change in describe_material_revision_changes(reported, changed)]
     assert kinds == ["numeric_results", "assumptions", "reading_priority"]
+
+
+def test_the_same_version_read_from_more_text_is_an_update_only_for_a_new_verdict_or_priority():
+    finding = {"claim": "c", "conditions": "", "excerpt": "rejected 7 of 9 plans", "passage_id": "A1"}
+    abstract_reading = version(
+        {"results": [finding], "assumptions": [], "insufficient_evidence": False},
+        "abstract",
+        70,
+        "e_v1",
+        "abstract_only",
+    )
+    assumption = {"statement": "Robots know their exact positions", "evidence_status": "supported"}
+    other_numbers_and_assumptions = {
+        "results": [dict(finding, excerpt="rejected 8 of 9 plans in 120 runs")],
+        "assumptions": [assumption],
+        "insufficient_evidence": False,
+    }
+    assert (
+        describe_material_revision_changes(
+            abstract_reading, version(other_numbers_and_assumptions, "full", 75, "e_v1", "full_text")
+        )
+        == []
+    )
+    in_full = describe_material_revision_changes(
+        abstract_reading, version(other_numbers_and_assumptions, "full", 85, "e_v1", "full_text")
+    )
+    assert [change.description for change in in_full] == [
+        "now read in full",
+        "reading priority moved from 70 to 85/100",
+    ]
+    verdict_flipped = describe_material_revision_changes(
+        abstract_reading,
+        version({**other_numbers_and_assumptions, "insufficient_evidence": True}, "part", 70, "e_v1", "partial_text"),
+    )
+    assert [change.change_kind for change in verdict_flipped] == ["read_in_full", "evidence_verdict"]
+    assert verdict_flipped[0].description == "now read from its full text, in part"
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -574,9 +632,9 @@ def writer_with_an_unsupported_overview(request) -> str:
 
 
 def test_a_writer_overview_that_fails_every_fix_is_left_out_but_the_rest_is_kept(tmp_path, test_clock):  # noqa: F811
-    """Third pilot (2026-11-23): one failing overview cost the whole synthesis. Now the corrected first answer, without
+    """One failing overview does not cost the whole synthesis: the corrected first answer, without
     its overview, is used after the repair fails too; the report keeps the model's findings and reasons."""
-    model_client = FakeModelClient(
+    model_client = build_fake_model_client(
         {"topic_assessor": rate_strong_papers_high, "writer": writer_with_an_unsupported_overview}
     )
     app = open_app(tmp_path, model_client=model_client)
@@ -587,8 +645,8 @@ def test_a_writer_overview_that_fails_every_fix_is_left_out_but_the_rest_is_kept
     assert app.connection.execute("SELECT synthesis_status FROM reports").fetchone()[0] == "model"
     assert "No overview today: the model's overview did not pass the evidence checks" in report_text
     assert "9999" not in report_text
-    assert "Offline fake finding that connects the first papers." in report_text
-    assert "**Why read it.** Offline fake reason to read this paper." in report_text
+    assert "Offline stand-in finding:" in report_text
+    assert "**Why read it.** Offline stand-in: its own abstract says:" in report_text
     app.close()
 
 
@@ -600,7 +658,7 @@ def test_the_writer_sees_the_passages_that_state_its_summary_numbers_first():
 
 
 def test_an_invalid_writer_answer_after_repair_gives_the_fallback(tmp_path, test_clock):  # noqa: F811
-    model_client = FakeModelClient({"topic_assessor": rate_strong_papers_high, "writer": '{"overview": 1}'})
+    model_client = build_fake_model_client({"topic_assessor": rate_strong_papers_high, "writer": '{"overview": 1}'})
     app = open_app(tmp_path, model_client=model_client)
     add_reviewed_papers(app, 2, strong=True)
     test_clock.advance(hours=HOURS_TO_PASS_THE_FIRST_CUTOFF)
@@ -618,7 +676,7 @@ def test_an_invalid_writer_answer_after_repair_gives_the_fallback(tmp_path, test
 
 def test_worker_calls_wait_for_the_report_reservation(tmp_path):
     app = build_in_process_app(
-        tmp_path / "home", model_client=FakeModelClient({"healthcheck": '{"status": "ready", "sum": 42}'})
+        tmp_path / "home", model_client=build_fake_model_client({"healthcheck": '{"status": "ready", "sum": 42}'})
     )
     reserve_inference_slot(
         app.connection, "report:test", purpose="test", reserved_until=utc_now() + timedelta(minutes=5)
@@ -636,13 +694,13 @@ def test_worker_calls_wait_for_the_report_reservation(tmp_path):
     run_role_once(
         role_definition=HEALTHCHECK_ROLE,
         role_input={},
-        app_config=app.config,
-        model_client=app.model_client,
+        model_call_settings=app.model_call_settings,
+        model_registry=app.model_registry,
         connection=app.connection,
     )
     releaser.join()
     assert time.monotonic() - started >= 0.4  # the call waited for the reservation to end
-    assert len(app.model_client.received_requests) == 1
+    assert len(app.model_backend.received_requests) == 1
 
     # The holder itself (the report writer) does not wait; an expired reservation blocks nobody.
     reserve_inference_slot(
@@ -652,8 +710,8 @@ def test_worker_calls_wait_for_the_report_reservation(tmp_path):
     run_role_once(
         role_definition=HEALTHCHECK_ROLE,
         role_input={},
-        app_config=app.config,
-        model_client=app.model_client,
+        model_call_settings=app.model_call_settings,
+        model_registry=app.model_registry,
         connection=app.connection,
         holds_inference_reservation=True,
     )
@@ -666,7 +724,7 @@ def test_worker_calls_wait_for_the_report_reservation(tmp_path):
 
 
 def test_a_writer_that_misses_its_deadline_gives_the_fallback(tmp_path, test_clock):  # noqa: F811
-    model_client = FakeModelClient({"topic_assessor": rate_strong_papers_high})
+    model_client = build_fake_model_client({"topic_assessor": rate_strong_papers_high})
     app = open_app(tmp_path, model_client=model_client)
     add_reviewed_papers(app, 1, strong=True)
     test_clock.advance(hours=HOURS_TO_PASS_THE_FIRST_CUTOFF)
@@ -685,7 +743,7 @@ def test_a_writer_that_misses_its_deadline_gives_the_fallback(tmp_path, test_clo
 
 
 def test_the_cutoff_follows_local_time_across_daylight_saving_changes():
-    settings = ReportSettings()
+    settings = ReportSettings(timezone="America/New_York")
     assert scheduled_cutoff_for_report_date(date(2026, 3, 7), settings) == datetime(2026, 3, 7, 12, 0, tzinfo=UTC)
     assert scheduled_cutoff_for_report_date(date(2026, 3, 8), settings) == datetime(2026, 3, 8, 11, 0, tzinfo=UTC)
     assert scheduled_cutoff_for_report_date(date(2026, 11, 1), settings) == datetime(2026, 11, 1, 12, 0, tzinfo=UTC)
@@ -695,7 +753,7 @@ def test_the_cutoff_follows_local_time_across_daylight_saving_changes():
 
 
 def test_a_report_that_is_not_due_needs_early_and_only_for_today():
-    settings = ReportSettings()
+    settings = ReportSettings(timezone="America/New_York")
     before_cutoff = datetime(2026, 11, 16, 11, 0, tzinfo=UTC)
     with pytest.raises(ReportNotDueYet):
         resolve_report_timing(settings, before_cutoff, "2026-11-16", publish_early=False)

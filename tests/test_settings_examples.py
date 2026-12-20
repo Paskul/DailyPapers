@@ -7,7 +7,8 @@ from pathlib import Path
 
 from paperwatch.config import load_app_config
 from paperwatch.deployment.settings_file import build_example_settings_text, stage_settings
-from paperwatch.network.collector_credentials import load_collector_credentials
+from paperwatch.providers.collector_credentials import load_collector_credentials
+from paperwatch.topics.topic_file import read_topics_file
 
 SETTINGS_DIR = Path(__file__).parent.parent / "settings"
 
@@ -21,8 +22,8 @@ def test_example_settings_file_is_current_and_valid(tmp_path):
     )
     stage_dir = tmp_path / "stage"
     stage_settings(example_path, stage_dir)
-    app_config = load_app_config(stage_dir)
-    assert [topic.topic_id for topic in app_config.topics] == ["team-safety"]
+    load_app_config(stage_dir)
+    assert [topic.topic_key for topic in read_topics_file(stage_dir / "topics.toml")] == ["team-safety"]
 
 
 def test_example_credentials_file_has_the_accepted_shape(tmp_path):
@@ -35,3 +36,4 @@ def test_example_credentials_file_has_the_accepted_shape(tmp_path):
     assert credentials.get("zotero", "api_key") == "YOUR-READ-ONLY-ZOTERO-KEY"
     assert credentials.get("zotero", "library_id") == "12345678"
     assert credentials.get("openalex", "api_key") == "YOUR-OPENALEX-API-KEY"
+    assert credentials.get("semanticscholar", "api_key") == "YOUR-SEMANTIC-SCHOLAR-API-KEY"

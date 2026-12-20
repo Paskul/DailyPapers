@@ -2,8 +2,8 @@
 unused approved search branch that would fill a gap the review exposes.
 
 It never composes a request. It answers with ids from its input only: candidate ids (catalog papers the parent
-cites, offered by paperwatch.references.reference_candidates) and branch ids (unused units of an approved historical
-search plan, offered by paperwatch.references.research_branches). The host verifies every id, the hop limit, the
+cites, offered by paperwatch.pipeline.discovery.reference_candidates) and branch ids (unused units of an approved historical
+search plan, offered by paperwatch.pipeline.discovery.research_branches). The host verifies every id, the hop limit, the
 daily limits, and cycles before anything is queued or searched.
 
 Role input (plain data):
@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from paperwatch.core.plurals import count_noun
 from paperwatch.roles.base import RoleDefinition, RoleInput
 from paperwatch.roles.output_guards import find_invented_web_addresses
 
@@ -121,20 +122,20 @@ def _find_research_problems(validated_output: dict[str, Any], role_input: RoleIn
     problems: list[str] = []
     selections = validated_output["selected_references"]
     if len(selections) > role_input["maximum_selections"]:
-        problems.append(f"choose at most {role_input['maximum_selections']} candidate(s)")
+        problems.append(f"choose at most {count_noun(role_input['maximum_selections'], 'candidate')}")
     chosen_ids: list[str] = []
     for selection_index, selection in enumerate(selections, start=1):
         where = f"selected_references[{selection_index}]"
         candidate = candidate_by_id.get(selection["candidate_id"])
         if candidate is None:
-            problems.append(f"{where}: candidate id '{selection['candidate_id']}' is not in CANDIDATES")
+            problems.append(f"{where}: candidate id {selection['candidate_id']!r} is not in CANDIDATES")
             continue
         if selection["candidate_id"] in chosen_ids:
-            problems.append(f"{where}: candidate '{selection['candidate_id']}' is chosen twice")
+            problems.append(f"{where}: candidate {selection['candidate_id']!r} is chosen twice")
         chosen_ids.append(selection["candidate_id"])
         context_ids = {context["passage_id"] for context in candidate["citation_contexts"]}
         problems += [
-            f"{where}: context passage id '{passage_id}' is not one of this candidate's citation contexts"
+            f"{where}: context passage id {passage_id!r} is not one of this candidate's citation contexts"
             for passage_id in selection["context_passage_ids"]
             if passage_id not in context_ids
         ]
@@ -142,7 +143,7 @@ def _find_research_problems(validated_output: dict[str, Any], role_input: RoleIn
             problems.append(f"{where}: keep the explanation under {MAXIMUM_TEXT_CHARACTERS} characters")
     for gap in validated_output["search_gap"]:
         if gap["branch_id"] not in branch_ids:
-            problems.append(f"search_gap: branch id '{gap['branch_id']}' is not in BRANCHES")
+            problems.append(f"search_gap: branch id {gap['branch_id']!r} is not in BRANCHES")
         if len(gap["gap"]) > MAXIMUM_TEXT_CHARACTERS or len(gap["explanation"]) > MAXIMUM_TEXT_CHARACTERS:
             problems.append(f"search_gap: keep the gap and explanation under {MAXIMUM_TEXT_CHARACTERS} characters")
     problems += find_invented_web_addresses(validated_output, role_input)
@@ -156,4 +157,5 @@ RESEARCH_ROLE = RoleDefinition(
     output_schema=RESEARCH_OUTPUT_SCHEMA,
     render_user_message=_render_research_user_message,
     find_semantic_problems=_find_research_problems,
+    calls_can_wait=True,  # its job can be parked until a batch answers (roles/batch_route.py)
 )

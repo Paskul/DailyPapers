@@ -1,0 +1,245 @@
+# READ-ONLY provider access rules for the collector.
+#
+# This file ships inside the paperwatch package. In deployment the package directory is root-owned, so no service
+# account can widen network access, and config.toml cannot override anything here. `paperwatch access-check`
+# warns if the running account can write this file.
+#
+# The collector can make only the requests described here:
+#   * HTTPS GET (or POST where an operation says `method = "POST"`, with a JSON body whose top-level names are listed
+#     in `json_body_fields` and whose values are lists of identifiers built by code), to the `host` of an operation, on a path that fully matches `path_pattern` (a Python regular
+#     expression over the percent-encoded path), with query parameter NAMES from `query_parameters` only, and, where
+#     an operation lists `query_parameter_patterns`, values that fully match the pattern given for their name.
+#   * Extra request headers (beyond the fixed ones and the credential) only from `request_headers`, e.g. a
+#     conditional "only if changed" header. Only the response headers named in `response_headers` reach the caller.
+#   * Redirects are refused unless the target is HTTPS on a host listed in that operation's `redirect_hosts`.
+#     Provider credentials are attached only on the operation's own host and are dropped on any host change.
+#   * Every connection target is checked against private, loopback, link-local, and reserved addresses, on every hop.
+#   * Every hop counts against the provider's daily request budget and minimum spacing (shared across processes),
+#     and, for a provider with a `daily_cost_allowance`, against the daily cost share of the operation's `cost_pool`.
+#     An operation's own `minimum_seconds_between_requests` holds between any two requests of that operation,
+#     whatever else is sent in between. Spacings are measured from start to start, and a request can arrive at the
+#     provider later or earlier than it left by network jitter, so a spacing that stands for a provider's stated
+#     limit is set with a margin above it.
+#   * A refusal that may pass (HTTP 429, 502, 503, 504) is retried once, as an ordinary request counted like the
+#     first; a 429 refused again pauses only that operation (see paperwatch/providers/provider_pauses.py).
+#   * Responses are bounded: bytes on the wire, bytes after decompression, and total time per hop.
+#
+# Adding a provider or an operation is a code change: the request builder in paperwatch/providers/provider_requests.py
+# must construct the URL from validated ids, and this file must allow exactly that URL shape.
+
+[defaults]
+max_redirect_hops = 2
+connect_timeout_seconds = 10.0
+outage_backoff_initial_seconds = 300      # an outage pauses the provider (a repeated 429 only its operation),
+                                          # doubling with each failure up to the maximum
+outage_backoff_max_seconds = 21600
+
+# ---- arXiv: legacy API (search, metadata), category announcement feeds, and versioned PDFs ------------------------
+# All arXiv operations share one spacing, serialized across processes.
+[providers.arxiv]
+credential_kind = "none"
+daily_request_budget = 2000
+minimum_seconds_between_requests = 3.5    # arXiv API terms: no more than one request every three seconds (+ margin)
+search_page_size = 100
+
+[providers.arxiv.operations.search]
+host = "export.arxiv.org"
+path_pattern = '/api/query'
+query_parameters = ["search_query", "start", "max_results", "sortBy", "sortOrder"]
+content_types = ["application/atom+xml", "application/xml", "text/xml"]
+max_response_bytes = 10_000_000
+max_decompressed_bytes = 50_000_000
+total_timeout_seconds = 90.0
+
+[providers.arxiv.operations.get_work]
+host = "export.arxiv.org"
+path_pattern = '/api/query'
+query_parameters = ["id_list"]
+content_types = ["application/atom+xml", "application/xml", "text/xml"]
+max_response_bytes = 2_000_000
+max_decompressed_bytes = 10_000_000
+total_timeout_seconds = 60.0
+
+[providers.arxiv.operations.feed]                # daily announcement feed of ONE approved category
+host = "rss.arxiv.org"
+path_pattern = '/atom/[a-z][a-z-]*(\.[A-Za-z][A-Za-z-]*)?'
+query_parameters = []
+request_headers = ["If-None-Match"]                       # 304 when the feed has not changed since the last poll
+response_headers = ["ETag"]
+content_types = ["application/atom+xml", "application/xml", "text/xml"]
+max_response_bytes = 20_000_000
+max_decompressed_bytes = 100_000_000
+total_timeout_seconds = 90.0
+
+[providers.arxiv.operations.get_text]             # export.arxiv.org is arXiv's host for programmatic access
+host = "export.arxiv.org"
+path_pattern = '/pdf/([0-9]{4}\.[0-9]{4,5}|[a-z][a-z-]*(\.[A-Z]{2})?/[0-9]{7})v[1-9][0-9]*'
+query_parameters = []
+content_types = ["application/pdf"]
+max_response_bytes = 60_000_000
+max_decompressed_bytes = 60_000_000
+total_timeout_seconds = 300.0
+
+# ---- OpenAlex: works API (search, metadata) and the content API (full text) ------------------------------------------
+[providers.openalex]
+credential_kind = "query_parameter"       # optional key from the credentials file, sent as ?api_key=...
+credential_name = "api_key"
+credential_required = false
+# OpenAlex meters use in US dollars per day: a free key gets $1/day; without a key, every client on the same IP
+# address shares $0.10/day. Each response reports its price in the X-RateLimit-Cost-USD header (checked live
+# 2026-12-18): a filtered list page costs $0.0001, a keyword or semantic search page $0.001, a single work $0.
+# The collector reserves each operation's cost_weight before sending, replaces it by the reported cost afterwards,
+# and stops a cost pool when its share of the allowance is spent. The allowances stay a little below each tier,
+# and collector.openalex_daily_cost_limit_usd in config.toml can lower (never raise) them.
+daily_cost_allowance = 0.95
+daily_cost_allowance_without_credential = 0.09
+reported_cost_header = "X-RateLimit-Cost-USD"
+cost_pool_shares = { searches = 0.45, lists = 0.45, full_text = 0.10 }
+# Without a key the full-text API is unusable, so its share goes to discovery.
+cost_pool_shares_without_credential = { searches = 0.5, lists = 0.5 }
+# Each response reports the caller's remaining allowance for the day; others on the same address may share it. When
+# it reports none left, every OpenAlex route stops until the next UTC day.
+remaining_allowance_header = "X-RateLimit-Remaining-USD"
+daily_request_budget = 9000               # a second, coarser limit against a runaway loop
+daily_request_budget_without_credential = 900
+minimum_seconds_between_requests = 0.2    # OpenAlex allows about 10 requests per second
+search_page_size = 100
+
+[providers.openalex.operations.search]
+host = "api.openalex.org"
+path_pattern = '/works'
+query_parameters = ["search", "filter", "per-page", "cursor", "sort", "select"]
+cursor_paging_requires_credential = true  # without a key OpenAlex serves only the first page (HTTP 401 after it)
+content_types = ["application/json"]
+max_response_bytes = 10_000_000
+max_decompressed_bytes = 50_000_000
+total_timeout_seconds = 90.0
+cost_pool = "searches"
+cost_weight = 0.001
+
+[providers.openalex.operations.get_work]
+host = "api.openalex.org"
+path_pattern = '/works/(W[0-9]+|doi:10\.[0-9]{4,9}/[A-Za-z0-9._~%/-]+)'
+query_parameters = ["select"]
+content_types = ["application/json"]
+max_response_bytes = 2_000_000
+max_decompressed_bytes = 10_000_000
+total_timeout_seconds = 60.0
+cost_pool = "lists"
+cost_weight = 0.0                         # a single work is free
+
+[providers.openalex.operations.get_works]       # metadata of up to 100 KNOWN works by OpenAlex id
+host = "api.openalex.org"                         # the works a reviewed paper cites; every id is re-checked at
+path_pattern = '/works'                           # dispatch against a stored citation edge
+query_parameters = ["filter", "per-page", "select"]
+content_types = ["application/json"]
+max_response_bytes = 10_000_000
+max_decompressed_bytes = 50_000_000
+total_timeout_seconds = 90.0
+cost_pool = "lists"
+cost_weight = 0.0001
+
+[providers.openalex.operations.reference_lists] # the reference lists (ids only) of up to 100 CATALOGUED works:
+host = "api.openalex.org"                         # a topic's best candidates; every id is re-checked at dispatch
+path_pattern = '/works'                           # against the catalog's OpenAlex aliases
+query_parameters = ["filter", "per-page", "select"]
+query_parameter_patterns = { filter = 'openalex:W[0-9]{1,15}(\|W[0-9]{1,15}){0,99}', per-page = '[1-9][0-9]?|100', select = 'id,referenced_works' }
+content_types = ["application/json"]
+max_response_bytes = 10_000_000
+max_decompressed_bytes = 50_000_000
+total_timeout_seconds = 90.0
+cost_pool = "lists"
+cost_weight = 0.0001
+
+[providers.openalex.operations.citing_works]    # works citing ONE known work: filter=cites:W..., newest first,
+host = "api.openalex.org"                         # paged by publication date window and page number
+path_pattern = '/works'
+query_parameters = ["filter", "sort", "per-page", "page", "select"]
+content_types = ["application/json"]
+max_response_bytes = 10_000_000
+max_decompressed_bytes = 50_000_000
+total_timeout_seconds = 90.0
+cost_pool = "lists"
+cost_weight = 0.0001
+
+[providers.openalex.operations.semantic_search] # ONE approved public phrase from the query catalog
+host = "api.openalex.org"
+path_pattern = '/works'
+query_parameters = ["search.semantic", "per-page", "select"]
+content_types = ["application/json"]
+max_response_bytes = 10_000_000
+max_decompressed_bytes = 50_000_000
+total_timeout_seconds = 90.0
+cost_pool = "searches"
+cost_weight = 0.001
+# OpenAlex allows one semantic search per second on every key tier. Exactly 1.0 s from start to start let a request
+# arrive less than a second after the previous one and be refused with HTTP 429; 1.5 s leaves room for jitter.
+minimum_seconds_between_requests = 1.5
+
+[providers.openalex.operations.related_works]   # works related to ONE known work: filter=related_to:W...
+host = "api.openalex.org"
+path_pattern = '/works'
+query_parameters = ["filter", "per-page", "select"]
+content_types = ["application/json"]
+max_response_bytes = 10_000_000
+max_decompressed_bytes = 50_000_000
+total_timeout_seconds = 90.0
+cost_pool = "lists"
+cost_weight = 0.0001
+
+[providers.openalex.operations.get_text]
+host = "content.openalex.org"
+path_pattern = '/works/W[0-9]+\.pdf'
+query_parameters = []
+content_types = ["application/pdf"]
+max_response_bytes = 60_000_000
+max_decompressed_bytes = 60_000_000
+total_timeout_seconds = 300.0
+cost_pool = "full_text"
+cost_weight = 0.01                        # an estimate; the reported cost replaces it
+minimum_seconds_between_requests = 1.5    # the PDF host answers 429 to downloads sent 0.2 s apart
+credential_required = true                # the content API needs a key; without one this route is skipped
+
+# ---- Semantic Scholar: recommendations from example papers ---------------------------------------------------------
+# Without a key every client shares one public pool, which often answers 429: after one retry the gateway pauses the
+# recommendations and the discovery stage treats the day as "nothing recommended". A key (header x-api-key, checked
+# live: an invalid key is answered 403) gets its own limit of one request per second, so the spacing is 1.5 s.
+[providers.semanticscholar]
+credential_kind = "header"
+credential_name = "x-api-key"
+credential_required = false
+daily_request_budget = 200
+minimum_seconds_between_requests = 1.5    # one request per second with a key (+ margin)
+search_page_size = 100                    # recommendations per request
+
+[providers.semanticscholar.operations.recommendations]
+host = "api.semanticscholar.org"
+method = "POST"                           # the body names only public example identifiers, built by code
+path_pattern = '/recommendations/v1/papers/'
+query_parameters = ["fields", "limit"]
+json_body_fields = ["positivePaperIds", "negativePaperIds"]
+content_types = ["application/json"]
+max_response_bytes = 10_000_000
+max_decompressed_bytes = 50_000_000
+total_timeout_seconds = 90.0
+
+# ---- Zotero Web API: seed items of approved collections (read-only key) -----------------------------------------
+[providers.zotero]
+credential_kind = "header"
+credential_name = "Zotero-API-Key"
+credential_required = true
+fixed_headers = { "Zotero-API-Version" = "3" }
+daily_request_budget = 500
+minimum_seconds_between_requests = 1.0
+search_page_size = 100
+
+[providers.zotero.operations.list_seed_items]
+host = "api.zotero.org"
+path_pattern = '/(users|groups)/[0-9]{1,12}/collections/[A-Z0-9]{8}/items/top'
+query_parameters = ["format", "include", "itemType", "start", "limit", "sort", "direction"]
+request_headers = ["If-Modified-Since-Version"]          # 304 when the library has not changed since the last sync
+response_headers = ["Last-Modified-Version", "Total-Results"]
+content_types = ["application/json"]
+max_response_bytes = 10_000_000
+max_decompressed_bytes = 50_000_000
+total_timeout_seconds = 90.0

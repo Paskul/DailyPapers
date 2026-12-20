@@ -1,6 +1,6 @@
 """Reviewer role: the evidence-backed reading of one paper.
 
-It sees the paper in one of two modes, chosen by the reading plan (paperwatch.reading.reading_plan):
+It sees the paper in one of two modes, chosen by the reading plan (paperwatch.pipeline.reading.reading_plan):
     passages        the whole input fits one reading section (any abstract-only reading, a short paper): the
                     reviewer reads the passages directly;
     section_notes   a long paper: the reviewer combines the validated notes of every reading section that was read
@@ -24,7 +24,6 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from paperwatch.reading.evidence_checks import check_numbers_occur_in_passages
 from paperwatch.roles.answer_salvage import (
     AnswerSalvage,
     DroppableListField,
@@ -32,6 +31,7 @@ from paperwatch.roles.answer_salvage import (
     salvage_evidence_answer,
 )
 from paperwatch.roles.base import RoleDefinition, RoleInput
+from paperwatch.roles.evidence_checks import check_numbers_occur_in_passages
 from paperwatch.roles.evidence_fields import (
     AMBIGUOUS_PASSAGE_SCHEMA,
     EVIDENCE_RULES_FOR_PROMPTS,
@@ -57,13 +57,12 @@ from paperwatch.roles.evidence_fields import (
 from paperwatch.roles.output_guards import find_invented_web_addresses
 
 REVIEWER_ROLE_NAME = "reviewer"
-# v1: passage ids, excerpts, separate topic assessment. v2 (2026-11-21): the evidence rules tell the model
-# to cite the passage that holds a quoted number. v3 (2026-11-22, after the second pilot): the three single
-# statements may cite 10 passages instead of 6, ids are written one per entry, section summaries carry no citations,
-# and the length limits are stated (1600 characters for the single statements, 1200 for the rest). v3 only loosens a
-# schema bound, so v1 and v2 syntheses still validate and are reused after passing today's checks. v4 (2026-11-23,
-# after the third pilot): a result may name the passages that state its numbers (number_passage_ids, an optional
-# field), so earlier syntheses still validate and are reused the same way.
+# Prompt versions: v1 has passage ids, excerpts and a separate topic assessment. v2: the evidence rules tell the model
+# to cite the passage that holds a quoted number. v3: the three single statements may cite 10 passages instead of 6,
+# ids are written one per entry, section summaries carry no citations, and the length limits are stated (1600
+# characters for the single statements, 1200 for the rest). v3 only loosens a schema bound, so v1 and v2 syntheses
+# still validate and are reused after passing today's checks. v4: a result may name the passages that state its
+# numbers (number_passage_ids, an optional field), so earlier syntheses still validate and are reused the same way.
 REVIEWER_PROMPT_VERSION = "reviewer-evidence-v4"
 REVIEWER_REUSABLE_EARLIER_PROMPT_VERSIONS = ("reviewer-evidence-v3", "reviewer-evidence-v2", "reviewer-evidence-v1")
 READING_MODE_PASSAGES = "passages"
@@ -223,4 +222,25 @@ REVIEWER_ROLE = RoleDefinition(
     find_semantic_problems=_find_reviewer_problems,
     salvage_answer=_salvage_reviewer_answer,
     reusable_earlier_prompt_versions=REVIEWER_REUSABLE_EARLIER_PROMPT_VERSIONS,
+    calls_can_wait=True,  # its job can be parked until a batch answers (roles/batch_route.py)
 )
+
+
+def summarize_review_for_assessment(review_content: dict[str, Any]) -> dict[str, Any]:
+    """The validated review as the assessor sees it: statements and claims, without excerpts."""
+    return {
+        "summary": review_content["one_sentence_summary"],
+        "research_question": review_content["research_question"]["statement"],
+        "method": review_content["method"]["statement"],
+        "evaluation_setting": review_content["evaluation_setting"]["statement"],
+        "assumptions": [assumption["statement"] for assumption in review_content["assumptions"]],
+        "results": [
+            {"claim": finding["claim"], "conditions": finding["conditions"], "passage_id": finding["passage_id"]}
+            for finding in review_content["results"]
+        ],
+        "limitations": [
+            {"statement": limitation["statement"], "stated_by": limitation["stated_by"]}
+            for limitation in review_content["limitations"]
+        ],
+        "insufficient_evidence": review_content["insufficient_evidence"],
+    }

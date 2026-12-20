@@ -1,0 +1,37 @@
+# Research topics. The question is the unit of relevance.
+# The database holds the topics in use; this file is a convenient way to write many at once. `paperwatch init`
+# imports it into a new database, and `paperwatch topic apply FILE` (or ./setup.sh) adds new keys and edits changed
+# topics; `--prune` also archives active topics the file no longer lists. Pause, resume, replace, or archive topics
+# and approve phrases with `paperwatch topic ...`; `paperwatch topic export` writes the current topics in this format.
+#
+# A topic can be defined by keywords, by seed papers, or by both:
+#   question           PRIVATE. A full sentence the models read; never sent to any paper provider, and sent to a hosted
+#                      model only if a role is routed to one.
+#                      Optional for a seeds-only topic.
+#   public_queries     Search terms the collector MAY send to arXiv / OpenAlex.
+#   arxiv_categories   Public subject categories to watch. A seeds-only topic searches these and ranks the results
+#                      against its seeds locally.
+#   zotero_collections Zotero collection keys (8 characters, from the collection URL). Their items are seed papers,
+#                      synced live with the read-only key in the collector credentials file.
+#   csl_json_files     CSL JSON exports (e.g. Zotero "Export Collection..." -> CSL JSON). Their items are seed papers
+#                      too, with the same standing as a Zotero collection. A relative path is
+#                      resolved against the paperwatch home (the directory of config.toml), wherever this file is.
+#
+#   example_papers     Optional, PRIVATE. Papers that show what the topic is about: ["arxiv:2401.01234", "doi:10.1/x"].
+#                      Each is a seed of the topic once the catalog knows its text. Its identifier is sent to a
+#                      provider only with [collector] allow_lookup_by_seed_identifier = true; otherwise it becomes a
+#                      seed when a public search happens to find it.
+#   priority           Optional. Relative share of reading slots and search budget (default 1).
+#   expires_on         Optional. "YYYY-MM-DD": the topic pauses itself after this date.
+#
+# Collection names, notes and attachments are never read; seeds never become outbound search terms.
+# Uncomment and edit the example, or add your own [[topics]] blocks.
+
+# [[topics]]
+# id = "team-safety"
+# question = "Can a runtime monitor reject a joint robot plan before it blocks a human exit?"
+# public_queries = ["multi-robot runtime assurance", "multi-agent plan monitoring",
+#                   "runtime verification mobile robots"]
+# arxiv_categories = ["cs.RO", "cs.MA", "cs.LO"]
+# zotero_collections = []           # e.g. ["ABCD2345"]
+# csl_json_files = []               # e.g. ["seeds/team-safety.json"]

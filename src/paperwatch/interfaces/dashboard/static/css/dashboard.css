@@ -1,0 +1,1711 @@
+/* paperwatch dashboard. Calm and dense: system fonts, one accent hue for data, status colours only beside a word,
+   tabular numbers. Light and dark each have their own selected steps; the theme switch (data-theme) beats the system
+   setting both ways. Sizes are in rem so that wall mode scales everything with one font size. */
+
+:root {
+  color-scheme: light;
+  --surface-0: #f3f2ee;
+  --surface-1: #fcfcfa;
+  --surface-2: #eeede8;
+  --border: #d9d8d1;
+  --grid: #e5e4de;
+  --text-primary: #111110;
+  --text-secondary: #4d4c48;
+  --text-muted: #6c6b65;
+  --accent: #1f6fcf;
+  --accent-soft: rgba(31, 111, 207, 0.12);
+  --accent-text: #17589f;
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --series-4: #f2a600;
+  --series-5: #ee7fac;
+  --series-6: #008a17;
+  --series-neutral: #9a9992;
+  --good: #0f8a2a;
+  --warning: #c98500;
+  --critical: #c93434;
+  --busy: #1f6fcf;
+  --good-text: #0b6b1f;
+  --warning-text: #7a5200;
+  --critical-text: #a32020;
+  --future: rgba(31, 111, 207, 0.06);
+  --focus: #1f6fcf;
+  --shadow: 0 4px 16px rgba(0, 0, 0, 0.16);
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    color-scheme: dark;
+    --surface-0: #111111;
+    --surface-1: #1a1a19;
+    --surface-2: #242422;
+    --border: #3a3a37;
+    --grid: #2c2c2a;
+    --text-primary: #f0efec;
+    --text-secondary: #c6c5bc;
+    --text-muted: #9a998f;
+    --accent: #4a95ec;
+    --accent-soft: rgba(74, 149, 236, 0.16);
+    --accent-text: #8cbcf5;
+    --series-1: #338ced;
+    --series-2: #e76624;
+    --series-3: #00a888;
+    --series-4: #d28e05;
+    --series-5: #e24d8b;
+    --series-6: #0aac23;
+    --series-neutral: #77766f;
+    --good: #2fbf4f;
+    --warning: #e0a526;
+    --critical: #f06363;
+    --busy: #4a95ec;
+    --good-text: #6fd98a;
+    --warning-text: #f2c25c;
+    --critical-text: #ff9a9a;
+    --future: rgba(74, 149, 236, 0.09);
+    --focus: #8cbcf5;
+    --shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --surface-0: #111111;
+  --surface-1: #1a1a19;
+  --surface-2: #242422;
+  --border: #3a3a37;
+  --grid: #2c2c2a;
+  --text-primary: #f0efec;
+  --text-secondary: #c6c5bc;
+  --text-muted: #9a998f;
+  --accent: #4a95ec;
+  --accent-soft: rgba(74, 149, 236, 0.16);
+  --accent-text: #8cbcf5;
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --series-3: #00a888;
+  --series-4: #d28e05;
+  --series-5: #e24d8b;
+  --series-6: #0aac23;
+  --series-neutral: #77766f;
+  --good: #2fbf4f;
+  --warning: #e0a526;
+  --critical: #f06363;
+  --busy: #4a95ec;
+  --good-text: #6fd98a;
+  --warning-text: #f2c25c;
+  --critical-text: #ff9a9a;
+  --future: rgba(74, 149, 236, 0.09);
+  --focus: #8cbcf5;
+  --shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+}
+
+/* ---- base ------------------------------------------------------------------------------------------------------- */
+
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+html {
+  font-size: 15px;
+}
+html.wall {
+  font-size: clamp(16px, 1.15vw, 28px);
+}
+body {
+  margin: 0;
+  background: var(--surface-0);
+  color: var(--text-primary);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+h1 {
+  font-size: 1.4rem;
+  margin: 0 0 0.6rem;
+  overflow-wrap: anywhere;
+}
+h2 {
+  font-size: 1.05rem;
+  margin: 0 0 0.6rem;
+}
+h3 {
+  font-size: 0.95rem;
+  margin: 1rem 0 0.4rem;
+}
+h4 {
+  font-size: 0.85rem;
+  margin: 0.6rem 0 0.2rem;
+  color: var(--text-secondary);
+}
+p {
+  margin: 0.3rem 0;
+}
+a {
+  color: var(--accent-text);
+}
+a:hover {
+  text-decoration-thickness: 2px;
+}
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.9em;
+  background: var(--surface-2);
+  padding: 0 0.25em;
+  border-radius: 3px;
+  overflow-wrap: anywhere;
+}
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.skip-link {
+  position: absolute;
+  left: 0.5rem;
+  top: -3rem;
+  background: var(--surface-1);
+  padding: 0.4rem 0.8rem;
+  border-radius: 6px;
+  z-index: 20;
+}
+.skip-link:focus {
+  top: 0.5rem;
+}
+.subtle {
+  color: var(--text-secondary);
+}
+.muted {
+  color: var(--text-muted);
+}
+.lead {
+  font-size: 1.05rem;
+}
+.error-text {
+  color: var(--critical-text);
+  overflow-wrap: anywhere;
+}
+.warning-text {
+  color: var(--warning-text);
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ---- buttons and forms -------------------------------------------------------------------------------------------- */
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+button {
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+  color: var(--text-primary);
+  border-radius: 6px;
+  padding: 0.3rem 0.75rem;
+  cursor: pointer;
+  min-height: 2rem;
+}
+button:hover {
+  border-color: var(--text-muted);
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+button.danger {
+  border-color: var(--critical);
+  color: var(--critical-text);
+}
+button[aria-pressed="true"] {
+  background: var(--text-primary);
+  color: var(--surface-1);
+  border-color: var(--text-primary);
+}
+input,
+select,
+textarea {
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.3rem 0.5rem;
+  min-height: 2rem;
+  max-width: 100%;
+}
+textarea {
+  width: 100%;
+  resize: vertical;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+}
+.field label {
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+.field.inline {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5rem;
+}
+.field.actions {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: flex-end;
+}
+.field.checkbox {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.4rem;
+}
+.field-help {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  margin: 0;
+}
+.stacked-form {
+  display: grid;
+  gap: 0.7rem;
+  max-width: 44rem;
+}
+.inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: flex-end;
+}
+.filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  gap: 0.6rem;
+  align-items: end;
+}
+.filters .field input,
+.filters .field select {
+  width: 100%;
+}
+.button-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+}
+.one-field {
+  margin-top: 0.6rem;
+}
+.write-status {
+  font-size: 0.9rem;
+  margin: 0.4rem 0 0;
+  overflow-wrap: anywhere;
+}
+.write-status.pending {
+  color: var(--text-secondary);
+}
+.write-status.done {
+  color: var(--good-text);
+}
+.write-status.error {
+  color: var(--critical-text);
+}
+.write-status.confirm {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--warning);
+  border-radius: 6px;
+  background: var(--surface-2);
+}
+.outbound-list {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+.outbound-item {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow-wrap: anywhere;
+}
+.filter-box > summary {
+  font-weight: 600;
+}
+.filter-box[open] > summary {
+  margin-bottom: 0.5rem;
+}
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem 1.2rem;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.4rem;
+}
+.toolbar h1 {
+  margin: 0;
+}
+details > summary {
+  cursor: pointer;
+  color: var(--accent-text);
+  margin: 0.3rem 0;
+}
+
+/* ---- header ------------------------------------------------------------------------------------------------------- */
+
+.top {
+  position: relative; /* the sign-in popover hangs from the header's right edge, never from the button */
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 1.2rem;
+  padding: 0.5rem 1rem;
+  background: var(--surface-1);
+  border-bottom: 1px solid var(--border);
+}
+.brand {
+  display: flex;
+  align-items: baseline;
+  gap: 0.8rem;
+}
+.brand-name {
+  font-weight: 700;
+  font-size: 1.1rem;
+  letter-spacing: 0.01em;
+}
+.clock {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.clock-zone {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+.nav {
+  display: flex;
+  gap: 0.15rem;
+  overflow-x: auto;
+  flex: 1 1 auto;
+  scrollbar-width: thin;
+}
+.nav a {
+  padding: 0.35rem 0.6rem;
+  border-radius: 6px;
+  text-decoration: none;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.nav a:hover {
+  background: var(--surface-2);
+  color: var(--text-primary);
+}
+.nav a[aria-current="page"] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-left: auto; /* on the right, also when the header wraps and the tools start a row of their own */
+  justify-content: flex-end;
+}
+/* From 1200 px the header is one row: the name and clock, the views, the tools. Up to 1600 px the tools are
+   compact (smaller buttons, freshness shown only when stale) so that they fit beside every view's link; the
+   views scroll sideways rather than push the tools onto a second row. */
+@media (min-width: 1200px) {
+  .top {
+    flex-wrap: nowrap;
+  }
+  .nav {
+    min-width: 0;
+  }
+  .tools,
+  .session-signed-in,
+  .session-sign-in {
+    flex-wrap: nowrap;
+    flex: 0 0 auto;
+  }
+}
+@media (min-width: 1200px) and (max-width: 1599px) {
+  .top {
+    gap: 0.4rem 0.8rem;
+  }
+  .nav a {
+    padding: 0.35rem 0.45rem;
+  }
+  .freshness:not(.stale) {
+    display: none;
+  }
+  .tools button {
+    padding: 0.2rem 0.55rem;
+    font-size: 0.9rem;
+  }
+}
+@media (min-width: 1200px) and (max-width: 1279px) {
+  .session-signed-in .session-state {
+    display: none; /* "Sign out" says it; the views keep their room */
+  }
+}
+.freshness {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+.update-notice {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+.freshness.stale {
+  color: var(--warning-text);
+  font-weight: 600;
+}
+.freshness.stale::before {
+  content: "▲ ";
+}
+.session-area {
+  position: static;
+}
+.session-signed-in,
+.session-sign-in {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+.session-state {
+  font-size: 0.85rem;
+}
+.session-error {
+  font-size: 0.85rem;
+  color: var(--critical-text);
+  margin: 0;
+}
+/* Anchored to the header (.top), whose right edge is the viewport's: wherever the header wraps the "Sign in" button
+   to, the popover opens below the header, at the right, and is never wider than the viewport. */
+.sign-in-form {
+  position: absolute;
+  right: 0.6rem;
+  left: auto;
+  top: calc(100% + 0.25rem);
+  z-index: 15;
+  width: min(22rem, calc(100vw - 1.2rem));
+  max-width: calc(100vw - 1.2rem);
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.8rem;
+  box-shadow: var(--shadow);
+  display: grid;
+  gap: 0.5rem;
+}
+.sign-in-form input {
+  width: 100%;
+}
+.banner {
+  margin: 0;
+  padding: 0.45rem 1rem;
+  background: var(--accent-soft);
+  color: var(--text-primary);
+  border-bottom: 1px solid var(--border);
+  font-weight: 600;
+}
+.connection-problem {
+  margin: 0;
+  padding: 0.45rem 1rem;
+  background: var(--surface-1);
+  color: var(--critical-text);
+  border-bottom: 2px solid var(--critical);
+  font-weight: 600;
+}
+.connection-problem::before {
+  content: "■ ";
+}
+.main {
+  max-width: 1500px;
+  margin: 0 auto;
+  padding: 0.8rem 1rem 1.6rem;
+}
+.main:focus {
+  outline: none;
+}
+.footer {
+  max-width: 1500px;
+  margin: 0 auto;
+  padding: 0 1rem 1.5rem;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+/* ---- panels and shared pieces ------------------------------------------------------------------------------------- */
+
+.panel {
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.85rem 1rem;
+  margin-top: 0.8rem;
+  min-width: 0;
+}
+.panel > h2:first-child {
+  margin-top: 0;
+}
+.two-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(26rem, 100%), 1fr));
+  gap: 0 0.8rem;
+}
+/* the status view of a visitor at viewer_access = "status" */
+.status-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr));
+  gap: 0.8rem;
+  align-items: start;
+}
+.status-grid .panel {
+  margin-top: 0;
+}
+.split {
+  display: grid;
+  grid-template-columns: minmax(12rem, 16rem) 1fr;
+  gap: 0.8rem;
+  align-items: start;
+}
+.empty-state {
+  color: var(--text-secondary);
+  background: var(--surface-2);
+  border-radius: 8px;
+  padding: 0.7rem 0.9rem;
+  margin: 0.4rem 0;
+}
+.notice {
+  background: var(--surface-2);
+  border-radius: 8px;
+  padding: 0.5rem 0.8rem;
+  margin: 0.5rem 0;
+}
+.phrase-notice {
+  border-left: 3px solid var(--warning);
+}
+.private-text {
+  border-left: 3px solid var(--accent);
+  padding-left: 0.5rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.small-heading {
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+  margin: 0.6rem 0 0.2rem;
+}
+.plain-list {
+  list-style: none;
+  padding: 0;
+  margin: 0.3rem 0;
+}
+.plain-list li {
+  padding: 0.15rem 0;
+  overflow-wrap: anywhere;
+}
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+  gap: 0.3rem 1rem;
+  margin: 0.4rem 0;
+}
+.facts div {
+  min-width: 0;
+}
+.facts dt {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.pill {
+  display: inline-block;
+  font-size: 0.75rem;
+  padding: 0 0.45rem;
+  margin-left: 0.35rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  vertical-align: 0.1em;
+}
+.pill.held {
+  border-style: dashed;
+}
+.pill.noted {
+  border-color: var(--warning);
+  color: var(--warning-text);
+}
+.attention {
+  font-weight: 600;
+}
+
+/* status: a symbol and a word, coloured; never colour alone */
+.status {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.3rem;
+  white-space: nowrap;
+}
+.status-symbol {
+  font-size: 0.8em;
+}
+.status-good .status-symbol {
+  color: var(--good);
+}
+.status-warning .status-symbol {
+  color: var(--warning);
+}
+.status-critical .status-symbol {
+  color: var(--critical);
+}
+.status-busy .status-symbol {
+  color: var(--busy);
+}
+.status-idle .status-symbol {
+  color: var(--series-neutral);
+}
+.status-critical {
+  color: var(--critical-text);
+  font-weight: 600;
+}
+.status-warning {
+  color: var(--warning-text);
+}
+
+/* tables */
+.table-scroll {
+  overflow-x: auto;
+  margin: 0.3rem 0;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+th {
+  text-align: left;
+  color: var(--text-muted);
+  font-weight: 500;
+  font-size: 0.8rem;
+  padding: 0.3rem 0.45rem;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+td {
+  padding: 0.4rem 0.45rem;
+  border-bottom: 1px solid var(--grid);
+  vertical-align: top;
+  /* break-word (not anywhere): a word breaks only when it cannot fit at all, and it does not shrink the column's
+     minimum width, so short identifiers ("default") keep their width; long free text wraps between words. */
+  overflow-wrap: break-word;
+}
+td.ident,
+th.ident {
+  white-space: nowrap;
+}
+td.ident-long {
+  overflow-wrap: normal;
+  min-width: 8rem;
+}
+td.num,
+th.num {
+  text-align: right;
+  white-space: nowrap;
+}
+td.nowrap {
+  white-space: nowrap;
+}
+td.title-cell {
+  min-width: 16rem;
+  overflow-wrap: anywhere; /* untrusted titles may hold one very long word */
+}
+td.actions-cell {
+  white-space: nowrap;
+}
+
+/* meters */
+.meters {
+  display: grid;
+  gap: 0.2rem;
+}
+.meter-row {
+  display: grid;
+  grid-template-columns: minmax(7rem, 11rem) 1fr minmax(6rem, auto);
+  gap: 0.6rem;
+  align-items: center;
+  padding: 0.2rem 0;
+}
+.meter-label {
+  font-size: 0.9rem;
+}
+.meter {
+  display: flex;
+  height: 0.6rem;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.meter-fill {
+  height: 100%;
+  background: var(--accent);
+  border-radius: 0 4px 4px 0;
+}
+.meter-part {
+  height: 100%;
+  margin-left: 2px;
+  background: repeating-linear-gradient(45deg, var(--accent) 0 3px, var(--surface-1) 3px 6px);
+}
+.meter-part.part-2 {
+  background: repeating-linear-gradient(-45deg, var(--warning) 0 2px, var(--surface-1) 2px 5px);
+}
+.meter-part.part-3 {
+  background: repeating-linear-gradient(90deg, var(--accent) 0 1px, var(--surface-1) 1px 4px);
+}
+.meter.reached .meter-fill {
+  background: var(--critical);
+}
+.meter-value {
+  text-align: right;
+  font-size: 0.9rem;
+  white-space: nowrap;
+}
+.meter-note {
+  grid-column: 2 / 4;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  margin-top: -0.2rem;
+}
+
+/* signals and ratings */
+.signal {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.signal-track {
+  display: inline-block;
+  width: 8rem;
+  height: 0.55rem;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.signal-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: 0 4px 4px 0;
+}
+.signal-value {
+  font-size: 0.85rem;
+  min-width: 2.6rem;
+}
+.signal-none {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+.rating {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  white-space: nowrap;
+}
+.rating-marks {
+  display: inline-flex;
+  gap: 2px;
+}
+.rating-marks span {
+  width: 0.7rem;
+  height: 0.7rem;
+  border-radius: 2px;
+  border: 1px solid var(--accent);
+}
+.rating-marks .on {
+  background: var(--accent);
+}
+.rating-value {
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+
+/* charts */
+.chart-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr));
+  gap: 0.8rem;
+}
+.chart {
+  margin: 0;
+}
+.chart figcaption {
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+  margin-bottom: 0.2rem;
+}
+.column-chart {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.column-chart .baseline {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+.column-chart .column-bar {
+  fill: var(--accent);
+}
+.column-chart .column-hit {
+  fill: transparent;
+}
+.column-chart .column:hover .column-bar {
+  fill: var(--accent-text);
+}
+.column-chart .axis-label,
+.column-chart .chart-note {
+  fill: var(--text-muted);
+  font-size: 11px;
+}
+.sparkline {
+  width: 6rem;
+  height: 1.5rem;
+}
+.sparkline-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+/* ---- overview ----------------------------------------------------------------------------------------------------- */
+
+.overview-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 0.8rem;
+}
+.overview-grid .panel {
+  margin-top: 0;
+}
+.now-panel {
+  grid-column: span 7;
+}
+.funnel-panel {
+  grid-column: span 5;
+}
+.queue-panel {
+  grid-column: span 4;
+}
+.health-panel {
+  grid-column: span 8;
+}
+.alerts-panel {
+  grid-column: span 4;
+}
+.report-panel {
+  grid-column: span 8;
+}
+.now-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr));
+  gap: 0.6rem;
+}
+.now-card {
+  background: var(--surface-2);
+  border-radius: 8px;
+  padding: 0.55rem 0.7rem;
+  min-width: 0;
+}
+.card-title {
+  margin: 0;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+.card-state {
+  font-size: 1.05rem;
+  font-weight: 600;
+  margin: 0.1rem 0 0.2rem;
+}
+.card-line {
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+  margin: 0.1rem 0;
+  overflow-wrap: anywhere;
+}
+.card-line.job-title {
+  color: var(--text-primary);
+  font-weight: 500;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.funnel {
+  display: flex;
+  flex-wrap: wrap;
+  list-style: none;
+  padding: 0;
+  margin: 0.2rem 0 0.4rem;
+  gap: 0.3rem;
+}
+.funnel-step {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 4.6rem;
+  padding: 0.3rem 0.6rem 0.3rem 0;
+  position: relative;
+}
+.funnel-step + .funnel-step {
+  padding-left: 0.9rem;
+}
+.funnel-step + .funnel-step::before {
+  content: "›";
+  position: absolute;
+  left: 0;
+  top: 0.15rem;
+  color: var(--text-muted);
+  font-size: 1.3rem;
+}
+.funnel-value {
+  font-size: 1.6rem;
+  font-weight: 650;
+  line-height: 1.1;
+}
+.funnel-label {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+.funnel.compact .funnel-value {
+  font-size: 1.15rem;
+}
+.funnel.compact .funnel-step {
+  min-width: 3.8rem;
+}
+.figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr));
+  gap: 0.5rem;
+  margin-bottom: 0.4rem;
+}
+.figure {
+  display: flex;
+  flex-direction: column;
+}
+.figure-value {
+  font-size: 1.35rem;
+  font-weight: 650;
+  line-height: 1.15;
+}
+.figure-label {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+.next-events li {
+  display: flex;
+  gap: 0.6rem;
+}
+.next-events .when {
+  color: var(--text-muted);
+  min-width: 9rem;
+}
+.health-strip {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 0.5rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(13rem, 100%), 1fr));
+  gap: 0.35rem 0.8rem;
+}
+.health-item {
+  display: flex;
+  flex-direction: column;
+  padding: 0.3rem 0.5rem;
+  background: var(--surface-2);
+  border-radius: 6px;
+  min-width: 0;
+}
+.health-name {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.health-item .status {
+  white-space: normal;
+}
+.alert-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.alert {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  padding: 0.35rem 0;
+  border-bottom: 1px solid var(--grid);
+}
+.alert-message {
+  overflow-wrap: anywhere;
+}
+.report-heading {
+  margin: 0 0 0.3rem;
+  font-weight: 600;
+}
+.report-items {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.report-item {
+  display: grid;
+  grid-template-columns: 2rem 1fr;
+  gap: 0.5rem;
+  padding: 0.45rem 0;
+  border-bottom: 1px solid var(--grid);
+}
+.report-item:last-child {
+  border-bottom: none;
+}
+.rank {
+  font-size: 1.1rem;
+  font-weight: 650;
+  color: var(--text-muted);
+  text-align: right;
+}
+.report-item-body {
+  min-width: 0;
+}
+.item-title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.item-reason {
+  margin: 0.15rem 0;
+  color: var(--text-primary);
+}
+.item-summary {
+  margin: 0.15rem 0;
+  color: var(--text-secondary);
+  font-size: 0.9rem;
+}
+.item-meta {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+.overview .report-panel .item-reason {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* ---- wall mode: the overview only, large, no controls ------------------------------------------------------------ */
+
+html.wall .nav,
+html.wall .session-area,
+html.wall .theme-switch,
+html.wall .skip-link,
+html.wall .footer {
+  display: none;
+}
+html.wall .top {
+  justify-content: space-between;
+  padding: 0.4rem 1rem;
+}
+html.wall .clock {
+  font-size: 1.3rem;
+  color: var(--text-primary);
+  font-weight: 600;
+}
+html.wall .main {
+  max-width: none;
+  padding: 0.6rem 1rem;
+}
+html.wall .funnel-value {
+  font-size: 2rem;
+}
+html.wall .wall-report {
+  margin-top: 0;
+}
+html.wall .wall-columns {
+  columns: 2;
+  column-gap: 2rem;
+}
+html.wall .wall-columns .report-item {
+  break-inside: avoid;
+}
+
+/* The one-screen wall: a landscape screen nobody scrolls (1920x1080, 1366x768, anything from 1200x700). The page
+   is exactly the viewport's height; the overview is three columns with fixed rows: Now across two columns, under it Today
+   beside Queue and next report, then Health beside Alerts, and the latest report down the right side. The type grows with the screen (by its
+   width and its height, whichever is smaller), panels clip what does not fit, and a list shows as many items as fit,
+   each paper's reason in at most two lines. Smaller or portrait screens keep wall mode's size and rules but use the
+   ordinary overview layout: every panel whole, the page scrolls if it must. */
+@media (min-width: 1200px) and (min-height: 700px) {
+  html.wall {
+    font-size: clamp(15px, min(1.12vw, 2vh), 28px);
+  }
+  html.wall body {
+    height: 100vh;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  html.wall .main {
+    flex: 1 1 auto;
+    min-height: 0;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+  }
+  html.wall .view.overview {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  html.wall .overview-grid {
+    flex: 1 1 auto;
+    min-height: 0;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.1fr);
+    grid-template-rows: minmax(0, auto) minmax(0, auto) minmax(0, 1fr);
+    grid-template-areas:
+      "now now report"
+      "today queue report"
+      "health alerts report";
+  }
+  html.wall .overview-grid .panel {
+    overflow: hidden;
+    min-height: 0;
+  }
+  html.wall .now-panel {
+    grid-area: now;
+  }
+  html.wall .funnel-panel {
+    grid-area: today;
+  }
+  html.wall .queue-panel {
+    grid-area: queue;
+  }
+  html.wall .health-panel {
+    grid-area: health;
+  }
+  html.wall .alerts-panel {
+    grid-area: alerts;
+  }
+  html.wall .report-panel {
+    grid-area: report;
+  }
+  html.wall .now-cards {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  /* Health is one line per check (name, then state), two columns; the sentences under Today are left to the
+     other views, so every row of the wall follows its content and nothing is cut. */
+  html.wall .health-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.6rem;
+  }
+  html.wall .health-item {
+    flex-direction: row;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.15rem 0.5rem;
+  }
+  html.wall .health-item {
+    flex: 0 0 auto; /* a check is never shortened: it moves to the next row when it does not fit */
+    max-width: 100%;
+  }
+  html.wall .health-name {
+    font-size: 1rem;
+    overflow: visible;
+    text-overflow: clip;
+  }
+  html.wall .health-item .status {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+  html.wall .alert {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 0.5rem;
+    padding: 0.2rem 0;
+  }
+  html.wall .alert .status {
+    flex: 0 0 auto;
+  }
+  html.wall .funnel-panel p.subtle {
+    display: none;
+  }
+  html.wall .next-events li:nth-child(n + 3) {
+    display: none; /* the next two moments; the rest of the plan is in Activity */
+  }
+  html.wall .wall-report {
+    flex: 1 1 auto;
+    min-height: 0;
+    margin-top: 0;
+    overflow: hidden;
+  }
+  html.wall .item-reason {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+}
+@media (max-width: 1199px), (max-height: 699px) {
+  html.wall .card-line.job-title {
+    display: block;
+    -webkit-line-clamp: unset;
+    overflow: visible;
+  }
+}
+
+/* ---- reports, papers, topics -------------------------------------------------------------------------------------- */
+
+.date-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.date-list li {
+  padding: 0.25rem 0;
+  border-bottom: 1px solid var(--grid);
+}
+.date-list a[aria-current="page"] {
+  font-weight: 700;
+  text-decoration: none;
+  color: var(--text-primary);
+}
+.date-list a[aria-current="page"]::before {
+  content: "▸ ";
+}
+.synthesis {
+  font-size: 1.02rem;
+  margin: 0.6rem 0;
+}
+.read-first {
+  background: var(--surface-2);
+  border-radius: 8px;
+  padding: 0.5rem 0.8rem;
+}
+.findings li {
+  margin: 0.25rem 0;
+}
+.list-summary {
+  margin: 0 0 0.3rem;
+}
+.paper-title {
+  font-size: 1.5rem;
+}
+.authors {
+  color: var(--text-secondary);
+}
+.abstract p {
+  max-width: 60rem;
+}
+.score-block,
+.assessment,
+.comparison,
+.quality-topic,
+.provider {
+  border-top: 1px solid var(--grid);
+  padding-top: 0.4rem;
+  margin-top: 0.6rem;
+}
+.signal-cell {
+  min-width: 12rem;
+}
+.statement p {
+  max-width: 62rem;
+}
+.passage-refs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.2rem;
+}
+.passage-ref {
+  font-size: 0.75rem;
+  min-height: 0;
+  padding: 0 0.35rem;
+  border-radius: 4px;
+  color: var(--accent-text);
+}
+.passage-list {
+  list-style: none;
+  padding: 0;
+}
+.passage {
+  padding: 0.4rem 0.5rem;
+  border-radius: 6px;
+}
+.passage:focus {
+  background: var(--accent-soft);
+}
+.passage p {
+  margin: 0.15rem 0 0;
+  max-width: 62rem;
+}
+.passage-id {
+  font-weight: 600;
+  font-size: 0.85rem;
+}
+.topic-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(21rem, 100%), 1fr));
+  gap: 0.8rem;
+  margin-top: 0.6rem;
+}
+.topic-card {
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.8rem 1rem;
+  min-width: 0;
+}
+.topic-card.status-paused {
+  border-style: dashed;
+}
+.topic-card.status-archived {
+  opacity: 0.75;
+}
+.topic-card-title {
+  margin: 0 0 0.2rem;
+  font-size: 1.1rem;
+}
+.topic-meta {
+  margin: 0 0 0.3rem;
+}
+.question {
+  max-height: 8rem;
+  overflow: auto;
+}
+.phrase {
+  font-weight: 500;
+}
+.controls-panel {
+  border-color: var(--accent);
+}
+
+/* ---- activity timeline -------------------------------------------------------------------------------------------- */
+
+.timeline-wrap {
+  position: relative;
+}
+.timeline-scroll {
+  overflow-x: auto;
+}
+.timeline {
+  display: block;
+  min-width: 720px;
+  width: 100%;
+}
+.timeline .lane-label {
+  fill: var(--text-secondary);
+  font-size: 12px;
+}
+.timeline .axis-label {
+  fill: var(--text-muted);
+  font-size: 11px;
+}
+.timeline .day-label {
+  fill: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+}
+.timeline .grid-line {
+  stroke: var(--grid);
+  stroke-width: 1;
+}
+.timeline .day-line {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+.timeline .lane-bg {
+  fill: var(--surface-2);
+}
+.timeline .future-bg {
+  fill: var(--future);
+}
+.timeline .now-line {
+  stroke: var(--text-primary);
+  stroke-width: 2;
+}
+.timeline .now-label {
+  fill: var(--text-primary);
+  font-size: 11px;
+  font-weight: 600;
+}
+.timeline .bar {
+  stroke: var(--surface-1);
+  stroke-width: 1;
+}
+.timeline .bar.short {
+  stroke: var(--text-primary);
+  stroke-width: 0.75;
+}
+.timeline .bar.focused {
+  stroke: var(--text-primary);
+  stroke-width: 1.5;
+}
+.timeline .planned {
+  fill: var(--surface-1);
+  stroke: var(--text-secondary);
+  stroke-width: 1.5;
+}
+.timeline .planned.report {
+  stroke: var(--series-2);
+}
+.timeline .hit {
+  fill: transparent;
+}
+.timeline-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 0.9rem;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  margin-bottom: 0.5rem;
+}
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.legend-swatch {
+  width: 0.8rem;
+  height: 0.8rem;
+  border-radius: 3px;
+  display: inline-block;
+}
+.tooltip {
+  position: absolute;
+  z-index: 10;
+  pointer-events: none;
+  max-width: 24rem;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.5rem 0.7rem;
+  font-size: 0.8rem;
+  box-shadow: var(--shadow);
+}
+.tt-title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.tt-line {
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.plan-list {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 0.8rem;
+}
+.plan-list li {
+  display: grid;
+  grid-template-columns: 9rem 1fr auto;
+  gap: 0.6rem;
+  padding: 0.3rem 0;
+  border-bottom: 1px solid var(--grid);
+}
+.plan-list .countdown {
+  color: var(--text-secondary);
+}
+.estimate {
+  background: var(--surface-2);
+  border-radius: 8px;
+  padding: 0.6rem 0.8rem;
+  font-size: 0.9rem;
+}
+.filter-row {
+  display: flex;
+  gap: 0.3rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.4rem;
+}
+.filter-row button {
+  font-size: 0.8rem;
+  min-height: 0;
+  padding: 0.1rem 0.6rem;
+  border-radius: 999px;
+}
+.event-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 40rem;
+  overflow-y: auto;
+}
+.event-list li {
+  display: grid;
+  grid-template-columns: 7rem 1fr;
+  gap: 0.6rem;
+  padding: 0.45rem 0;
+  border-bottom: 1px solid var(--grid);
+}
+.event-when {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+.event-text {
+  overflow-wrap: anywhere;
+}
+.event-title {
+  font-weight: 500;
+}
+.event-detail {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+.severity {
+  font-size: 0.75rem;
+  font-weight: 700;
+  margin-right: 0.4rem;
+}
+.severity.good {
+  color: var(--good-text);
+}
+.severity.bad {
+  color: var(--critical-text);
+}
+.severity.warn {
+  color: var(--warning-text);
+}
+.spaced {
+  margin-top: 1.2rem;
+}
+
+/* ---- narrow screens ----------------------------------------------------------------------------------------------- */
+
+@media (max-width: 1100px) {
+  .now-panel,
+  .funnel-panel,
+  .queue-panel,
+  .health-panel,
+  .alerts-panel,
+  .report-panel {
+    grid-column: span 12;
+  }
+}
+/* Phone width: the header is two short rows (name, clock and the buttons; then the views as one row that scrolls
+   sideways), so the first screen shows content, not the header. */
+@media (max-width: 760px) {
+  html {
+    font-size: 15px;
+  }
+  .top {
+    padding: 0.3rem 0.5rem;
+    gap: 0.25rem 0.5rem;
+  }
+  .brand {
+    gap: 0.4rem;
+  }
+  .brand-name {
+    font-size: 1rem;
+  }
+  .clock-zone {
+    display: none; /* the footer names the zone; the clock stays */
+  }
+  .tools {
+    margin-left: auto;
+    gap: 0.3rem;
+    flex-wrap: nowrap;
+  }
+  .freshness:not(.stale) {
+    display: none; /* shown again as soon as the data is stale */
+  }
+  .tools button,
+  .session-signed-in button {
+    min-height: 1.8rem;
+    padding: 0.15rem 0.5rem;
+    font-size: 0.85rem;
+  }
+  .session-signed-in .session-state {
+    display: none; /* the Sign out button says it; "Read-only" stays */
+  }
+  .nav {
+    order: 3;
+    flex-basis: 100%;
+    flex-wrap: nowrap;
+  }
+  .nav a {
+    padding: 0.2rem 0.45rem;
+    font-size: 0.9rem;
+  }
+  .main {
+    padding: 0.5rem 0.6rem 1.2rem;
+  }
+  .split {
+    grid-template-columns: 1fr;
+  }
+  .meter-row {
+    grid-template-columns: 1fr auto;
+  }
+  .meter-row .meter {
+    grid-column: 1 / 3;
+    grid-row: 2;
+  }
+  .meter-note {
+    grid-column: 1 / 3;
+  }
+  .plan-list li,
+  .event-list li {
+    grid-template-columns: 1fr;
+    gap: 0.1rem;
+  }
+  .signal-track {
+    width: 5rem;
+  }
+  td.title-cell {
+    min-width: 12rem;
+  }
+}
+@media (forced-colors: active) {
+  .meter-fill,
+  .signal-fill,
+  .rating-marks .on,
+  .column-chart .column-bar {
+    forced-color-adjust: none;
+    background: CanvasText;
+    fill: CanvasText;
+  }
+}

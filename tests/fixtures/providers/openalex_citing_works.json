@@ -1,0 +1,353 @@
+{
+ "meta": {
+  "count": 1733,
+  "page": 1,
+  "per_page": 5,
+  "cost_usd": 0.0001
+ },
+ "results": [
+  {
+   "id": "https://openalex.org/W7250257461",
+   "doi": "https://doi.org/10.32942/x21121",
+   "display_name": "Mapping urban ecology in Spain and Portugal: A review of research trends, collaboration, gaps, and future directions",
+   "publication_date": "2026-12-10",
+   "publication_year": 2026,
+   "cited_by_count": 0,
+   "type": "preprint",
+   "ids": {
+    "openalex": "https://openalex.org/W7250257461",
+    "doi": "https://doi.org/10.32942/x21121"
+   },
+   "authorships": [
+    {
+     "author": {
+      "display_name": "Jessica Jiménez Peñuela"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Joan Casanelles‐Abella"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Marina Filat Aguilar"
+     }
+    }
+   ],
+   "abstract_inverted_index": {
+    "Urban": [
+     0
+    ],
+    "ecology": [
+     1
+    ],
+    "has": [
+     2
+    ],
+    "expanded": [
+     3
+    ],
+    "rapidly": [
+     4
+    ],
+    "in": [
+     5
+    ],
+    "recent": [
+     6
+    ],
+    "decades,": [
+     7
+    ],
+    "generating": [
+     8
+    ],
+    "diverse": [
+     9
+    ],
+    "research": [
+     10
+    ],
+    "across": [
+     11
+    ]
+   },
+   "locations": [
+    {
+     "id": "doi:10.32942/x21121",
+     "doi": "https://doi.org/10.32942/x21121",
+     "landing_page_url": "https://doi.org/10.32942/x21121"
+    },
+    {
+     "id": "pmh:oai:eer:id:16548",
+     "doi": null,
+     "landing_page_url": "https://ecoevorxiv.org/repository/object/16548/download/28594/"
+    }
+   ],
+   "is_retracted": false
+  },
+  {
+   "id": "https://openalex.org/W7249441062",
+   "doi": "https://doi.org/10.17613/eq7dj-qak43",
+   "display_name": "Relational Topology and Custodial Governance in Knowledge Infrastructure: Multi-Level Quantization of Interpretive Standing",
+   "publication_date": "2026-12-09",
+   "publication_year": 2026,
+   "cited_by_count": 0,
+   "type": "report",
+   "ids": {
+    "openalex": "https://openalex.org/W7249441062",
+    "doi": "https://doi.org/10.17613/eq7dj-qak43"
+   },
+   "authorships": [
+    {
+     "author": {
+      "display_name": "Wanhong HUANG"
+     }
+    }
+   ],
+   "abstract_inverted_index": {
+    "Contemporary": [
+     0
+    ],
+    "knowledge": [
+     1
+    ],
+    "infrastructures": [
+     2
+    ],
+    "organize": [
+     3
+    ],
+    "scientific": [
+     4
+    ],
+    "discovery,": [
+     5
+    ],
+    "public": [
+     6
+    ],
+    "archiving,": [
+     7
+    ],
+    "open": [
+     8
+    ],
+    "software": [
+     9
+    ],
+    "maintenance,": [
+     10
+    ],
+    "and": [
+     11
+    ]
+   },
+   "locations": [
+    {
+     "id": "pmh:oai:zenodo.org:24991618",
+     "doi": null,
+     "landing_page_url": "https://zenodo.org/records/24991618"
+    },
+    {
+     "id": "doi:10.17613/eq7dj-qak43",
+     "doi": "https://doi.org/10.17613/eq7dj-qak43",
+     "landing_page_url": "https://doi.org/10.17613/eq7dj-qak43"
+    },
+    {
+     "id": "doi:10.17613/s9myc-0wf49",
+     "doi": "https://doi.org/10.17613/s9myc-0wf49",
+     "landing_page_url": "https://doi.org/10.17613/s9myc-0wf49"
+    }
+   ],
+   "is_retracted": false
+  },
+  {
+   "id": "https://openalex.org/W7249501083",
+   "doi": "https://doi.org/10.17613/qeaz5-s3531",
+   "display_name": "Statutory Legislation and Public License Meta-Architecture for Knowledge Circulation: Normative Clustering across History alongside Relation and Generativity",
+   "publication_date": "2026-12-09",
+   "publication_year": 2026,
+   "cited_by_count": 0,
+   "type": "report",
+   "ids": {
+    "openalex": "https://openalex.org/W7249501083",
+    "doi": "https://doi.org/10.17613/qeaz5-s3531"
+   },
+   "authorships": [
+    {
+     "author": {
+      "display_name": "Wanhong HUANG"
+     }
+    }
+   ],
+   "abstract_inverted_index": {
+    "Publicly": [
+     0
+    ],
+    "shared": [
+     1
+    ],
+    "knowledge": [
+     2
+    ],
+    "exists": [
+     3
+    ],
+    "to": [
+     4
+    ],
+    "circulate": [
+     5
+    ],
+    "across": [
+     6
+    ],
+    "scientific": [
+     7
+    ],
+    "communities,": [
+     8
+    ],
+    "civic": [
+     9
+    ],
+    "archives,": [
+     10
+    ],
+    "and": [
+     11
+    ]
+   },
+   "locations": [
+    {
+     "id": "pmh:oai:zenodo.org:24991049",
+     "doi": null,
+     "landing_page_url": "https://zenodo.org/records/24991049"
+    },
+    {
+     "id": "doi:10.17613/5ec1m-t5169",
+     "doi": "https://doi.org/10.17613/5ec1m-t5169",
+     "landing_page_url": "https://doi.org/10.17613/5ec1m-t5169"
+    },
+    {
+     "id": "doi:10.17613/qeaz5-s3531",
+     "doi": "https://doi.org/10.17613/qeaz5-s3531",
+     "landing_page_url": "https://doi.org/10.17613/qeaz5-s3531"
+    }
+   ],
+   "is_retracted": false
+  },
+  {
+   "id": "https://openalex.org/W7249656668",
+   "doi": "https://doi.org/10.17613/0r3s7-mas86",
+   "display_name": "Evaluating History alongside Relation and Generativity of Knowledge Subspacetimes in Field-Theoretic Relational Event Archives: Cultural Continuity and Boundary Stewardship",
+   "publication_date": "2026-12-09",
+   "publication_year": 2026,
+   "cited_by_count": 0,
+   "type": "article",
+   "ids": {
+    "openalex": "https://openalex.org/W7249656668",
+    "doi": "https://doi.org/10.17613/0r3s7-mas86"
+   },
+   "authorships": [
+    {
+     "author": {
+      "display_name": "Wanhong HUANG"
+     }
+    }
+   ],
+   "abstract_inverted_index": {
+    "Cultural": [
+     0
+    ],
+    "traditions,": [
+     1
+    ],
+    "scientific": [
+     2
+    ],
+    "lineages,": [
+     3
+    ],
+    "and": [
+     4
+    ],
+    "technical": [
+     5
+    ],
+    "corpora": [
+     6
+    ],
+    "persist": [
+     7
+    ],
+    "as": [
+     8
+    ],
+    "bounded": [
+     9
+    ],
+    "epistemic": [
+     10
+    ],
+    "histories": [
+     11
+    ]
+   },
+   "locations": [
+    {
+     "id": "pmh:oai:philpapers.org/rec/HUAEHA",
+     "doi": null,
+     "landing_page_url": "https://philpapers.org/rec/HUAEHA"
+    },
+    {
+     "id": "pmh:oai:zenodo.org:24991774",
+     "doi": null,
+     "landing_page_url": "https://zenodo.org/records/24991774"
+    },
+    {
+     "id": "pmh:oai:philarchive.org/rec/HUAEHA",
+     "doi": null,
+     "landing_page_url": "https://philarchive.org/rec/HUAEHA"
+    },
+    {
+     "id": "doi:10.17613/0r3s7-mas86",
+     "doi": "https://doi.org/10.17613/0r3s7-mas86",
+     "landing_page_url": "https://doi.org/10.17613/0r3s7-mas86"
+    }
+   ],
+   "is_retracted": false
+  },
+  {
+   "id": "https://openalex.org/W7249807748",
+   "doi": "https://doi.org/10.1016/j.acalib.2026.103394",
+   "display_name": "Cost-per-use as a trigger, not a rule: Eligibility rules and budget feasibility in an academic library's electronic resource portfolio",
+   "publication_date": "2026-12-09",
+   "publication_year": 2026,
+   "cited_by_count": 0,
+   "type": "article",
+   "ids": {
+    "openalex": "https://openalex.org/W7249807748",
+    "doi": "https://doi.org/10.1016/j.acalib.2026.103394"
+   },
+   "authorships": [
+    {
+     "author": {
+      "display_name": "Jie Ren"
+     }
+    }
+   ],
+   "abstract_inverted_index": null,
+   "locations": [
+    {
+     "id": "doi:10.1016/j.acalib.2026.103394",
+     "doi": "https://doi.org/10.1016/j.acalib.2026.103394",
+     "landing_page_url": "https://doi.org/10.1016/j.acalib.2026.103394"
+    }
+   ],
+   "is_retracted": false
+  }
+ ]
+}

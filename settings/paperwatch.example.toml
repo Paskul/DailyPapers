@@ -3,25 +3,37 @@
 # (re-run after every change; it is safe to repeat). ./setup.sh --check validates without changing anything.
 #
 # This file holds your private research questions, so settings/paperwatch.toml is gitignored. API keys do NOT go here:
-# they stay in settings/collector_credentials.toml (mode 0600), installed where only the collector can read them.
+# they stay in settings/collector_credentials.toml (mode 0600), installed where only the collector can read them,
+# and, for a hosted model in mode "hardened", in settings/model-credentials/<file> (see [models.<name>] below).
 
 [setup]
-home = "/srv/paperwatch"          # the paperwatch home: database (state/), notes and reports (output/), models/
-mode = "hardened"                 # "hardened": app installed read-only in /opt/paperwatch, separate collector and
-                                  #   worker accounts, firewall rules, sandboxed services (asks for sudo);
-                                  # "local": everything runs as you from this repository, no sudo (home may then be
-                                  #   anywhere, e.g. "/home/<you>/paperwatch")
+home = "~/paperwatch"             # the paperwatch home: database (state/), notes and reports (output/), models/
+mode = "local"                    # "local": everything runs as you from this repository, no sudo (Linux on x86-64
+                                  #   or arm64 with glibc 2.28+, or macOS 14+ on Apple silicon);
+                                  # "hardened" (Linux only, optional hardening): app installed read-only in
+                                  #   /opt/paperwatch, separate collector and worker accounts, firewall rules,
+                                  #   sandboxed systemd services (asks for sudo; home outside yours, e.g.
+                                  #   "/srv/paperwatch")
+                                  #   The worker reaches this machine only, unless a role runs on a hosted
+                                  #   model with [privacy] allow_hosted_models = true: then it may also reach
+                                  #   the hosted API's published addresses over HTTPS (see [models.<name>])
 credentials_file = "collector_credentials.toml"   # relative to this file; "" = no API keys (seeds from CSL JSON only)
-install_embedding_model = true    # download the pinned screening model (about 450 MB, hash-checked) if missing
-build_extractor_image = true      # build the sandboxed PDF extractor with Podman if [extractor] image is empty or
-                                  #   missing; its id is filled in automatically. Without it, papers are read from
-                                  #   their abstracts only.
-daily_schedule = false            # true: recurring systemd timers run collect at [schedule] collect_times, keep the
+install_embedding_model = true    # download the pinned screening model (about 436 MB, hash-checked) if missing
+build_extractor_image = true      # build the sandboxed PDF extractor with Podman (or Docker in mode "local") if
+                                  #   [extractor] image is empty or missing; its id is filled in automatically.
+                                  #   Without it, PDFs are skipped: papers with an XML or LaTeX source still get
+                                  #   their full text, the others are read from their abstracts.
+daily_schedule = false            # true (Linux): systemd timers run collect at [schedule] collect_times, keep the
                                   #   worker running, and publish the report at [report] publish_time, every day.
-                                  #   false: nothing runs on its own (setup removes the timers if they exist).
-monitor_service = false           # true: keep `paperwatch monitor` running as your user service (starts at boot)
-monitor_port = 8765               # the monitor page: http://127.0.0.1:8765 (from another machine: an SSH tunnel,
-monitor_listen_address = "127.0.0.1"  # ssh -L 8765:127.0.0.1:8765 <host>, or this machine's Tailscale address)
+                                  #   false: setup schedules nothing (it removes the timers if they exist); in
+                                  #   mode "local" keep `paperwatch run` running instead, which follows the same
+                                  #   schedule; in mode "hardened" nothing runs on its own.
+monitor_service = false           # true: keep `paperwatch dashboard` running as your user service (starts at boot)
+dashboard_port = 8765             # the dashboard: http://127.0.0.1:8765
+monitor_listen_address = "127.0.0.1"  # the dashboard's listen address: loopback (from another machine use an SSH
+                                  #   tunnel, ssh -L 8765:127.0.0.1:8765 <host>) or this machine's Tailscale address
+                                  # mode "hardened": a firewall rule lets only your account and root (for
+                                  #   `tailscale serve`) connect to dashboard_port on this machine
 
 # ===================================================================================================================
 # Configuration (installed as <home>/config.toml). Every value is the built-in default; delete a line to keep it.
@@ -30,54 +42,133 @@ monitor_listen_address = "127.0.0.1"  # ssh -L 8765:127.0.0.1:8765 <host>, or th
 state_dir = "state"     # SQLite database + source cache. Keep OUTSIDE any synced notes folder.
 output_dir = "output"   # Markdown notes (papers/) and daily reports (daily/). May point into an Obsidian vault.
 
+# The default model: it runs every role that names no other model. A local model never falls back to a hosted one.
 [model]
-backend = "llama_cpp"                    # "llama_cpp" (real local server) or "fake" (offline tests)
-base_url = "http://127.0.0.1:8080/v1"    # must be a loopback address; there is never a hosted fallback
+backend = "llama_cpp"                    # "llama_cpp" (real local server), "anthropic" (hosted), or "fake" (tests)
+base_url = "http://127.0.0.1:8080/v1"    # a local server must be on a loopback address
 model_alias = "qwen-local"
 connect_timeout_seconds = 5.0
-required_context_tokens = 81920          # `doctor` fails if the per-slot context is smaller; the report writer
-                                         #   needs about this much for 15 papers with its 24k-token output
+context_window_tokens = 81920            # per-slot context of the local server; `doctor` fails if it is smaller.
+                                         #   The report writer needs about this much for 15 papers with its
+                                         #   24k-token output; reading sections are sized from it
+max_output_tokens = 0                    # 0 = the context window; a hosted model's comes from the price table
 allow_non_loopback_host = false
 outage_backoff_initial_seconds = 30      # model jobs pause together on an outage; health checks back off
 outage_backoff_max_seconds = 1800
-inference_lock_wait_seconds = 3600       # one inference request at a time across all roles
+inference_lock_wait_seconds = 3600       # a local model serves one request at a time across all roles
+
+# More models, by name, for `[roles.<name>] model = "<name>"`. A hosted model sends the prompts and paper text of
+# the roles it runs to its provider: it is refused unless [privacy] allow_hosted_models = true. Its API key is
+# read from `api_key_file` (a file readable only by the service account; never put a key in this file) or from
+# the ANTHROPIC_API_KEY environment variable.
+# ./setup.sh mode "hardened": a role on a hosted model (with allow_hosted_models = true) opens the provider's
+# published API addresses, HTTPS only, to the worker account (firewall and its systemd services) and installs the
+# hosted backend's SDK from uv.lock. Set api_key_file = "model-credentials/<file>" and put the key, alone on one
+# line, in settings/model-credentials/<file> (yours, mode 0600): setup installs it as
+# <home>/model-credentials/<file>, owned by the worker account with mode 0600. base_url must stay the provider's own.
+# Example:
+#
+# [models.hosted]
+# backend = "anthropic"
+# model = "claude-sonnet-5-5"            # known models carry their limits and prices; others need
+#                                        #   context_window_tokens, max_output_tokens and the prices below
+# input_usd_per_mtok = 0.0               # price overrides in US dollars per million tokens; 0 = the built-in table
+# output_usd_per_mtok = 0.0
+# cache_read_usd_per_mtok = 0.0
+# cache_write_usd_per_mtok = 0.0
+# effort = ""                            # "" = each role's reasoning_effort; or low, medium, high, xhigh, max
+# max_concurrent_requests = 1            # parallel requests the worker processes may send together
+# api_key_file = "secrets/anthropic_api_key"
+# refusal_fallback = "default"           # when the model declines a request, the provider may answer it with another
+#                                        #   of its own models (same provider, same data), and every attempt is
+#                                        #   priced. claude-haiku-5-5 has no such fallback: its refusal stands.
+#                                        #   "off" = the refusal stands for every model, and that paper's reading
+#                                        #   fails
+# batch = false                          # true: calls that can wait go through the provider's batch interface at
+#                                        #   half the price; their job waits (most batches end within an hour, all
+#                                        #   within 24 hours). See [batch].
+# base_url = "https://api.anthropic.com" # the Anthropic API or a loopback address; any other host is refused
+# send_api_key_and_prompts_to_base_url_host = false
+#                                        # true accepts another https host in base_url. The API key and every
+#                                        #   prompt of the roles this model runs (private topic questions, paper
+#                                        #   text) then go to that host. A paper provider's host is always refused.
+
+# Hosted models are off unless turned on here. Doctor and status say what is sent when they are on.
+[privacy]
+allow_hosted_models = false
+
+# Hosted spending per day and per calendar month (report timezone), in USD. A hosted call is refused, and its
+# work waits for the next day or month, once a limit is reached. 0 = no hosted spending at all.
+[spend]
+daily_limit_usd = 0.0
+monthly_limit_usd = 0.0
 
 # Hard limits per model role. Reasoning tokens count toward max_output_tokens.
-# reasoning_effort: "server-default" or a level the server supports (e.g. low, medium, high).
+# reasoning_effort: "server-default" or a level the model supports (e.g. low, medium, high).
+# model: "default" ([model]) or the name of a [models.<name>] table.
+# batch: "auto" (wait for a batch when the model has batch = true) or "never" (always sent directly).
 [roles.healthcheck]
 max_output_tokens = 2048
 timeout_seconds = 120
 reasoning_effort = "low"
+model = "default"
+batch = "never"
 
 [roles.section_reader]                    # reads one bounded section of a long paper
 max_output_tokens = 16384
 timeout_seconds = 1800
 reasoning_effort = "server-default"
+model = "default"
+batch = "auto"
 
 [roles.reviewer]                          # the evidence-backed review (from passages or section notes)
 max_output_tokens = 24576
 timeout_seconds = 1800
 reasoning_effort = "server-default"
+model = "default"
+batch = "auto"
 
 [roles.topic_assessor]                    # rubric ratings of a finished review against every topic
 max_output_tokens = 12288
 timeout_seconds = 1200
 reasoning_effort = "server-default"
+model = "default"
+batch = "auto"
 
 [roles.research]                          # picks the references worth reading, and a gap search
 max_output_tokens = 8192
 timeout_seconds = 1200
 reasoning_effort = "server-default"
+model = "default"
+batch = "auto"
 
 [roles.comparison]                        # compares two saved reviews on the same question
-max_output_tokens = 20480                 # 2026-11-23: the first live comparison's repair ran out at 12288
+max_output_tokens = 20480                 # a long answer plus its repair needs more than 12288
 timeout_seconds = 1500
 reasoning_effort = "server-default"
+model = "default"
+batch = "auto"
 
 [roles.writer]                            # writes the daily report's overview from the frozen reviews
-max_output_tokens = 24576                 # 2026-11-23: a 15-paper answer used 12.8k tokens, its repair hit 16384
+max_output_tokens = 24576                 # a 15-paper answer uses about 13k tokens, its repair more than 16384
 timeout_seconds = 1500
 reasoning_effort = "medium"               # also bounded by report.writer_deadline_minutes
+model = "default"
+batch = "never"
+
+[roles.phrase_suggester]                  # proposes public search phrases from a topic's best-rated readings
+max_output_tokens = 4096
+timeout_seconds = 600
+reasoning_effort = "low"
+model = "default"
+batch = "auto"
+
+[roles.abstract_triage]                   # rates each topic's short-listed abstracts 0-4 before anything is read
+max_output_tokens = 4096                  # about 100 tokens a rating, plus room for reasoning
+timeout_seconds = 600
+reasoning_effort = "low"
+model = "default"
+batch = "never"                           # promotion waits for these ratings
 
 [worker]
 max_attempts_per_job = 3      # paper-specific failures only; outages never consume attempts
@@ -85,34 +176,64 @@ retry_delay_seconds = 600     # multiplied by the attempt number
 idle_poll_seconds = 60        # no inference calls happen while idle
 lease_seconds = 300                  # a crashed worker's job is reclaimable after this long
 lease_renewal_interval_seconds = 60  # a live worker renews its lease this often during long model calls
+# Jobs run at the same time (`paperwatch work --concurrency N` overrides it). Each job still waits for a free
+# inference slot of its models: a local model answers one request at a time whatever this says, a hosted model up
+# to its max_concurrent_requests.
+concurrency = 1
 
 [report]
-timezone = "America/New_York"
+# The time zone of the cut-off, of the collection times and of the spend days and months: an IANA name such as
+# "Europe/Berlin" or "UTC". Left out, this machine's own time zone is used (found from TZ, /etc/localtime or
+# /etc/timezone); if that cannot be determined, paperwatch stops and asks for this key. Set it when the machine's
+# zone is not the one your reports should follow.
+# timezone = "Europe/Berlin"
 publish_time = "07:00"            # the cutoff: reviews completed later belong to the next report
 max_papers_per_report = 15
 minimum_reading_priority = 65     # 0-100: the best topic score a review needs to be recommended
 writer_deadline_minutes = 30      # slot + writer call + repair + validation; after that, the saved-summary fallback
 
+# When `collect` runs, in report.timezone. `paperwatch run` (or the systemd timers that setup.sh installs when
+# daily_schedule is on) follows these times and the report's publish_time; a missed run happens once at the next start.
 [schedule]
 collect_times = ["00:30", "06:30", "12:30", "18:30"]
 
 # The collector is the ONLY component that contacts paper providers. Which hosts, paths, and parameters it may use,
 # its request budgets and its response bounds are fixed in the read-only provider rules shipped with the package
-# (paperwatch/network/provider_rules.toml), not here.
+# (paperwatch/providers/provider_rules.toml), not here.
 [collector]
 credentials_file = "credentials/collector.toml"   # API keys (Zotero, OpenAlex). Collector account only, mode 0600.
 user_agent = "paperwatch/0.1 (local research monitor)"
-allow_lookup_by_seed_identifier = false   # true lets the collector look up a work by an identifier known only from
-                                          # your seed library (e.g. a seed's DOI); that tells the provider you hold it
+allow_lookup_by_seed_identifier = false   # true lets the collector build requests from papers you named (seeds,
+                                          # example papers) or rated: lookups, citing/related works, recommendation
+                                          # examples. That tells the provider which papers you hold. false: never,
+                                          # even when a public route also found the paper
+openalex_daily_cost_limit_usd = 0.0      # 0 = OpenAlex's whole daily allowance ($0.09 without a key, $0.95 with
+                                          # one); a smaller value spends at most that many US dollars a day. Without
+                                          # a key it all goes to searches and lists (full text needs a key)
 
-# What one `collect` run may admit and fetch Starting values; tune them with `paperwatch capacity`.
+# What one `collect` run may admit and fetch. Starting values; tune them with `paperwatch capacity`.
 [collection]
-daily_new_candidate_budget = 1000         # papers new to the catalog per UTC day, from arXiv / OpenAlex routes
-current_release_reserved_candidates = 200 # of those, kept for current releases; the historical search uses the rest
-category_feed_candidate_limit = 400       # of those, the most arXiv category feeds (+ recovery) may admit, split
-                                          #   evenly across categories; the rest is kept for keyword searches
-historical_reserved_candidates = 100      # of those, kept each day for the historical search while it has work
-historical_candidates_per_topic = 300     # per initial (or materially changed) historical search of a topic
+candidate_safety_limit_per_run = 20000    # new papers one run may add from provider routes. Every record a feed,
+                                          #   search or expansion route returns becomes a candidate for screening;
+                                          #   this only stops a runaway provider, cutting in the provider's order
+candidate_retention_days = 90             # a candidate never promoted, no seed, and scored below the promotion range
+                                          #   is deleted (with its scores) this many days after it was found;
+                                          #   0 keeps every candidate
+# A record whose provider states one of these work types (OpenAlex's vocabulary, help.openalex.org/data/work-types),
+# or a language not listed in `languages` (ISO 639 codes), is not admitted; each route counts what it left out.
+# Unknown types and languages always pass (arXiv states neither); seeds and example papers are never left out.
+excluded_work_types = [                   # not a readable research text: data, code, framing records, reviews of
+    "dataset", "software", "paratext",    #   one other work, corrections and notices, standards, opinion pieces
+    "peer-review", "erratum", "retraction", #   and replies to the editor, encyclopedia entries, the catch-all
+    "supplementary-materials", "standard", #   "other" (news, obituaries, whole issues), and two older OpenAlex
+    "editorial", "letter", "book-review", #   types
+    "reference-entry", "other", "grant", "libguides",
+]
+languages = ["en"]                        # the pinned embedding model is English-only: its score for a text in
+                                          #   another language means little. [] admits every language
+historical_candidates_per_topic = 300     # per topic: each approved phrase gets its own finite historical search
+                                          #   with an equal share, fixed when that phrase's search starts;
+                                          #   0 switches the historical search off, research-role gap searches too
 # The historical search weights publication years exponentially toward the present: candidates per year halve
 # every `historical_half_life_years`, down to `historical_earliest_year`. The curve is cut into
 # `historical_window_count` windows of equal weight (narrow recent ones, one wide old one), each with an equal share.
@@ -120,57 +241,167 @@ historical_earliest_year = 1940
 historical_half_life_years = 6.0
 historical_window_count = 8
 historical_citation_ordering_min_age_years = 5.0  # windows at least this old take their most-cited papers first
-historical_pages_per_topic_per_run = 6    # bounds one run (arXiv needs 3 s between requests)
+historical_pages_per_topic_per_run = 6    # bounds one run (arXiv needs 3 s between requests); split between
+                                          #   the topic's phrases, at least one page each
 pages_per_search_per_run = 10             # missed-release recovery and recent OpenAlex windows
 openalex_recent_window_days = 14          # recent window; also the overlap re-checked for late-indexed works
 openalex_recent_sweep_interval_hours = 12 # one recent OpenAlex sweep per query at most this often
-daily_source_text_budget = 30             # full-text downloads per UTC day for papers queued for review
+daily_source_text_budget = 30             # full-text downloads per UTC day for papers queued for review;
+                                          #   0 switches downloads off: a reading uses a file from local_sources_dir
+                                          #   if there is one; else a paper with an abstract is read from it, and a
+                                          #   paper without one is noted in the report as not read
 local_sources_dir = "local_sources"       # put PDFs here named by arXiv id or DOI (2401.01234v2.pdf,
                                           #   10.1109_xyz.pdf); used before any download
-source_text_hold_minutes = 60             # new readings wait until this run has fetched their PDFs (at most this long)
+source_text_hold_minutes = 60             # new readings wait until this run has fetched their PDFs (at most this long);
+                                          #   a paper without an abstract is never read from its title: it has no
+                                          #   reading until its text arrives
 source_text_pause_wait_seconds = 900      # per run: wait this long at most for a briefly paused provider (a 429)
 source_text_retry_hold_minutes = 400      # a reading whose PDF a provider still owes waits for the next collect
-source_text_maximum_hold_hours = 24       #   ... but no longer than this after it was queued (then the abstract is read)
+source_text_maximum_hold_hours = 24       #   ... but no longer than this after it was queued; then a paper with an
+                                          #   abstract is read from it, and one without is noted in the report
+                                          #   ("not read") and returns to the ranking if a text arrives later
 source_cache_limit_megabytes = 4096       # downloads above this are removed (oldest first) once their text is
                                           #   extracted; extracted text, reviews, and reports are always kept
+
+# Expansion routes: papers found through papers and phrases the collector already knows. Each has its own switch.
+# What each one sends (nothing else leaves the machine; a paused or archived topic sends nothing):
+#   citing works       api.openalex.org: the OpenAlex id of a seed or of a reading rated at least
+#                      citing_works_minimum_topic_score (filter=cites:W...), a date window and a page number
+#   semantic search    api.openalex.org: one approved public phrase (search.semantic=...)
+#   recommendations    api.semanticscholar.org: a POST listing the arXiv ids / DOIs of a topic's seeds and readings,
+#                      and, only with allow_lookup_by_seed_identifier = true, of papers a public route found that
+#                      you marked not relevant for the topic (negatives)
+#   related works      api.openalex.org: the OpenAlex id of a seed (filter=related_to:W...)
+#   core references    api.openalex.org: the OpenAlex ids of a topic's best-ranked candidates (select=id,
+#                      referenced_works), then of the works several of them cite
+# A seed (Zotero, CSL JSON, a topic's example papers) and a paper you rated are used only when
+# [collector] allow_lookup_by_seed_identifier = true, whether or not a public route also found the paper.
+[discovery]
+citing_works_enabled = true
+citing_works_pages_per_run = 40           # 100 works per page, shared between topics by priority
+citing_works_pages_per_work_per_run = 3   # so one much-cited seed cannot take the whole run
+citing_works_minimum_topic_score = 70     # a reading's works are followed when its topic score reaches this (0-100)
+citing_works_recheck_interval_hours = 168 # a fully walked work is checked for newer citing works this often
+semantic_search_enabled = true
+semantic_search_interval_hours = 24       # per approved phrase
+recommendations_enabled = true
+related_works_enabled = true
+similar_to_seeds_interval_hours = 24      # per topic, for recommendations and related works
+recommendation_examples_per_topic = 20    # seeds and readings sent as positive examples (best first, at most 100)
+related_works_seeds_per_run = 30          # seeds whose related works one run fetches, shared by priority
+openalex_id_lookups_per_run = 20          # seeds and readings looked up by DOI / arXiv id to learn their OpenAlex id
+# Core references: the works most cited by each topic's best candidates (mostly the older papers a field builds on)
+# become candidates in the same run. Reads the reference lists of the parents from OpenAlex (two requests per 100),
+# then looks up the qualifying works not yet in the catalog. Sends the OpenAlex ids of the topic's best-ranked
+# candidates (the set reflects your ranking, so it says something about the question) and of the works they cite;
+# seeds and example papers only with allow_lookup_by_seed_identifier = true.
+core_references_enabled = true
+core_references_parents_per_topic = 100   # the topic's best candidates by fused score whose reference lists are read
+core_references_minimum_citing_parents = 3 # a work qualifies when at least this many of them cite it ...
+core_references_minimum_citing_seeds = 2  # ... or at least this many of the topic's seeds (seed lookups on)
+core_references_per_topic_per_run = 200   # works looked up per topic and run, most cited first
+core_references_per_topic_total = 1000    # works looked up per topic in all (a work is never looked up twice)
+suggest_phrases_enabled = true            # after readings, the model may PROPOSE public phrases; they are sent nowhere
+                                          #   until you approve them: paperwatch topic phrase approve KEY PHRASE
+phrase_suggestions_per_run = 2            # topics asked for suggestions per collect run (one model job each)
+phrase_suggestion_interval_hours = 168    # per topic
+auto_approve_suggested_phrases = false    # WARNING: true approves every suggestion at once. A suggestion is derived
+                                          #   from your private question and readings, so text shaped by the
+                                          #   private question then leaves the machine as a search phrase
 
 # Cheap CPU screening of every candidate, then the daily promotion of the best ones to a reading.
 # Score per topic, 0-1 = weighted mean of the AVAILABLE signals (a missing one is left out, the rest renormalized):
 #   question similarity  max(0, cosine) of the paper to the topic's question (or its phrases when it has none)
 #   seed similarity      mean max(0, cosine) to the `closest_seed_count` most similar active seeds
 #   phrase match         fraction of the topic's approved public phrases found verbatim in title + abstract
-# Promotion first replaces each signal by its percentile among the topic's unpromoted candidates, so raw cosines and
-# the 0/1 phrase signal share one scale and topics compare fairly. A paper's screening score is its best topic's
-# score. Starting values; check them with `paperwatch label-sample`.
+# Before fusing, each signal is put on one scale within the topic's pool of unpromoted candidates (see
+# `normalization` below), so raw cosines and the 0/1 phrase signal compare and topics compare fairly. The fused score
+# is a pool percentile. A paper's screening score is its best topic's score. Starting values; check them with
+# `paperwatch label-sample` and `paperwatch evaluate ranking`.
 [screening]
 embedding_backend = "onnx"                     # "onnx" (pinned local model, CPU) or "hashing" (offline tests only)
-embedding_model = "bge-base-en-v1.5"           # pinned in paperwatch/screening/embedding_model_registry.py
-embedding_model_dir = "models/bge-base-en-v1.5"  # install with deploy/install_embedding_model.sh
-embedding_threads = 16                         # CPU threads used for embedding
+embedding_model = "bge-base-en-v1.5"           # pinned in paperwatch/models/embedding_model_registry.py
+embedding_model_dir = "models/bge-base-en-v1.5"  # install with `paperwatch embedder install`
+embedding_threads = 0                          # CPU threads used for embedding; 0 = every core of this machine
 embedding_batch_size = 32
-question_similarity_weight = 0.5
-seed_similarity_weight = 0.3
-phrase_match_weight = 0.2
+# Chosen with `paperwatch evaluate ranking` (docs/RANKING.md): seed similarity weighs twice the question, and the
+# verbatim phrase share is off (0): a near-binary share with many ties, it lifted papers that merely contain a phrase
+# above relevant ones; BM25 lexical relevance below rewards exact terms instead. 0.5 / 0.3 / 0.2 with the four
+# weights below at 0 is the earlier three-signal ranker.
+question_similarity_weight = 0.25
+seed_similarity_weight = 0.5
+phrase_match_weight = 0.0
 closest_seed_count = 3
 daily_promotion_limit = 30      # readings promoted per UTC day; slots are divided across topics first
 near_cutoff_promotions = 3      # of those, the best candidates just below the cutoff (to see what it misses)
 minimum_screening_score = 0.0   # a pool percentile (0.8 = top fifth); 0 = promote by rank only
 minimum_unnormalized_score = 0.0  # an absolute floor on the raw score; 0 = off. `paperwatch screening-calibration`
                                   #   recommends one from the topic assessor's verdicts on the papers already read
+# A candidate without an abstract (many publishers release none) is compared with the other candidates without one,
+# and the raw-score floor above removes the same share of them as of the others. It is never read on its title
+# alone: if no full text can be read for it, the selection notes it instead, and the report lists it under
+# "Relevant by title, not read". Notes do not use the daily limit above.
+title_only_notes_per_topic = 5    # per topic and UTC day; 0 = off (such candidates are skipped and stay in the pool)
+# Ranking beyond text similarity. Each signal is 0-1 and more is better; a weight of 0 switches a signal off, and
+# with these four at 0 the "weighted" fusion gives exactly the three-signal score above. `paperwatch explain PAPER`
+# prints every signal of a paper and why it was promoted.
+lexical_relevance_weight = 0.25   # BM25 of title + abstract against the topic's question, phrases and seed titles
+feedback_similarity_weight = 0.25 # closer to papers marked relevant than not relevant (`paperwatch feedback`)
+discovery_evidence_weight = 0.1   # found by several independent routes, or by citing or recommending the seeds
+citation_prior_weight = 0.05      # cited more than papers of similar age (only papers older than a year)
+fusion = "learned"   # "weighted" (weighted percentiles), "rrf" (reciprocal rank fusion, no weights), or "learned":
+                     #   weights fitted per topic from assessed readings, feedback and seeds, used only when there
+                     #   are enough labels and they rank the labelled papers at least as well as the weights above
+normalization = "standard"  # how weighted and learned fusion scale the signals: "standard" (standard scores
+                            #   within the pool, clipped to ±3; better on two real pools) or "percentile" (each
+                            #   signal's pool percentile)
+duplicate_similarity = 0.98  # a candidate this similar to a paper read or chosen is a near-duplicate, not promoted
+                             #   (cosine of the screening embeddings; 1 = off)
+diversity = 0.0      # 0 = off; higher: trade fused score for dissimilarity to the papers already chosen (below 1)
+new_release_share = 0.33          # of each topic's daily share, up to this part goes first to its best new releases
+                                  #   (first published at most 7 days ago); unused slots return to the ranking; 0 = off
+new_release_minimum_score = 0.9   # a new release takes a reserved slot only from this fused score (pool percentile)
+new_release_rank_window = 2.0     # ... and only within the best 2 x the topic's daily share by fused score (0 = off)
+learned_minimum_labels = 30             # labels a topic needs before its learned weights may be used
+learned_minimum_labels_per_class = 8    # of them, at least this many relevant and this many not relevant
+learned_relevant_assessment_score = 65  # an assessed reading at or above this (0-100) is a "relevant" label
+
+# Abstract triage: before anything is read in full, the model rates the abstracts of each topic's short list 0-4
+# against the topic's question, and only papers rated at least `minimum_rating` get a reading slot. The short list
+# is the best `shortlist_multiple` x the topic's daily slots by fused score, plus new releases near the top and a
+# small daily sample from just below it. The rating comes first, the fused score orders papers of one rating.
+# Slots that no well-rated paper fills stay empty; if the model is away, promotion falls back to the fused order.
+[screening.triage]
+enabled = true                  # false: promote by fused score alone, exactly as without triage
+minimum_rating = 2              # 4 answers the question, 3 likely changes a conclusion, 2 background, 1 in passing
+shortlist_multiple = 3          # short list = this x the topic's daily slots, best fused score first
+new_release_window = 3.0        # new releases are also rated down to this many short lists from the top
+new_release_cap_per_run = 30    # per topic and run, new releases added beyond the short list
+exploration_per_topic = 5       # per topic and UTC day, papers rated from just below the short list
+max_wait_hours = 6.0            # papers waiting longer for a rating: promote unrated papers by fused score
+abstract_characters = 2000      # each abstract is cut to this length for the model
+maximum_batch_size = 40         # abstracts per model call at most (fewer when the model's context is small)
 
 # How a promoted paper is read. Its text becomes passages with stable ids (A1.. abstract, P1.. full
 # text) and page/section names; a long text is read in bounded sections (methods and results first), one model call
 # each, then one synthesis call and one topic-assessment call. `full_text` only when every substantive section was
-# read; otherwise `partial_text`. A section plus its prompt plus the role's max_output_tokens must fit
-# model.required_context_tokens (checked when the config loads).
+# read; otherwise `partial_text`. Sizes follow the models: a section is at most what fits the section reader's
+# model beside its prompt and max_output_tokens, and a text that fits the reviewer's model whole is read in one
+# direct pass. The two settings below are upper limits on that.
 [reading]
-section_max_characters = 24000   # passages per reading section (about 7k tokens)
+section_max_characters = 24000   # passages per reading section (about 7k tokens) at most
+single_pass_max_characters = 0   # longest text read in one direct pass; 0 = one section for a local reviewer
+                                 #   model, as much as fits for a hosted one
 max_sections_per_paper = 10      # reading sections per paper; a longer paper is reviewed as partial_text
 passage_max_characters = 1500    # longer paragraphs are split at sentence ends
 passage_min_characters = 200     # shorter paragraphs are merged with the next one on the same page
 closest_seeds_per_topic = 3      # seed papers from your library attached to each topic's assessment
 comparison_reviews_per_topic = 3 # earlier reviews on the same question attached as comparison anchors
 anchor_abstract_characters = 800
+# When a topic is added, replaced, or its question or seeds change, this many saved readings (best screening score
+# for that topic first) are re-assessed against it: one topic-assessor call each, queued after new readings. The
+# report lists a re-assessed earlier reading that now qualifies with the label "earlier reading, re-assessed".
+reassessments_per_topic_change = 30
 
 # Following important references of completed reviews. After a review that addresses part of some
 # topic's question, `collect` fetches the paper's OpenAlex reference list (and confirms identifiers found in its own
@@ -191,16 +422,18 @@ reference_reading_hold_minutes = 360  # a chosen reference waits up to this long
 research_branches_per_day = 3         # gap searches the research role may request per UTC day
 branches_offered_per_selection = 12
 
-# Comparisons of two completed reviews on the same question: queued when both rate question_fit >= 2
-# for a topic and share comparable assumptions, guarantees, or evaluation settings; the closest neighbour first.
+# Comparisons of two completed reviews on the same question: queued for a review whose best topic score reaches
+# [report] minimum_reading_priority (so the report can show it), with its closest neighbour that also rated
+# question_fit >= 2 for the topic and shares comparable assumptions, guarantees, or evaluation settings.
 [comparisons]
 daily_comparison_jobs = 5
 minimum_shared_evidence_dimensions = 1   # of assumptions / guarantees / evaluation setting
 sweep_reviews_completed_within_days = 14 # collect queues comparisons the daily cap held back for these reviews
 
-# PDF/XML text extraction runs in rootless Podman with no network, a read-only root, and one read-only input.
+# PDF/XML text extraction runs in a container with no network, a read-only root, no capabilities, a non-root user,
+# and one read-only input. Without a runtime and an image, papers are read from their abstracts.
 [extractor]
-container_runtime = "podman"
+container_runtime = "podman"     # rootless "podman", or "docker" (local mode; the container runs as your user id)
 image = ""                       # set to the 64-hex image id printed by deploy/build_extractor_image.sh
 timeout_seconds = 120.0
 max_input_megabytes = 60
@@ -216,18 +449,66 @@ worker_account = "paperwatch-worker"      # runs `work` and `report`
 shared_state_group = "paperwatch-state"   # owns state/ so both accounts can use SQLite and its WAL files
 model_server_account = ""                 # empty: llama-server runs as a regular user account
 
+# One line of text shown at the top of every daily report, every paper note and the dashboard. Empty: none.
+# `paperwatch demo` uses it to mark what it writes as example data.
+[display]
+banner = ""
+
+# Who may read and steer paperwatch from the dashboard page (`paperwatch dashboard`). Every change and every private
+# field (topic questions, example papers, notes, request contents) needs an operator, and both ways to become one
+# are off until you turn them on:
+#   * a Tailscale login listed here, when the dashboard listens on loopback behind `tailscale serve` (which adds the
+#     login to each request). On Linux the login is believed only when the connection comes from a socket of
+#     tailscale_daemon_account (looked up in /proc/net/tcp), so other local accounts cannot forge it. Elsewhere
+#     (macOS, or where that table is hidden) the login is ignored: sign in with the token instead. In mode
+#     "hardened", ./setup.sh also loads a firewall rule that lets only your account and root connect to its
+#     dashboard port (dashboard_port in settings/paperwatch.toml).
+#   * the operator token that `paperwatch dashboard token` prints once; the page signs in with it.
+# viewer_access is what everyone else who can reach the page may read: "results" (papers, readings, the daily
+# reports, topics by key, activity; the reports are written to answer your topic questions and may restate them),
+# "status" (what the pipeline is doing, counts, schedule and health; no paper titles, report text or topic keys), or
+# "none" (nothing until signed in). Tailscale Funnel would show the page to the internet at this level.
+# Changes from the page wait in state/inbox/requests.sqlite3 until the scheduler, the worker, or the next command
+# applies them; the dashboard never writes the main database.
+[dashboard]
+tailscale_logins = []            # e.g. ["name@example.com"]
+session_hours = 24.0             # how long a sign-in with the operator token lasts
+viewer_access = "results"        # results | status | none: what a visitor who is not signed in may read
+allowed_host_names = []          # more names the page may be opened under (like --allow-host), e.g. the MagicDNS name
+tailscale_daemon_account = "root"  # the account tailscaled runs as
+# true: believe the Tailscale login header from ANY local connection, without the check above. Every local account
+# and process on this machine can then act as the operator. Leave false unless nothing else runs on this machine.
+trust_tailscale_header_from_any_local_process = false
+
+# The batch route of hosted models with `batch = true`: a call that can wait is recorded and sent with others as
+# one batch at half the price, and its job is parked until the answer arrives. Never batched: the report writer,
+# doctor, and `paperwatch work --now`. A call whose batch request errored or expired is retried directly.
+[batch]
+typical_duration_minutes = 60   # a call waits for a batch only if this much time is left before the report cutoff
+poll_interval_seconds = 300     # how often the worker asks the provider about an unfinished batch
+gather_seconds = 120            # pending calls are gathered this long (or until no job is due) before submission
+
 # ===================================================================================================================
-# Research topics. Add one [[topics]] block per research interest; all are active in every run.
+# Research topics. Add one [[topics]] block per research interest. ./setup.sh applies them to the database, which
+# holds the topics in use: new ids are added and changed topics get a new revision; a topic removed here is kept
+# until you archive it (`paperwatch topic archive ID`, or `paperwatch topic apply FILE --prune`). Pause, resume,
+# replace, prioritize, and approve phrases with `paperwatch topic ...`.
 # A topic can be defined by keywords, by seed papers, or by both:
 #   id                 a short name (letters, digits, - and _)
-#   question           PRIVATE. A full sentence for the local model only; never sent to any paper provider.
+#   question           PRIVATE. A full sentence the models read; never sent to any paper provider, and sent to a hosted
+#                      model only if a role is routed to one.
 #                      Optional for a seeds-only topic.
-#   public_queries     search terms the collector MAY send to arXiv / OpenAlex
+#   public_queries     PUBLIC search phrases: the collector sends them to arXiv and OpenAlex
 #   arxiv_categories   public subject categories to watch
 #   zotero_collections Zotero collection keys (8 characters, from zotero.org/<user>/collections/<KEY>); needs the
 #                      [zotero] key in the credentials file
 #   csl_json_files     CSL JSON exports (Zotero: Export Collection... -> CSL JSON) put in settings/seeds/ and listed
 #                      as "seeds/<file>.json"
+#   example_papers     optional, PRIVATE: papers that show what the topic is about, as "arxiv:<id>" or "doi:<doi>".
+#                      Each is a seed of the topic once the catalog knows its text; it is looked up by its
+#                      identifier only with allow_lookup_by_seed_identifier = true, else when a public search finds it
+#   priority           optional relative share of reading slots and search budget (default 1)
+#   expires_on         optional "YYYY-MM-DD": the topic pauses itself after this date
 # ===================================================================================================================
 [[topics]]
 id = "team-safety"

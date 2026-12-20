@@ -1,17 +1,23 @@
-"""The permanent daily schedule ([setup] daily_schedule = true) and the optional monitor service, as systemd units.
+"""The permanent daily schedule ([setup] daily_schedule = true) and the optional dashboard service, as systemd units.
 
 Daily schedule, every day in report.timezone:
   paperwatch-collect.timer    at each schedule.collect_times -> paperwatch-collect.service (`collect`, collector
                               account); a collection missed while the machine was off runs once at boot (Persistent=)
-  paperwatch-worker.service   `work`, always running (started at boot and by every collect)
+  paperwatch-worker.service   `work`, always running (started at boot, restarted after a failure, and started again
+                              by the report when it ends)
   paperwatch-report.timer     at report.publish_time + REPORT_START_DELAY -> paperwatch-report.service (`report`,
                               no --date: the latest due date). It stops the worker first (Conflicts=) so the writer
                               gets the model at once, retries every 5 minutes on failure, and starts the worker
                               again when it ends (OnSuccess= / OnFailure=).
-Mode `hardened`: system units with the service accounts and the same sandbox as the pilot (systemd_units.py).
+A collect never starts the worker: `Conflicts=` works both ways, so a start of the worker while the report runs
+would stop the report (a stop is not a failure, so `Restart=on-failure` would not bring it back). Without `Wants=`,
+starting the collect queues no job for the worker, and ordering (`After=`) could not help: it orders jobs that are
+queued, it does not keep a conflicting job out of the transaction. A collect during the report therefore runs beside
+it, and the papers it queues wait for the worker the report starts when it ends.
+Mode `hardened`: system units with the service accounts and the sandbox of systemd_units.py.
 Mode `local`: user units of the operator (systemctl --user), running the repository's own paperwatch.
 
-The monitor (`[setup] monitor_service = true`) is always a user unit of the operator: it only reads, through the
+The dashboard service (`[setup] monitor_service = true`) is always a user unit of the operator: it only reads, through the
 operator's membership in the shared state group.
 """
 
@@ -23,16 +29,17 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from paperwatch.config import AppConfig, load_app_config
-from paperwatch.deployment.systemd_units import worker_sandbox_lines
-from paperwatch.deployment.unit_names import (
+from paperwatch.config.unit_names import (
     DAILY_COLLECT_SERVICE,
     DAILY_COLLECT_TIMER,
     DAILY_REPORT_SERVICE,
     DAILY_REPORT_TIMER,
     DAILY_WORKER_SERVICE,
-    MONITOR_SERVICE,
+    DASHBOARD_SERVICE,
 )
-from paperwatch.reporting.report_schedule import parse_clock_time
+from paperwatch.deployment.hardened_settings import worker_hosted_api_networks
+from paperwatch.deployment.systemd_units import worker_sandbox_lines
+from paperwatch.pipeline.reporting.report_schedule import parse_clock_time
 
 SCOPE_SYSTEM, SCOPE_USER = "system", "user"
 REPORT_START_DELAY = timedelta(seconds=30)
@@ -73,6 +80,7 @@ def render_daily_units(
             shared_state_group=app_config.access.shared_state_group,
             state_dir=app_config.state_dir,
             output_dir=app_config.output_dir,
+            hosted_api_networks=worker_hosted_api_networks(app_config),
         )
         boot_target = "multi-user.target"
     else:
@@ -87,7 +95,7 @@ def render_daily_units(
         DAILY_COLLECT_SERVICE: f"""{NOTICE}
 [Unit]
 Description=paperwatch: collect papers (daily schedule)
-Wants={DAILY_WORKER_SERVICE}
+# No Wants= on the worker: starting the worker stops a running report (its Conflicts=). The worker runs from boot.
 
 [Service]
 Type=oneshot
@@ -158,10 +166,10 @@ WantedBy=timers.target
     }
 
 
-def render_monitor_unit(app_config: AppConfig, *, paperwatch_executable: Path, port: int, listen_address: str) -> str:
+def render_dashboard_unit(app_config: AppConfig, *, paperwatch_executable: Path, port: int, listen_address: str) -> str:
     return f"""{NOTICE}
 [Unit]
-Description=paperwatch monitor (read-only web page on {listen_address}:{port})
+Description=paperwatch dashboard (web page on {listen_address}:{port}; writes only the request inbox)
 
 [Service]
 Type=simple
@@ -169,7 +177,7 @@ ExecStart={
         _command(
             paperwatch_executable,
             app_config.home_dir,
-            "monitor",
+            "dashboard",
             "--port",
             str(port),
             "--listen-address",
@@ -186,7 +194,7 @@ WantedBy=default.target
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Render the daily schedule's or the monitor's systemd units.")
+    parser = argparse.ArgumentParser(description="Render the daily schedule's or the dashboard's systemd units.")
     parser.add_argument("what", choices=("daily", "monitor"))
     parser.add_argument("--home", type=Path, required=True)
     parser.add_argument("--unit-dir", type=Path, required=True)
@@ -208,7 +216,7 @@ def main(argv: list[str] | None = None) -> int:
         )
     else:
         units = {
-            MONITOR_SERVICE: render_monitor_unit(
+            DASHBOARD_SERVICE: render_dashboard_unit(
                 app_config,
                 paperwatch_executable=arguments.paperwatch_executable,
                 port=arguments.port,

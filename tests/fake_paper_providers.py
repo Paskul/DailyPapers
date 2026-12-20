@@ -1,9 +1,12 @@
-"""Fake arXiv (announcement feeds, legacy API, PDFs) and OpenAlex (works search) behind one httpx.MockTransport.
+"""Fake arXiv (feeds, legacy API, PDFs), OpenAlex (works), and Semantic Scholar behind one httpx.MockTransport.
 
 The fakes follow the real formats checked against live responses on 2026-11-19: the Atom announcement feed at
 rss.arxiv.org/atom/<category> (with ETag), export.arxiv.org/api/query with opensearch paging and submittedDate
 windows, and api.openalex.org/works with cursor paging and publication-date filters. For references it also serves
 single works (/works/W123, /works/doi:...) with their `referenced_works`, and id batches (filter=openalex:W1|W2).
+For wider discovery it serves citing works (filter=cites:W, newest first, `page` paging), related works
+(filter=related_to:W), and semantic search (search.semantic), each with the cost header OpenAlex sends, and
+Semantic Scholar's recommendations (POST /recommendations/v1/papers/ with example ids).
 All paper text is synthetic.
 """
 
@@ -64,6 +67,21 @@ class FakeOpenAlexWork:
     is_retracted: bool = False
     cited_by_count: int = 0
     referenced_work_ids: tuple[str, ...] = ()  # the works this work cites ("W2", ...)
+    related_work_ids: tuple[str, ...] = ()  # what OpenAlex lists as related works
+    work_type: str | None = "article"  # OpenAlex `type`; None leaves the field out
+    language: str | None = "en"  # OpenAlex `language`; None leaves the field out (unknown)
+
+
+@dataclass
+class FakeSemanticScholarPaper:
+    paper_id: str  # 40 hexadecimal digits
+    title: str
+    abstract: str = "SYNTHETIC recommended paper."
+    arxiv_id: str = ""
+    doi: str = ""
+    publication_date: date | None = None
+    citation_count: int = 0
+    publication_types: tuple[str, ...] | None = None  # Semantic Scholar `publicationTypes`; None: null
 
 
 @dataclass
@@ -72,9 +90,15 @@ class FakePaperProviders:
     arxiv_papers: list[FakeArxivPaper] = field(default_factory=list)
     feeds: dict[str, tuple[date, list[FeedItem]]] = field(default_factory=dict)  # category -> (announced, items)
     openalex_works: list[FakeOpenAlexWork] = field(default_factory=list)
+    # Semantic Scholar: the papers it recommends, best first, and the example ids it knows (others answer 404)
+    semantic_scholar_recommendations: list[FakeSemanticScholarPaper] = field(default_factory=list)
+    semantic_scholar_known_example_ids: set[str] | None = None  # None: every example is known
     failures_remaining: dict[tuple[str, str], int] = field(default_factory=dict)  # (host, start or cursor) -> count
     # (host, path prefix) -> HTTP statuses answered, one per request, before the normal answer (e.g. [429] for a pause)
     statuses_before_success: dict[tuple[str, str], list[int]] = field(default_factory=dict)
+    # HTTP statuses answered to OpenAlex semantic searches, one per request, before the normal answer (the other
+    # OpenAlex operations share the path /works and are not affected)
+    semantic_search_statuses: list[int] = field(default_factory=list)
     sent_requests: list[httpx.Request] = field(default_factory=list)
 
     def __post_init__(self) -> None:
@@ -100,6 +124,8 @@ class FakePaperProviders:
             )
         if request.url.host == "api.openalex.org":
             return self._openalex(request)
+        if request.url.host == "api.semanticscholar.org" and request.method == "POST":
+            return self._semantic_scholar_recommendations(request)
         return _streamed(404, {"content-type": "text/plain"}, b"not found")
 
     # ---- arXiv feed -----------------------------------------------------------------------------------------------
@@ -145,7 +171,13 @@ class FakePaperProviders:
                 "results": [openalex_work_json(work) for work in self.openalex_works if work.work_id in wanted_ids],
             }
             document["meta"]["count"] = len(document["results"])
-            return _streamed(200, {"content-type": "application/json"}, json.dumps(document).encode())
+            return _openalex_list_response(document, OPENALEX_LIST_COST_USD)
+        if "search.semantic" in request.url.params:
+            if self.semantic_search_statuses:
+                return _streamed(self.semantic_search_statuses.pop(0), {"content-type": "text/plain"}, b"")
+            return self._openalex_semantic_search(request)
+        if "cites" in filters or "related_to" in filters:
+            return self._openalex_citation_list(request, filters)
         phrase = (request.url.params.get("search") or filters.get("title_and_abstract.search", "").strip('"')).lower()
         first_date = (
             date.fromisoformat(filters["from_publication_date"]) if "from_publication_date" in filters else date.min
@@ -170,7 +202,56 @@ class FakePaperProviders:
             "meta": {"count": len(visible_works), "next_cursor": next_cursor, "per_page": page_size},
             "results": [openalex_work_json(work) for work in page_works],
         }
-        return _streamed(200, {"content-type": "application/json"}, json.dumps(document).encode())
+        search_cost = OPENALEX_SEARCH_COST_USD if "search" in request.url.params else OPENALEX_LIST_COST_USD
+        return _openalex_list_response(document, search_cost)
+
+    def _openalex_semantic_search(self, request: httpx.Request) -> httpx.Response:
+        """Synthetic "meaning": works sharing more words with the phrase rank higher; at most per-page (<= 50)."""
+        phrase_words = set(request.url.params["search.semantic"].lower().split())
+        now = self.current_time() if self.current_time else None
+        scored_works = [
+            (len(phrase_words & set((work.title + " " + work.abstract).lower().split())), work)
+            for work in self.openalex_works
+            if work.visible_from is None or now is None or now >= work.visible_from  # late indexing
+        ]
+        ranked_works = [work for score, work in sorted(scored_works, key=lambda pair: -pair[0]) if score > 0]
+        page_works = ranked_works[: min(50, int(request.url.params["per-page"]))]
+        document = {
+            "meta": {"count": len(page_works), "per_page": len(page_works)},
+            "results": [openalex_work_json(work) for work in page_works],
+        }
+        return _openalex_list_response(document, OPENALEX_SEARCH_COST_USD)
+
+    def _openalex_citation_list(self, request: httpx.Request, filters: dict[str, str]) -> httpx.Response:
+        """filter=cites:W (works citing W, newest first, date-windowed, `page` paging) or related_to:W."""
+        if "related_to" in filters:
+            target = next((work for work in self.openalex_works if work.work_id == filters["related_to"]), None)
+            listed_works = [
+                work for work in self.openalex_works if target is not None and work.work_id in target.related_work_ids
+            ]
+        else:
+            listed_works = [work for work in self.openalex_works if filters["cites"] in work.referenced_work_ids]
+        if "from_publication_date" in filters:
+            listed_works = [
+                work
+                for work in listed_works
+                if work.publication_date >= date.fromisoformat(filters["from_publication_date"])
+            ]
+        if "to_publication_date" in filters:
+            listed_works = [
+                work
+                for work in listed_works
+                if work.publication_date <= date.fromisoformat(filters["to_publication_date"])
+            ]
+        if request.url.params.get("sort") == "publication_date:desc":
+            listed_works.sort(key=lambda work: (work.publication_date, work.work_id), reverse=True)
+        page_size, page_number = int(request.url.params["per-page"]), int(request.url.params.get("page", "1"))
+        page_works = listed_works[(page_number - 1) * page_size : page_number * page_size]
+        document = {
+            "meta": {"count": len(listed_works), "page": page_number, "per_page": page_size},
+            "results": [openalex_work_json(work) for work in page_works],
+        }
+        return _openalex_list_response(document, OPENALEX_LIST_COST_USD)
 
     def _openalex_single_work(self, work_reference: str) -> httpx.Response:
         for work in self.openalex_works:
@@ -183,6 +264,18 @@ class FakePaperProviders:
                     200, {"content-type": "application/json"}, json.dumps(openalex_work_json(work)).encode()
                 )
         return _streamed(404, {"content-type": "application/json"}, b'{"error": "not found"}')
+
+    # ---- Semantic Scholar -----------------------------------------------------------------------------------------
+    def _semantic_scholar_recommendations(self, request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        example_ids = body["positivePaperIds"] + body.get("negativePaperIds", [])
+        if self.semantic_scholar_known_example_ids is not None and not set(example_ids) <= set(
+            self.semantic_scholar_known_example_ids
+        ):
+            return _streamed(404, {"content-type": "application/json"}, b'{"error": "Paper not found"}')
+        recommended = self.semantic_scholar_recommendations[: int(request.url.params.get("limit", "100"))]
+        document = {"recommendedPapers": [semantic_scholar_paper_json(paper) for paper in recommended]}
+        return _streamed(200, {"content-type": "application/json"}, json.dumps(document).encode())
 
     # ---- inspection -----------------------------------------------------------------------------------------------
     def requests_to(self, host: str, path_prefix: str = "") -> list[httpx.Request]:
@@ -302,7 +395,8 @@ def openalex_work_json(work: FakeOpenAlexWork) -> dict:
         "display_name": work.title,
         "publication_date": work.publication_date.isoformat(),
         "publication_year": work.publication_date.year,
-        "type": "article",
+        **({"type": work.work_type} if work.work_type is not None else {}),
+        **({"language": work.language} if work.language is not None else {}),
         "is_retracted": work.is_retracted,
         "cited_by_count": work.cited_by_count,
         "authorships": [{"author": {"display_name": "C. Synthetic"}}],
@@ -314,6 +408,39 @@ def openalex_work_json(work: FakeOpenAlexWork) -> dict:
         "locations": locations,
         "referenced_works": [f"https://openalex.org/{work_id}" for work_id in work.referenced_work_ids],
     }
+
+
+def semantic_scholar_paper_json(paper: FakeSemanticScholarPaper) -> dict:
+    external_ids: dict[str, Any] = {"CorpusId": int(paper.paper_id[:6], 16)}
+    if paper.arxiv_id:
+        external_ids["ArXiv"] = paper.arxiv_id
+    if paper.doi:
+        external_ids["DOI"] = paper.doi
+    return {
+        "paperId": paper.paper_id,
+        "externalIds": external_ids,
+        "title": paper.title,
+        "abstract": paper.abstract,
+        "year": paper.publication_date.year if paper.publication_date else None,
+        "publicationDate": paper.publication_date.isoformat() if paper.publication_date else None,
+        "citationCount": paper.citation_count,
+        "publicationTypes": list(paper.publication_types) if paper.publication_types is not None else None,
+        "authors": [{"authorId": "1", "name": "D. Synthetic"}],
+        "openAccessPdf": {"url": "https://example.org/unrequested.pdf"},  # sent unasked by the real API too
+    }
+
+
+OPENALEX_LIST_COST_USD = 0.0001  # what OpenAlex reports for a filtered list page (live response, 2026-12-18)
+OPENALEX_SEARCH_COST_USD = 0.001  # ... and for a keyword or semantic search page
+
+
+def _openalex_list_response(document: dict[str, Any], cost_usd: float) -> httpx.Response:
+    document["meta"]["cost_usd"] = cost_usd
+    return _streamed(
+        200,
+        {"content-type": "application/json", "X-RateLimit-Cost-USD": str(cost_usd)},
+        json.dumps(document).encode(),
+    )
 
 
 def _streamed(status_code: int, headers: dict, content: bytes) -> httpx.Response:

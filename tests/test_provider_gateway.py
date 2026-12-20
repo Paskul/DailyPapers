@@ -15,23 +15,24 @@ from datetime import date
 
 import httpx
 import pytest
-from conftest import build_in_process_app
+from conftest import build_in_process_app, topic_id_by_key
 
-from paperwatch.catalog import record_collected_paper
-from paperwatch.errors import (
+from paperwatch.app.context import provider_gateway_settings
+from paperwatch.core.errors import (
     ConfigurationError,
     ProviderUnavailable,
     SourceAccessDenied,
     SourceRequestBudgetExhausted,
     SourceResponseRejected,
 )
-from paperwatch.network.collector_credentials import CollectorCredentials, load_collector_credentials
-from paperwatch.network.provider_gateway import ProviderGateway
-from paperwatch.network.provider_requests import ProviderRequest, PublicationWindow
-from paperwatch.network.provider_rules import load_provider_access_rules, packaged_provider_rules_path
-from paperwatch.network.secure_fetcher import HttpsHop, SecureHttpsFetcher
-from paperwatch.public_query_catalog import build_public_query_catalog
-from paperwatch.sources.types import CollectedPaperRecord, RawIdentifier
+from paperwatch.core.paper_records import CollectedPaperRecord, RawIdentifier
+from paperwatch.providers.collector_credentials import CollectorCredentials, load_collector_credentials
+from paperwatch.providers.provider_gateway import ProviderGateway
+from paperwatch.providers.provider_requests import ProviderRequest, PublicationWindow
+from paperwatch.providers.provider_rules import load_provider_access_rules, packaged_provider_rules_path
+from paperwatch.providers.public_query_catalog import build_public_query_catalog
+from paperwatch.providers.secure_fetcher import HttpsHop, SecureHttpsFetcher
+from paperwatch.storage.catalog import record_collected_paper
 
 PRIVATE_QUESTION = "Can a runtime monitor reject a joint robot plan before it blocks a human exit?"
 TOPICS_WITH_ALL_INPUTS = f"""
@@ -91,6 +92,10 @@ def app(tmp_path):
 NO_COLLECTOR_CREDENTIALS = CollectorCredentials()
 
 
+def team_safety_id(app) -> str:
+    return topic_id_by_key(app.connection, "team-safety")
+
+
 def make_gateway(
     app,
     respond=atom_response,
@@ -103,7 +108,7 @@ def make_gateway(
     sleeps: list[float] = []
     gateway = ProviderGateway(
         app.connection,
-        app.config,
+        provider_gateway_settings(app.config, app.load_active_topics()),
         credentials=credentials,
         http_transport=transport,
         provider_rules=load_provider_access_rules(rules_text) if rules_text else None,
@@ -132,8 +137,8 @@ def test_search_sends_only_the_approved_public_phrase_and_logs_it(app):
     gateway, transport, _ = make_gateway(app)
     keyword_query_id = next(
         query_id
-        for query_id in build_public_query_catalog(app.config.topics)
-        if query_id.startswith("team-safety:arxiv:keywords:")
+        for query_id in build_public_query_catalog(app.load_active_topics())
+        if query_id.startswith(f"{team_safety_id(app)}:arxiv:keywords:")
     )
     gateway.search(
         keyword_query_id, cursor="100", publication_window=PublicationWindow(date(2026, 11, 1), date(2026, 11, 7))
@@ -155,23 +160,27 @@ def test_search_sends_only_the_approved_public_phrase_and_logs_it(app):
 def test_search_refuses_anything_but_an_approved_catalog_id(app):
     gateway, transport, _ = make_gateway(app)
     for unapproved_query in (
-        "team-safety:arxiv:keywords:ffffffffff",
+        f"{team_safety_id(app)}:arxiv:keywords:ffffffffff",
         PRIVATE_QUESTION,
-        "team-safety:arxiv:category:cs.AI",
+        f"{team_safety_id(app)}:arxiv:category:cs.AI",
         "https://evil.example/?q=1",
     ):
         with pytest.raises(SourceAccessDenied, match="not an approved public query id"):
             gateway.search(unapproved_query)
     with pytest.raises(SourceAccessDenied, match="cursor"):
-        gateway.search("team-safety:arxiv:category:cs.RO", cursor="1; DROP TABLE")
+        gateway.search(f"{team_safety_id(app)}:arxiv:category:cs.RO", cursor="1; DROP TABLE")
     assert transport.sent_requests == []
 
 
 def test_query_catalog_has_stable_ids_per_provider_and_no_private_text(app):
-    catalog = build_public_query_catalog(app.config.topics)
+    catalog = build_public_query_catalog(app.load_active_topics())
     id_shapes = sorted(query_id.rsplit(":", 1)[0] for query_id in catalog)
-    assert id_shapes == ["team-safety:arxiv:category", "team-safety:arxiv:keywords", "team-safety:openalex:keywords"]
-    assert catalog == build_public_query_catalog(app.config.topics)  # deterministic ids across runs
+    assert id_shapes == [
+        f"{team_safety_id(app)}:arxiv:category",
+        f"{team_safety_id(app)}:arxiv:keywords",
+        f"{team_safety_id(app)}:openalex:keywords",
+    ]
+    assert catalog == build_public_query_catalog(app.load_active_topics())  # deterministic ids across runs
     assert {entry.public_value for entry in catalog.values()} == {"multi-robot runtime assurance", "cs.RO"}
 
 
@@ -313,7 +322,7 @@ def test_unsafe_redirect_targets_are_refused(app, location):
 def test_hosts_resolving_to_non_public_addresses_are_refused_before_sending(app, resolved_address):
     gateway, transport, _ = make_gateway(app, resolved_addresses=(PUBLIC_ADDRESS, resolved_address))
     with pytest.raises(SourceAccessDenied, match="non-public address"):
-        gateway.search("team-safety:arxiv:category:cs.RO")
+        gateway.search(f"{team_safety_id(app)}:arxiv:category:cs.RO")
     assert transport.sent_requests == []
     assert outbound_rows(app)[-1]["outcome"] == "blocked"
 
@@ -387,25 +396,25 @@ def test_daily_budget_and_minimum_spacing_are_enforced_across_requests(app):
     gateway, transport, sleeps = make_gateway(
         app, rules_text=rules_with("daily_request_budget = 2000", "daily_request_budget = 2")
     )
-    gateway.search("team-safety:arxiv:category:cs.RO")
-    gateway.search("team-safety:arxiv:category:cs.RO", cursor="100")
-    assert sleeps and 2.0 < sleeps[-1] <= 3.0  # arXiv: at least three seconds between requests
+    gateway.search(f"{team_safety_id(app)}:arxiv:category:cs.RO")
+    gateway.search(f"{team_safety_id(app)}:arxiv:category:cs.RO", cursor="100")
+    assert sleeps and 3.0 < sleeps[-1] <= 3.5  # arXiv: more than three seconds between requests
     with pytest.raises(SourceRequestBudgetExhausted):
-        gateway.search("team-safety:arxiv:category:cs.RO", cursor="200")
+        gateway.search(f"{team_safety_id(app)}:arxiv:category:cs.RO", cursor="200")
     assert len(transport.sent_requests) == 2
     assert outbound_rows(app)[-1]["outcome"] == "budget_exhausted"
 
 
-def test_rate_limit_pauses_the_provider_and_honours_retry_after(app):
+def test_rate_limit_with_a_long_retry_after_pauses_the_operation_that_long_without_a_retry(app):
     gateway, transport, _ = make_gateway(app, lambda request: streamed_response(429, headers={"retry-after": "7200"}))
     with pytest.raises(ProviderUnavailable) as outage:
-        gateway.search("team-safety:arxiv:category:cs.RO")
+        gateway.search(f"{team_safety_id(app)}:arxiv:category:cs.RO")
     assert outage.value.retry_after_seconds == 7200 and outage.value.is_service_outage
-    with pytest.raises(ProviderUnavailable, match="arxiv is paused until"):
-        gateway.search("team-safety:arxiv:category:cs.RO")
+    with pytest.raises(ProviderUnavailable, match="arXiv search is paused until"):
+        gateway.search(f"{team_safety_id(app)}:arxiv:category:cs.RO")
     assert len(transport.sent_requests) == 1
     paused_until = app.connection.execute(
-        "SELECT paused_until FROM service_state WHERE service = 'provider:arxiv'"
+        "SELECT paused_until FROM service_state WHERE service = 'provider:arxiv/search'"
     ).fetchone()["paused_until"]
     assert paused_until > "2026-11-19T01:00:00Z"
 
@@ -425,7 +434,7 @@ def test_requests_outside_the_rules_are_refused_even_if_a_builder_produced_them(
 
 def test_zotero_seed_items_need_an_approved_collection_and_the_collector_key(app):
     gateway, transport, _ = make_gateway(app)
-    with pytest.raises(SourceAccessDenied, match="not listed in topics.toml"):
+    with pytest.raises(SourceAccessDenied, match="not a seed source of an active topic"):
         gateway.list_seed_items("ZZZZ9999")
     with pytest.raises(SourceAccessDenied, match="library_id is missing"):
         gateway.list_seed_items("ABCD2345")
@@ -455,6 +464,7 @@ def test_packaged_rules_allow_only_https_hosts_by_name():
         "rss.arxiv.org",
         "api.openalex.org",
         "content.openalex.org",
+        "api.semanticscholar.org",
         "api.zotero.org",
     }
     with pytest.raises(ConfigurationError, match="not an IP address|DNS host name"):

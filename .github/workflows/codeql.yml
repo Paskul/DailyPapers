@@ -1,4 +1,4 @@
-# Static security analysis of the Python code, the monitor page's JavaScript, and these workflows.
+# Static security analysis of the Python code, the dashboard page's JavaScript, and these workflows.
 # Results appear under Security -> Code scanning. The weekly run applies new queries to unchanged code.
 name: CodeQL
 

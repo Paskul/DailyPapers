@@ -23,16 +23,45 @@ from typing import Any
 
 import numpy as np
 import pytest
-from conftest import RECORDED_PAPER_FIXTURE, PaperwatchHome, build_in_process_app
+from conftest import RECORDED_PAPER_FIXTURE, PaperwatchHome, apply_test_topics, build_in_process_app, topic_id_by_key
 
-from paperwatch.app_context import AppContext
-from paperwatch.catalog import record_collected_paper
-from paperwatch.collection.page_ingestion import ingest_records_with_checkpoints
-from paperwatch.commands.collect_command import run_collect_command
-from paperwatch.commands.work_command import WorkCycleOutcome, run_single_work_cycle
+from paperwatch.app.context import AppContext
+from paperwatch.app.worker.work_cycle import WorkCycleOutcome, run_single_work_cycle
 from paperwatch.config import load_app_config
-from paperwatch.db import write_transaction
-from paperwatch.dispatch_order import (
+from paperwatch.core.errors import ConfigurationError, ScreeningUnavailable
+from paperwatch.core.paper_records import CollectedPaperRecord
+from paperwatch.core.plurals import count_noun
+from paperwatch.core.publication_dates import ReleaseClass, classify_release
+from paperwatch.core.seed_records import build_csl_json_file_key
+from paperwatch.core.text_normalization import build_screening_document_text
+from paperwatch.interfaces.cli.commands.collect_command import run_collect_command
+from paperwatch.models.embedding_model_registry import PINNED_EMBEDDING_MODELS
+from paperwatch.models.text_embedders import load_text_embedder, verify_pinned_model_files
+from paperwatch.pipeline.evaluation.screening_calibration import (
+    FloorEffect,
+    ReviewedPaperScores,
+    calibrate_screening_floor,
+)
+from paperwatch.pipeline.page_ingestion import ingest_records_with_checkpoints
+from paperwatch.pipeline.screening.phrase_matching import find_matched_phrases, split_into_match_words
+from paperwatch.pipeline.screening.promotion_selection import (
+    PromotionCandidate,
+    PromotionReason,
+    compute_slots_available,
+    select_papers_for_promotion,
+)
+from paperwatch.pipeline.screening.review_promotion import count_screening_promotions_today
+from paperwatch.pipeline.screening.screening_score import (
+    ScreeningSignals,
+    SignalWeights,
+    combine_screening_signals,
+    normalize_cosine_similarity,
+)
+from paperwatch.pipeline.screening.screening_stage import run_screening_and_promotion
+from paperwatch.pipeline.screening.signal_normalization import compute_pool_normalized_scores, midrank_percentiles
+from paperwatch.storage.catalog import record_collected_paper
+from paperwatch.storage.database import write_transaction
+from paperwatch.storage.dispatch_order import (
     COMPARISON_AGING_HOURS,
     JobDispatchOrder,
     JobPriorityClass,
@@ -42,8 +71,7 @@ from paperwatch.dispatch_order import (
     dispatch_order_for_operator_request,
     dispatch_order_for_promoted_paper,
 )
-from paperwatch.errors import ConfigurationError, ScreeningUnavailable
-from paperwatch.jobs import (
+from paperwatch.storage.jobs import (
     COMPARE_REVIEWS_JOB_KIND,
     REVIEW_PAPER_JOB_KIND,
     claim_next_due_job,
@@ -52,39 +80,11 @@ from paperwatch.jobs import (
     summarize_queued_jobs_by_class,
     upgrade_queued_job_dispatch_order_if_higher,
 )
-from paperwatch.measurement.screening_calibration import (
-    FloorEffect,
-    ReviewedPaperScores,
-    calibrate_screening_floor,
-)
-from paperwatch.publication_dates import ReleaseClass, classify_release
-from paperwatch.research_profile import load_active_seed_library_paper_ids
-from paperwatch.screening.embedding_model_registry import PINNED_EMBEDDING_MODELS
-from paperwatch.screening.phrase_matching import find_matched_phrases, split_into_match_words
-from paperwatch.screening.promotion_selection import (
-    PromotionCandidate,
-    PromotionReason,
-    compute_slots_available,
-    select_papers_for_promotion,
-)
-from paperwatch.screening.review_promotion import (
-    count_screening_promotions_today,
-    promote_paper_directly_and_queue_review,
-)
-from paperwatch.screening.screening_score import (
-    ScreeningSignals,
-    SignalWeights,
-    combine_screening_signals,
-    normalize_cosine_similarity,
-)
-from paperwatch.screening.screening_stage import run_screening_and_promotion
-from paperwatch.screening.signal_normalization import compute_pool_normalized_scores, midrank_percentiles
-from paperwatch.screening.text_embedders import load_text_embedder, verify_pinned_model_files
-from paperwatch.screening.topic_screening_profiles import build_screening_document_text
-from paperwatch.seeds.seed_items import build_csl_json_file_key
-from paperwatch.seeds.seed_store import SeedSourceReference
-from paperwatch.seeds.seed_sync import import_csl_json_seed_file
-from paperwatch.sources.types import CollectedPaperRecord
+from paperwatch.storage.promotions import promote_paper_directly_and_queue_review
+from paperwatch.storage.seed_store import SeedSourceReference
+from paperwatch.storage.topic_store import load_topic_keys_by_id
+from paperwatch.topics.research_profile import load_active_seed_library_paper_ids
+from paperwatch.topics.seeds.seed_sync import import_csl_json_seed_file
 
 SCREENING_MOMENT = datetime(2026, 11, 19, 12, 0, tzinfo=UTC)
 VECTOR_DIMENSIONS = 64
@@ -146,6 +146,10 @@ class EmbedderFactory:
         return self.embedder
 
 
+# A reading job must name its text and generation (the jobs table checks it); dispatch tests never run the job.
+PLACEHOLDER_READING_PAYLOAD = {"edition_id": "e_placeholder", "reading_generation": "initial", "text_kind": "abstract"}
+
+
 def unit(vector: np.ndarray) -> np.ndarray:
     return (vector / np.linalg.norm(vector)).astype(np.float32)
 
@@ -188,11 +192,31 @@ def candidate_record(
     )
 
 
+# The three-signal ranker: its weights 0.5 / 0.3 / 0.2, the four additional signal weights at 0, diversity, the
+# near-duplicate rule and the new-release share off. With these settings (and the
+# default fusion, which without labels is the weighted fusion) every score and promotion is the three-signal one.
+THREE_SIGNAL_RANKER = {
+    "question_similarity_weight = 0.25": "question_similarity_weight = 0.5",
+    "seed_similarity_weight = 0.5": "seed_similarity_weight = 0.3",
+    "phrase_match_weight = 0.0": "phrase_match_weight = 0.2",
+    "lexical_relevance_weight = 0.25": "lexical_relevance_weight = 0.0",
+    "feedback_similarity_weight = 0.25": "feedback_similarity_weight = 0.0",
+    "discovery_evidence_weight = 0.1": "discovery_evidence_weight = 0.0",
+    "citation_prior_weight = 0.05": "citation_prior_weight = 0.0",
+    "duplicate_similarity = 0.98": "duplicate_similarity = 1.0",
+    "new_release_share = 0.33": "new_release_share = 0.0",
+    'normalization = "standard"': 'normalization = "percentile"',  # the three-signal ranker ranked by percentiles
+}
+
+
 @pytest.fixture
 def five_hundred_candidates(tmp_path):
     """Two seed topics (alpha: seeds 0-4; beta: seeds 5-9 plus a question and a phrase) and 500 candidates whose
-    nearest seed is seed (n % 10), at varying strength. Every 20th beta candidate contains the exact phrase."""
-    app = build_in_process_app(tmp_path / "home", topics_toml=TWO_TOPICS_WITH_SEEDS)
+    nearest seed is seed (n % 10), at varying strength. Every 20th beta candidate contains the exact phrase. The
+    ranker is the three-signal one (THREE_SIGNAL_RANKER), whose scores these tests recompute by hand."""
+    app = build_in_process_app(
+        tmp_path / "home", topics_toml=TWO_TOPICS_WITH_SEEDS, config_replacements=THREE_SIGNAL_RANKER
+    )
     random_generator = np.random.default_rng(6)
     seed_directions, _ = np.linalg.qr(random_generator.normal(size=(VECTOR_DIMENSIONS, VECTOR_DIMENSIONS)))
     seed_directions = seed_directions[: SEED_COUNT + 1]  # orthonormal rows; the last one is a pure-noise direction
@@ -204,7 +228,9 @@ def five_hundred_candidates(tmp_path):
         ):
             vector_by_text[seed_text] = unit(seed_directions[seed_number])
             seed_id_by_number[seed_number] = seed_id
-        import_csl_json_seed_file(app.connection, app.config, SeedSourceReference.for_csl_json_file(relative_path))
+        import_csl_json_seed_file(
+            app.connection, app.config.home_dir, SeedSourceReference.for_csl_json_file(relative_path)
+        )
     vector_by_text[BETA_QUESTION] = unit(seed_directions[5:10].sum(axis=0))
 
     expected = {}
@@ -230,8 +256,11 @@ def five_hundred_candidates(tmp_path):
 def screen(app: AppContext, embedder_factory, moment: datetime = SCREENING_MOMENT):
     return run_screening_and_promotion(
         app.connection,
-        app.config,
-        active_seed_paper_ids=load_active_seed_library_paper_ids(app.connection, app.config),
+        app.load_active_topics(),
+        app.config.screening,
+        embedding_model_dir=app.config.embedding_model_dir,
+        max_attempts_per_job=app.config.worker.max_attempts_per_job,
+        active_seed_paper_ids=load_active_seed_library_paper_ids(app.connection, app.load_active_topics()),
         moment=moment,
         build_embedder=embedder_factory,
     )
@@ -337,11 +366,11 @@ def test_five_hundred_candidates_get_known_nearest_seeds_and_thirty_fair_promoti
     embedder_factory = EmbedderFactory(embedder)
     stage_result = screen(app, embedder_factory)
     assert stage_result.embedder_failure is None
-    assert "500 candidate(s) across 2 topic(s); 1000 topic score(s) computed now" in stage_result.report_lines[0]
+    assert "500 candidates across 2 topics; 1000 topic scores computed now" in stage_result.report_lines[0]
 
-    score_rows = app.connection.execute("SELECT * FROM candidate_topic_scores").fetchall()
+    score_rows = rows_with_topic_keys(app, "SELECT * FROM candidate_topic_scores")
     assert len(score_rows) == 2 * CANDIDATE_COUNT  # seeds are not candidates
-    seed_paper_ids = load_active_seed_library_paper_ids(app.connection, app.config)
+    seed_paper_ids = load_active_seed_library_paper_ids(app.connection, app.load_active_topics())
     assert not seed_paper_ids & {row["paper_id"] for row in score_rows}
     for score_row in score_rows:
         nearest_seed_id, nearest_seed_number, has_phrase, _published = expected[score_row["paper_id"]]
@@ -388,7 +417,7 @@ def test_five_hundred_candidates_get_known_nearest_seeds_and_thirty_fair_promoti
     )
 
     # Promotions: 27 regular slots = 13 per topic share + 1 spare by score; then 3 near the cutoff.
-    promotions = app.connection.execute("SELECT * FROM paper_promotions").fetchall()
+    promotions = rows_with_topic_keys(app, "SELECT * FROM paper_promotions")
     reasons = [row["promotion_reason"] for row in promotions]
     assert len(promotions) == 30
     assert reasons.count("topic_share") == 26 and reasons.count("spare_slot") == 1 and reasons.count("near_cutoff") == 3
@@ -428,7 +457,7 @@ def test_five_hundred_candidates_get_known_nearest_seeds_and_thirty_fair_promoti
         assert promotion_row["normalization_pool_size"] == CANDIDATE_COUNT
         best_raw = app.connection.execute(
             "SELECT unnormalized_score FROM candidate_topic_scores WHERE paper_id = ? AND topic_id = ?",
-            (promotion_row["paper_id"], promotion_row["best_topic_id"]),
+            (promotion_row["paper_id"], topic_id_by_key(app.connection, promotion_row["best_topic_id"])),
         ).fetchone()[0]
         assert promotion_row["unnormalized_score"] == pytest.approx(best_raw)
     status_counts = dict(
@@ -443,7 +472,7 @@ def test_five_hundred_candidates_get_known_nearest_seeds_and_thirty_fair_promoti
     embedded_before = len(embedder.embedded_texts)
     repeat_result = screen(app, embedder_factory, SCREENING_MOMENT + timedelta(hours=6))
     assert embedder_factory.build_count == 1 and len(embedder.embedded_texts) == embedded_before
-    assert "Promotion: 0 paper(s) queued" in repeat_result.report_lines[1]
+    assert "Promotion: 0 papers queued" in repeat_result.report_lines[1]
 
     # The next UTC day: 30 more from the remaining pool, still without embedding anything.
     screen(app, embedder_factory, SCREENING_MOMENT + timedelta(days=1))
@@ -463,17 +492,16 @@ def test_a_changed_profile_rescores_unpromoted_candidates_only(five_hundred_cand
         )
     }
 
-    topics_path = app.config.home_dir / "topics.toml"
     changed_question = "Which verified Dafny programs check robot team plans?"
-    topics_path.write_text(topics_path.read_text().replace(BETA_QUESTION, changed_question))
+    apply_test_topics(app.connection, TWO_TOPICS_WITH_SEEDS.replace(BETA_QUESTION, changed_question))
     embedder.vector_by_text[changed_question] = embedder.vector_by_text[BETA_QUESTION]
-    changed_app = AppContext.load(app.config.home_dir, model_client=app.model_client)
+    changed_app = AppContext.load(app.config.home_dir, model_backend=app.model_backend)
     embedded_before = len(embedder.embedded_texts)
     rescore_result = screen(changed_app, EmbedderFactory(embedder), SCREENING_MOMENT + timedelta(minutes=5))
 
     # Only the new question was embedded: candidate and seed vectors came from the cache.
     assert embedder.embedded_texts[embedded_before:] == [changed_question]
-    assert f"{CANDIDATE_COUNT - 30} topic score(s) computed now" in rescore_result.report_lines[0]
+    assert f"{count_noun(CANDIDATE_COUNT - 30, 'topic score')} computed now" in rescore_result.report_lines[0]
     assert {
         row["paper_id"]: row["scored_at"]
         for row in changed_app.connection.execute(
@@ -542,10 +570,21 @@ def test_release_class_uses_the_original_release_date_and_a_seven_day_window():
 
 
 def test_a_full_timestamp_counts_as_its_calendar_day():
-    # normalize_partial_date accepts "2026-11-17T18:59:38Z" as 2026-11-17; classification used to crash on it.
+    # normalize_partial_date accepts "2026-11-17T18:59:38Z" as 2026-11-17; classification must not fail on it.
     from_timestamp = dispatch_order_for_promoted_paper("2026-11-17T18:59:38Z", 0.6, SCREENING_MOMENT)
     assert from_timestamp == dispatch_order_for_promoted_paper("2026-11-17", 0.6, SCREENING_MOMENT)
     assert classify_release("2026-11-17T18:59:38Z", SCREENING_MOMENT) == ReleaseClass.NEW_RELEASE
+
+
+def rows_with_topic_keys(app, sql: str) -> list[dict]:
+    """Rows as dicts whose topic columns hold the topic KEY instead of the internal id, for readable assertions."""
+    topic_keys = load_topic_keys_by_id(app.connection)
+    rows = [dict(row) for row in app.connection.execute(sql)]
+    for row in rows:
+        for column in ("topic_id", "best_topic_id"):
+            if column in row:
+                row[column] = topic_keys.get(row[column], row[column])
+    return rows
 
 
 def rank_papers_for_topic(normalized_scores: dict[str, dict[str, float]], topic_id: str) -> list[str]:
@@ -556,8 +595,10 @@ def rank_papers_for_topic(normalized_scores: dict[str, dict[str, float]], topic_
 def test_all_four_job_types_are_claimed_in_class_order(tmp_path, monkeypatch):
     app = build_in_process_app(tmp_path / "home")
     clock_moment = [SCREENING_MOMENT]
-    monkeypatch.setattr("paperwatch.jobs.utc_now", lambda: clock_moment[0])
-    monkeypatch.setattr("paperwatch.jobs.utc_now_timestamp", lambda: clock_moment[0].strftime("%Y-%m-%dT%H:%M:%SZ"))
+    monkeypatch.setattr("paperwatch.storage.jobs.utc_now", lambda: clock_moment[0])
+    monkeypatch.setattr(
+        "paperwatch.storage.jobs.utc_now_timestamp", lambda: clock_moment[0].strftime("%Y-%m-%dT%H:%M:%SZ")
+    )
     past_window = (SCREENING_MOMENT - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     future_window = (SCREENING_MOMENT + timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
     queued_jobs = [  # (job key, kind, dispatch order), enqueued in this order, 5 s apart
@@ -606,7 +647,7 @@ def test_all_four_job_types_are_claimed_in_class_order(tmp_path, monkeypatch):
                 kind=kind,
                 paper_id=None,
                 input_version="v",
-                input_payload={},
+                input_payload=PLACEHOLDER_READING_PAYLOAD if kind == REVIEW_PAPER_JOB_KIND else {},
                 dispatch_order=dispatch_order,
                 max_attempts=3,
             )
@@ -653,7 +694,7 @@ def test_a_queued_job_moves_up_to_a_higher_class_but_never_down(tmp_path):
             kind=REVIEW_PAPER_JOB_KIND,
             paper_id=None,
             input_version="v",
-            input_payload={},
+            input_payload=PLACEHOLDER_READING_PAYLOAD,
             max_attempts=3,
             dispatch_order=dispatch_order_for_important_reference(2.0, 0.4),
         )
@@ -677,12 +718,12 @@ def test_draining_the_queue_then_idling_makes_no_further_model_requests(tmp_path
     assert app.connection.execute("SELECT COUNT(*) FROM jobs WHERE status = 'queued'").fetchone()[0] == 1
     while run_single_work_cycle(app, probe_paused_model_now=True).outcome != WorkCycleOutcome.NO_JOB_DUE:
         pass
-    model_requests_after_drain = len(app.model_client.received_requests)
+    model_requests_after_drain = len(app.model_backend.received_requests)
     assert model_requests_after_drain == 2  # reviewer + topic assessor for the one paper
     run_collect_command(app, argparse.Namespace(fixture_paths=[RECORDED_PAPER_FIXTURE]))  # nothing new to read
     for _idle_cycle in range(5):
         assert run_single_work_cycle(app, probe_paused_model_now=True).outcome == WorkCycleOutcome.NO_JOB_DUE
-    assert len(app.model_client.received_requests) == model_requests_after_drain
+    assert len(app.model_backend.received_requests) == model_requests_after_drain
     app.close()
 
 
@@ -737,18 +778,18 @@ def test_missing_embedding_model_fails_screening_visibly_and_keeps_candidates_wa
     assert collect_result.exit_code == 12
     assert "FAILED [screening]" in collect_result.stderr and "is missing" in collect_result.stderr
     assert "install_embedding_model.sh" in collect_result.stderr
-    assert "WAIT unscored" in collect_result.stdout
+    assert "WAITS unscored" in collect_result.stdout
     assert initialized_home.query("SELECT COUNT(*) FROM jobs")[0][0] == 0
     assert initialized_home.query("SELECT status FROM papers")[0]["status"] == "waiting_input"
-    assert "MISSING: run deploy/install_embedding_model.sh" in initialized_home.run_cli("status").stdout
+    assert "MISSING: run `paperwatch embedder install`" in initialized_home.run_cli("status", "--all").stdout
     doctor_result = initialized_home.run_cli("doctor")
     assert "FAIL  screening" in doctor_result.stdout and doctor_result.exit_code == 12
 
     initialized_home.use_hashing_test_embedder()
     recovered_result = initialized_home.run_cli("collect", "--fixture", str(RECORDED_PAPER_FIXTURE))
     assert recovered_result.exit_code == 0, recovered_result.stderr
-    assert "Promotion: 1 paper(s) queued for review now" in recovered_result.stdout
-    status_output = initialized_home.run_cli("status").stdout
+    assert "Promotion: 1 paper queued for review now" in recovered_result.stdout
+    status_output = initialized_home.run_cli("status", "--all").stdout
     # The fixture's release date is fixed, so its class depends on today's date: class 1 inside the window, else 2.
     assert re.search(
         r"Queue by class \(claimed in this order\): (1 new release|2 older paper) 1, oldest", status_output
@@ -794,7 +835,7 @@ def test_real_onnx_embedder_ranks_a_related_abstract_first(tmp_path):
             'embedding_model_dir = "models/bge-base-en-v1.5"': f'embedding_model_dir = "{REAL_MODEL_DIR}"'
         },
     )
-    embedder = load_text_embedder(app.config)
+    embedder = load_text_embedder(app.config.screening, app.config.embedding_model_dir)
     assert embedder.identity == PINNED_EMBEDDING_MODELS["bge-base-en-v1.5"].identity
     for number, abstract in enumerate(
         (
@@ -806,7 +847,15 @@ def test_real_onnx_embedder_ranks_a_related_abstract_first(tmp_path):
         )
     ):
         record_collected_paper(app.connection, candidate_record(number, abstract=abstract, first_published_date="2019"))
-    run_screening_and_promotion(app.connection, app.config, active_seed_paper_ids=frozenset(), moment=SCREENING_MOMENT)
+    run_screening_and_promotion(
+        app.connection,
+        app.load_active_topics(),
+        app.config.screening,
+        embedding_model_dir=app.config.embedding_model_dir,
+        max_attempts_per_job=app.config.worker.max_attempts_per_job,
+        active_seed_paper_ids=frozenset(),
+        moment=SCREENING_MOMENT,
+    )
     ranked = app.connection.execute(
         """SELECT edition.abstract FROM candidate_topic_scores AS score
            JOIN paper_editions AS edition USING (edition_id) ORDER BY score.unnormalized_score DESC"""
@@ -816,13 +865,13 @@ def test_real_onnx_embedder_ranks_a_related_abstract_first(tmp_path):
 
 
 # --------------------------------------------------------------------------------------------------------------------
-# Third pilot (2026-11-23): a raw-score floor, its calibration, and comparisons that no longer starve
+# A raw-score floor, its calibration, and comparisons that do not starve
 # --------------------------------------------------------------------------------------------------------------------
 
 
 def test_a_raw_score_floor_keeps_the_top_of_a_weak_pool_from_being_read():
     """The pool-normalized score ranks a paper among TODAY's candidates, so a day without a relevant paper still
-    filled every slot (third pilot: 9 new releases read, none reached the report). The raw floor stops that; a
+    filled every slot, though none of those papers would reach the report. The raw floor stops that; a
     near-cutoff pick still explores below it, so the floor can be recalibrated."""
     candidates = [
         PromotionCandidate("strong", {"t": 0.80}, {"t": 0.60}),
@@ -847,8 +896,8 @@ def test_a_raw_score_floor_keeps_the_top_of_a_weak_pool_from_being_read():
 
 
 def test_screening_calibration_recommends_the_highest_floor_that_loses_no_reported_paper():
-    rated_low = [ReviewedPaperScores("t", f"low{index}", 0.500 + 0.002 * index, 20) for index in range(30)]
-    reported = [ReviewedPaperScores("t", f"good{index}", 0.583 + 0.001 * index, 80) for index in range(6)]
+    rated_low = [ReviewedPaperScores("t", "t", f"low{index}", 0.500 + 0.002 * index, 20) for index in range(30)]
+    reported = [ReviewedPaperScores("t", "t", f"good{index}", 0.583 + 0.001 * index, 80) for index in range(6)]
     [calibration] = calibrate_screening_floor(rated_low + reported, minimum_reading_priority=65)
     assert calibration.recommended_floor == 0.57  # the lowest reported paper scored 0.583
     effect_by_floor = {effect.floor: effect for effect in calibration.floor_effects}
@@ -861,8 +910,10 @@ def test_screening_calibration_recommends_the_highest_floor_that_loses_no_report
 def test_a_comparison_that_waited_half_a_day_is_claimed_before_older_papers(tmp_path, monkeypatch):
     app = build_in_process_app(tmp_path / "home")
     clock_moment = [SCREENING_MOMENT]
-    monkeypatch.setattr("paperwatch.jobs.utc_now", lambda: clock_moment[0])
-    monkeypatch.setattr("paperwatch.jobs.utc_now_timestamp", lambda: clock_moment[0].strftime("%Y-%m-%dT%H:%M:%SZ"))
+    monkeypatch.setattr("paperwatch.storage.jobs.utc_now", lambda: clock_moment[0])
+    monkeypatch.setattr(
+        "paperwatch.storage.jobs.utc_now_timestamp", lambda: clock_moment[0].strftime("%Y-%m-%dT%H:%M:%SZ")
+    )
 
     def enqueue(job_key: str, kind: str, dispatch_order: JobDispatchOrder) -> None:
         with write_transaction(app.connection):
@@ -872,7 +923,7 @@ def test_a_comparison_that_waited_half_a_day_is_claimed_before_older_papers(tmp_
                 kind=kind,
                 paper_id=None,
                 input_version="v",
-                input_payload={},
+                input_payload=PLACEHOLDER_READING_PAYLOAD if kind == REVIEW_PAPER_JOB_KIND else {},
                 dispatch_order=dispatch_order,
                 max_attempts=3,
             )

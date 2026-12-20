@@ -8,20 +8,26 @@ An evidence review's note shows ("render the permanent note from validated field
     value dimension was omitted, the evidence cap for abstract-only reviews, matched seeds, compared reviews;
   * the reading coverage: sections read and not read, why the coverage is partial, table/equation recovery;
   * the cited passages themselves, from the saved review (not the cache), so the note can always be rebuilt.
-All paper and model text is escaped (rendering/markdown_safety.py). Reviews saved by earlier versions keep their older,
-simpler layout.
+All paper and model text is escaped (security/markdown_safety.py).
 """
 
 from __future__ import annotations
 
 import json
-import sqlite3
 from dataclasses import dataclass, field
 from typing import Any
 
-from paperwatch.reading.reading_priority import RUBRIC_DIMENSIONS, SCORE_SCALE_PRIORITY_0_TO_100
-from paperwatch.rendering.markdown_safety import build_trusted_source_url, escape_untrusted_inline_text
-from paperwatch.review_store import SCORE_SCALE_RATING_0_TO_4, EvidencePassage, TopicAssessment
+from paperwatch.core.plurals import count_noun
+from paperwatch.core.reading_priority import RUBRIC_DIMENSIONS
+from paperwatch.rendering.note_locations import paper_note_link_from_sibling_dir
+from paperwatch.rendering.sentence_ends import sentence_terminator
+from paperwatch.security.markdown_safety import (
+    build_trusted_source_url,
+    escape_untrusted_inline_text,
+    replace_unprintable_characters,
+)
+from paperwatch.storage.catalog import StoredPaper
+from paperwatch.storage.reviews import EvidencePassage, StoredReview, TopicAssessment
 
 MAXIMUM_RENDERED_PASSAGE_CHARACTERS = 700
 SCORE_MEANING_NOTE = (
@@ -39,8 +45,8 @@ class SelectedReview:
     """One completed review chosen for a report (or a note), with the trusted metadata needed to render it."""
 
     rank: int
-    paper_row: sqlite3.Row
-    review_row: sqlite3.Row
+    paper: StoredPaper
+    review: StoredReview
     review_content: dict[str, Any]
     paper_aliases: list[tuple[str, str]]
     topic_assessments: list[TopicAssessment]  # newest per topic, stored apart from the reading
@@ -58,17 +64,12 @@ class SelectedReview:
 
     @property
     def reading_record(self) -> dict[str, Any]:
-        reading_record: dict[str, Any] = json.loads(self.review_row["reading_record_json"] or "{}")
+        reading_record: dict[str, Any] = json.loads(self.review.reading_record_json or "{}")
         return reading_record
 
     @property
-    def is_evidence_review(self) -> bool:
-        """An evidence review (statements with passage ids), as opposed to the legacy abstract-only layout."""
-        return isinstance(self.review_content.get("method"), dict)
-
-    @property
     def note_relative_path_from_daily_dir(self) -> str:
-        return f"../papers/{self.paper_row['paper_id']}/{self.review_row['review_id']}.md"
+        return paper_note_link_from_sibling_dir(str(self.paper.paper_id), self.review.review_id)
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -76,22 +77,26 @@ class SelectedReview:
 # --------------------------------------------------------------------------------------------------------------------
 
 
-def render_paper_note(selected_review: SelectedReview) -> str:
-    if not selected_review.is_evidence_review:
-        return _render_legacy_paper_note(selected_review)
+def render_banner_lines(banner: str) -> list[str]:
+    """The `[display] banner` as a quoted line under a document's title (nothing when there is no banner)."""
+    return [f"> **{escape_untrusted_inline_text(banner)}**", ""] if banner else []
+
+
+def render_paper_note(selected_review: SelectedReview, *, banner: str = "") -> str:
     paper_row, review_row, content = (
-        selected_review.paper_row,
-        selected_review.review_row,
+        selected_review.paper,
+        selected_review.review,
         selected_review.review_content,
     )
     reading_record = selected_review.reading_record
     best_assessment = selected_review.best_topic_assessment
     note_lines = [
-        f"# {escape_untrusted_inline_text(paper_row['title'])}",
+        f"# {escape_untrusted_inline_text(paper_row.title)}",
         "",
+        *render_banner_lines(banner),
         *_render_metadata_lines(selected_review),
-        f"- Reading priority: {_describe_best_score(best_assessment)} · coverage **{review_row['coverage']}**"
-        + (" (partially read)" if review_row["coverage"] == "partial_text" else ""),
+        f"- Reading priority: {_describe_best_score(best_assessment)} · coverage **{review_row.coverage}**"
+        + (" (partially read)" if review_row.coverage == "partial_text" else ""),
         "",
         f"> {SCORE_MEANING_NOTE}",
         "",
@@ -139,7 +144,7 @@ def render_paper_note(selected_review: SelectedReview) -> str:
     note_lines += ["", "## Scores by topic", ""]
     note_lines += _render_topic_scores(selected_review)
     note_lines += ["", "## Reading coverage", ""]
-    note_lines += _render_reading_coverage(reading_record, review_row["coverage"])
+    note_lines += _render_reading_coverage(reading_record, review_row.coverage)
     note_lines += ["", "## Evidence passages", "", f"> {ATTRIBUTION_NOTE}", ""]
     note_lines += [
         f"- `{passage.passage_id}` ({escape_untrusted_inline_text(passage.location_label)}): "
@@ -150,22 +155,22 @@ def render_paper_note(selected_review: SelectedReview) -> str:
 
 
 def _render_metadata_lines(selected_review: SelectedReview) -> list[str]:
-    paper_row, review_row = selected_review.paper_row, selected_review.review_row
+    paper_row, review_row = selected_review.paper, selected_review.review
     return [
-        f"- Authors: {escape_untrusted_inline_text(', '.join(json.loads(paper_row['authors_json']))) or 'unknown'}",
+        f"- Authors: {escape_untrusted_inline_text(', '.join(json.loads(paper_row.authors_json))) or 'unknown'}",
         (
-            f"- First published: {escape_untrusted_inline_text(paper_row['first_published_date']) or 'unknown'}"
-            f" · source version: {escape_untrusted_inline_text(paper_row['source_version']) or 'unknown'}"
+            f"- First published: {escape_untrusted_inline_text(paper_row.first_published_date) or 'unknown'}"
+            f" · source version: {escape_untrusted_inline_text(paper_row.source_version) or 'unknown'}"
         ),
         f"- Source: {_render_source_links(selected_review.paper_aliases)}",
         (
-            f"- Paper id: `{paper_row['paper_id']}` · review id: `{review_row['review_id']}` · edition id: "
-            f"`{review_row['edition_id']}`"
+            f"- Paper id: `{paper_row.paper_id}` · review id: `{review_row.review_id}` · edition id: "
+            f"`{review_row.edition_id}`"
         ),
         (
-            f"- Reviewed {review_row['completed_at']} · model "
-            f"{escape_untrusted_inline_text(review_row['model_identity'])} · build "
-            f"{escape_untrusted_inline_text(review_row['server_build'])} · prompt {review_row['prompt_version']}"
+            f"- Reviewed {review_row.completed_at} · model "
+            f"{escape_untrusted_inline_text(review_row.model_identity)} · build "
+            f"{escape_untrusted_inline_text(review_row.backend_build)} · prompt {review_row.prompt_version}"
         ),
     ]
 
@@ -184,7 +189,7 @@ def _render_finding(finding: dict[str, Any], selected_review: SelectedReview) ->
     number_passage_ids = [str(passage_id) for passage_id in finding.get("number_passage_ids", [])]
     return (
         f"- {escape_untrusted_inline_text(finding['claim'])}"
-        + (f" *Conditions:* {conditions}." if conditions else "")
+        + (f" *Conditions:* {conditions}{sentence_terminator(str(finding['conditions']))}" if conditions else "")
         + f"{_render_pointers([finding['passage_id']], selected_review)}"
         + (f" · numbers from{_render_pointers(number_passage_ids, selected_review)}" if number_passage_ids else "")
         + f" Quote: “{escape_untrusted_inline_text(finding['excerpt'])}”"
@@ -212,12 +217,9 @@ def _render_topic_scores(selected_review: SelectedReview) -> list[str]:
         return ["- No topic assessments (no research topic with a question, terms, or seeds is configured)."]
     score_lines: list[str] = []
     for topic_assessment in selected_review.topic_assessments:
-        topic_label = escape_untrusted_inline_text(topic_assessment.topic_id)
+        topic_label = escape_untrusted_inline_text(topic_assessment.topic_key)
         score_lines += [f"### {topic_label}: {_format_topic_score(topic_assessment)}", ""]
         record = topic_assessment.assessment_record
-        if topic_assessment.score_scale != SCORE_SCALE_PRIORITY_0_TO_100:
-            score_lines += [escape_untrusted_inline_text(topic_assessment.rationale), ""]
-            continue
         scoring = record.get("scoring", {})
         applied_ratings = scoring.get("applied_ratings", {})
         score_lines += ["| Dimension | Weight | Rating | Explanation |", "| --- | ---: | ---: | --- |"]
@@ -261,7 +263,7 @@ def _render_reading_coverage(reading_record: dict[str, Any], coverage: str) -> l
     coverage_lines = [
         (
             f"- Text read: {reading_record.get('text_kind', 'abstract')} · coverage {coverage} · "
-            f"{reading_record.get('passage_count', 0)} passage(s)"
+            f"{count_noun(reading_record.get('passage_count', 0), 'passage')}"
         )
     ]
     sections_read = reading_record.get("sections_read", [])
@@ -307,7 +309,7 @@ def _render_reading_coverage(reading_record: dict[str, Any], coverage: str) -> l
 def _describe_best_score(best_assessment: TopicAssessment | None) -> str:
     if best_assessment is None:
         return "not rated"
-    return f"**{_format_topic_score(best_assessment)}** for {escape_untrusted_inline_text(best_assessment.topic_id)}"
+    return f"**{_format_topic_score(best_assessment)}** for {escape_untrusted_inline_text(best_assessment.topic_key)}"
 
 
 def _passages_in_id_order(evidence_passages: dict[str, EvidencePassage]) -> list[EvidencePassage]:
@@ -326,69 +328,20 @@ def _shorten(text: str) -> str:
     )
 
 
-def _render_legacy_paper_note(selected_review: SelectedReview) -> str:
-    """Notes of reviews saved by the earlier abstract-only reviewer (legacy layout)."""
-    review_content = selected_review.review_content
-    note_lines = [
-        f"# {escape_untrusted_inline_text(selected_review.paper_row['title'])}",
-        "",
-        *_render_metadata_lines(selected_review),
-        f"- Coverage: {selected_review.review_row['coverage']}",
-        "",
-        "## Summary",
-        "",
-        escape_untrusted_inline_text(review_content.get("one_sentence_summary", "")),
-        "",
-        "## Research question",
-        "",
-        escape_untrusted_inline_text(str(review_content.get("research_question", ""))),
-        "",
-        "## Method",
-        "",
-        escape_untrusted_inline_text(str(review_content.get("method", ""))),
-        "",
-        "## Authors' main claims",
-        "",
-        *_render_bullet_list(review_content.get("authors_main_claims", [])),
-        "",
-        "## Stated limitations",
-        "",
-        *_render_bullet_list(review_content.get("stated_limitations", [])),
-        "",
-        "## Relevance to research topics",
-        "",
-    ]
-    note_lines += [
-        f"- **{escape_untrusted_inline_text(assessment.topic_id)}**: {_format_topic_score(assessment)}. "
-        f"{escape_untrusted_inline_text(assessment.rationale)}"
-        for assessment in selected_review.topic_assessments
-    ] or ["- No topic assessments."]
-    if review_content.get("insufficient_evidence"):
-        note_lines += ["", "> The reviewer marked this record as having insufficient evidence."]
-    return "\n".join(note_lines) + "\n"
-
-
 # --------------------------------------------------------------------------------------------------------------------
-# Shared helpers (also used by the daily report, rendering/daily_report.py, and the comparison notes)
+# Shared helpers (also used by the daily report, pipeline/reporting/daily_report_rendering.py, and the comparison notes)
 # --------------------------------------------------------------------------------------------------------------------
 
 
 def _format_topic_score(topic_assessment: TopicAssessment) -> str:
-    if topic_assessment.score_scale == SCORE_SCALE_PRIORITY_0_TO_100:
-        return f"{topic_assessment.topic_score}/100"
-    if topic_assessment.score_scale == SCORE_SCALE_RATING_0_TO_4:
-        return f"{topic_assessment.topic_score}/4"
-    return f"{topic_assessment.topic_score} ({topic_assessment.score_scale})"
+    return f"{topic_assessment.topic_score}/100"
 
 
 def render_code_span(identifier_text: str) -> str:
     """An id in a Markdown code span. Inside a code span backslash escapes are shown literally, so instead of
-    escaping, the one character that could end the span (a backtick) and line breaks are removed."""
-    return "`" + " ".join(identifier_text.replace("`", "'").split()) + "`"
-
-
-def _render_bullet_list(untrusted_items: list[str]) -> list[str]:
-    return [f"- {escape_untrusted_inline_text(item)}" for item in untrusted_items] or ["- None stated."]
+    escaping, the one character that could end the span (a backtick), line breaks, and characters that are not
+    printable (controls, bidirectional and zero-width format characters) are replaced."""
+    return "`" + " ".join(replace_unprintable_characters(identifier_text).replace("`", "'").split()) + "`"
 
 
 def _render_source_links(paper_aliases: list[tuple[str, str]]) -> str:

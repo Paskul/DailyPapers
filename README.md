@@ -1,311 +1,793 @@
 # DailyPapers (`paperwatch`)
-# This is a total WIP and completely vibe coded. This is traditionally for my own use. I do not take any responsibility for anything bad happening in a world where you use this.
 
 [![CI](https://github.com/Paskul/DailyPapers/actions/workflows/ci.yml/badge.svg)](https://github.com/Paskul/DailyPapers/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/Paskul/DailyPapers/actions/workflows/codeql.yml/badge.svg)](https://github.com/Paskul/DailyPapers/actions/workflows/codeql.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Python 3.12 | 3.13 | 3.14](https://img.shields.io/badge/python-3.12%20%7C%203.13%20%7C%203.14-blue.svg)
 
-**A private, local research assistant that answers one question every morning: _which papers are worth my time
-today, and why?_**
+paperwatch finds new and older research papers for questions you care about, every day. It ranks every candidate
+on your own computer, has a language model read the best ones and check every claim against the paper's text, and
+writes one Markdown report per day plus a note per paper. A web dashboard shows what it is doing and what it found.
 
-`paperwatch` watches arXiv and OpenAlex for papers related to your research questions, screens them on your CPU,
-has a **local LLM** (any model served by [llama.cpp](https://github.com/ggml-org/llama.cpp)) read the promising ones
-closely, and publishes **one Markdown report per day**. Every claim in a review or report is backed by a quoted,
-checkable passage from the paper.
+![The dashboard's overview, showing the offline demo's invented papers](docs/images/dashboard-overview.jpg)
 
-Nothing is sent to a hosted AI service. Your research questions never leave your machine, and the model never gets
-tools, network access, or the ability to influence which requests are made.
+paperwatch is early software. Read [Status](#status) before you rely on it.
 
-## Features
+## Contents
 
-- **Topics defined your way**: by a private research question, by public search terms, by a set of seed papers from
-  your Zotero library or a CSL JSON export, or any combination. Several topics can be active at once.
-- **Current and older work**: daily arXiv feeds and recent OpenAlex results, plus a bounded historical search that
-  leans toward recent work but still surfaces older influential papers. The arXiv feeds share a capped part of the
-  daily candidate budget fairly across categories, so one broad category (e.g. cs.AI) cannot crowd out the others or
-  the keyword searches.
-- **Cheap screening first**: a pinned sentence-embedding model (BAAI/bge-base-en-v1.5 on ONNX Runtime) ranks every
-  candidate on the CPU, and only the day's best (30 by default, shared fairly across topics) go to the LLM.
-- **Evidence-backed reading**: the model reads the full text in bounded sections, and every finding must quote the
-  passage it comes from. Invented numbers, unknown passages, and unsupported claims are rejected. When only a few
-  items of an answer fail, the host fixes the citation instead of discarding the whole answer: a quote cited from
-  the wrong passage moves to the one passage that holds it, and a number gets the passage that states it (a results
-  table next to the quoted sentence, say), but only when that passage can be singled out without guessing. Items
-  that still fail are dropped. The text is never changed, and whatever is kept passes every check.
-- **A transparent score**: each paper gets a 0-100 reading priority per topic, computed by code from the model's
-  explained ratings (fit to the question, fit of method, strength of evidence, value relative to papers you already
-  have).
-- **Follows the trail**: important references of relevant papers are read too, and papers that address the same
-  question are compared side by side.
-- **Notes you keep**: each review becomes a Markdown note, and the daily report links to them with relative links,
-  so the output folder works as (or inside) an Obsidian vault.
-- **Built to run unattended**: crash-safe job queue, resumable collection, model outages handled by pausing (never by
-  falling back to a hosted model), and a fallback report if the writer cannot finish in time. Stopping the worker
-  (Ctrl+C, SIGTERM) aborts a running model call at once and puts its job back in the queue without using an attempt.
-  Reports and notes are readable by the operator through the shared `paperwatch-state` group.
+- [Quick start](#quick-start): try it in a minute, then set up your own topics
+- [How it works](#how-it-works)
+- [Topics](#topics)
+- [Choosing a model](#choosing-a-model): local, hosted, or one per role
+- [Full text](#full-text): the PDF extractor
+- [Running every day](#running-every-day)
+- [The dashboard](#the-dashboard), over Tailscale or an SSH tunnel
+- [Security and privacy](#security-and-privacy): what leaves your machine, and when
+- [Commands](#commands)
+- [Configuration](#configuration), section by section
+- [Troubleshooting](#troubleshooting)
+- [Setup script and the hardened Linux deployment](#setup-script-and-the-hardened-linux-deployment) (optional)
+- [Containers](#containers) (untested)
+- [Status](#status): what was tested, and what was not
+- [Project layout](#project-layout), [development](#development), [licence](#licence)
+
+Further documents: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (how the code is put together),
+[docs/RANKING.md](docs/RANKING.md) (how papers are ranked, with measurements),
+[docs/PERFORMANCE.md](docs/PERFORMANCE.md) (time and cost of a day), [docs/DASHBOARD_API.md](docs/DASHBOARD_API.md)
+(the dashboard's JSON API), [docs/UPGRADING.md](docs/UPGRADING.md) (moving from an earlier layout),
+[SECURITY.md](SECURITY.md), [CONTRIBUTING.md](CONTRIBUTING.md), [CHANGELOG.md](CHANGELOG.md).
+
+## Quick start
+
+You need Linux or macOS and Python 3.12, 3.13 or 3.14. Windows is not supported (the code uses POSIX file locks).
+The prebuilt packages paperwatch depends on exist for Linux on x86-64 or arm64 (glibc 2.28 or newer) and for macOS 14
+or newer on Apple silicon.
+
+### 1. Install from a clone
+
+paperwatch is installed from its repository; it is not published on a package index.
+
+```bash
+git clone https://github.com/Paskul/DailyPapers.git
+cd DailyPapers
+uv sync                       # with uv (https://docs.astral.sh/uv/): the exact versions in uv.lock
+source .venv/bin/activate
+```
+
+Without uv, use a virtual environment and pip (this resolves the newest allowed versions instead of the locked
+ones):
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e .
+```
+
+### 2. Try it in a minute
+
+```bash
+paperwatch demo
+```
+
+The demo needs no settings, no model server, no download and no network. It makes a temporary home, loads 72
+invented papers for three invented topics, ranks them, lets an offline stand-in model "read" the best 30 (its
+answers are sentences copied from each abstract), writes a report, and serves the dashboard on
+`http://127.0.0.1:8765/` until you press Ctrl+C. Then it deletes the home. A shortened run:
+
+```text
+[1/4] Loading 72 example papers and 3 topics ...
+[2/4] Collecting: screening every paper against each topic and queueing the best for reading ...
+      Promotion: 30 papers queued for review now (3 as new releases, 26 by topic share, 1 by spare slot, ...)
+[3/4] Reading: the stand-in model works through 33 queued reading jobs ...
+[4/4] Reporting: writing today's report ...
+
+Done in 0.3 s. What it wrote:
+  report  .../output/daily/2026-12-20.md  (15 papers)
+  notes   .../output/papers  (30 notes, one per paper read)
+```
+
+`paperwatch demo --keep --no-dashboard` keeps the files so you can read them. The demo ranks with a word-hashing
+stand-in instead of the real embedding model, so its ranking figures understate the tool; it does not show a real
+model, the paper providers, full-text reading or the daily schedule.
+
+### 3. Your own home and topics
+
+A **home** is one directory that holds everything: the settings (`config.toml`), the database (`state/`), the
+reports and notes (`output/`) and the screening model (`models/`).
+
+```bash
+paperwatch --home ~/paperwatch init        # creates the home, readable by you only
+export PAPERWATCH_HOME=~/paperwatch        # so later commands need no --home
+
+paperwatch topic add team-safety \
+    --question "Can a runtime monitor reject a joint robot plan before it blocks a human exit?" \
+    --phrase "multi-robot runtime assurance" --phrase "runtime verification mobile robots" \
+    --category cs.RO --category cs.MA
+```
+
+A **topic** is one research interest. Its **question** is private: it is never sent to a paper provider. Its
+**phrases** and **arXiv categories** are public: the collector sends them to arXiv, OpenAlex and Semantic Scholar.
+See [Topics](#topics).
+
+### 4. The screening model and a language model
+
+```bash
+paperwatch embedder install    # downloads the pinned embedding model once: about 436 MB, hash-checked
+```
+
+paperwatch ranks every candidate with this small embedding model on your CPU. On a first run, embedding about 1,400
+abstracts takes about 3.5 minutes on 8 cores; each paper is embedded once and the result is kept.
+
+Reading needs a language model. The default is a local [llama.cpp](https://github.com/ggml-org/llama.cpp) server
+on this machine, with a model that supports JSON-schema output and has 81,920 tokens of context per slot:
+
+```bash
+llama-server -m <your-model>.gguf --alias qwen-local --host 127.0.0.1 --port 8080 \
+    --ctx-size 81920 --parallel 1 --offline
+```
+
+`--parallel 1` matters: llama.cpp splits `--ctx-size` between its slots, and paperwatch checks the context of one
+slot against `[model] context_window_tokens` (81920 by default). Run the server without `--tools`, `--agent`,
+`--mcp-servers-*`, `--ui-mcp-proxy`, `-hf` or `--model-url`; `doctor` fails if the server offers the model tools.
+A hosted model is the other choice ([Choosing a model](#choosing-a-model)).
+
+### 5. Check, then run once
+
+```bash
+paperwatch doctor          # PASS / WARN / FAIL for every part, with a hint under each failure
+paperwatch run --once      # collect, rate abstracts, read the best papers, publish today's report
+```
+
+`run --once` collects, reads every job that is due, and publishes today's report with everything it has read (its
+cutoff is the moment it publishes). The terminal shows each step as it happens; the full output of each command is in
+`<home>/state/logs/<command>.log`. It ends with a summary. Shortened, for a home without the PDF extractor (the
+lines have their real form; the times and numbers are an illustration, yours will differ):
+
+```text
+paperwatch run --once: /home/you/paperwatch; full logs in /home/you/paperwatch/state/logs
+09:12:03 Collecting papers
+09:12:41   OpenAlex recent (battery cycle life prediction): 1 page, 100 records, 96 new ...
+09:15:10   Screening: 512 of 2,480 papers embedded (about 3 min left at the rate so far)
+09:17:20   Abstract triage: 128 papers on the short lists, 0 rated, 128 waiting for a rating
+09:17:25 Rating abstracts
+09:24:30 Promoting from the ratings
+09:25:02 Reading: 30 jobs due now (more may follow from them)
+09:26:47   reading: review saved for paper p_57f496b17f27fec6 (abstract_only, 1 reading section, best reading priority 65/100)
+09:32:10 Publishing today's report
+Done in 20 min. 2,480 papers found, 128 abstracts rated, 30 read (30 from the abstract only: the PDF extractor is not set up), 5 comparisons, 0 failed.
+Report: /home/you/paperwatch/output/daily/2026-12-19.md (3 papers; 27 more read, listed under "Also read")
+Needs attention:
+  - the PDF extractor is not set up, so papers are read from their abstracts: `paperwatch --home /home/you/paperwatch status collection` says how to set it up
+Next: `paperwatch --home /home/you/paperwatch run --dashboard` keeps this running every day, with the dashboard;
+      `paperwatch --home /home/you/paperwatch status` shows where everything stands; logs are in /home/you/paperwatch/state/logs
+```
+
+The "Abstract triage" line is cut in the terminal; in `collect.log` it goes on to say how many slots the collect kept
+open for the ratings it has just asked for. That is why the first collect promotes nothing for a topic whose new
+papers still wait for a rating: the pass after the ratings, "Promoting from the ratings" (`collect --skip-searches`),
+fills the slots from all ratings, best first, so the best papers found today are read today.
+
+If today's report was already published, it is not changed: the run says how many finished readings wait for the
+next report and where to read them now (the paper notes in `<home>/output/papers/` and the dashboard).
+
+How long a first run takes depends mostly on the model. With a local model, one full-text reading took a median of
+28 model-minutes on a 27-billion-parameter model with two workstation GPUs ([docs/PERFORMANCE.md](docs/PERFORMANCE.md)).
+
+### 6. Optional, and worth it
+
+- **A free OpenAlex key.** Without a key, every client behind the same public address shares $0.10 of OpenAlex use
+  per day, and only the first page of a recent search is served. A free key gives you your own $1 per day and paging:
+  ten times the room. Request it yourself at openalex.org (paperwatch never does), then put it in the collector
+  credentials file, `<home>/credentials/collector.toml` (mode 0600; start from
+  [settings/collector_credentials.example.toml](settings/collector_credentials.example.toml)). Without a key the
+  historical search advances slowly by design (a few pages per topic per run); older core literature then arrives
+  mainly through the [core references](#how-it-works) and the references of papers that were read.
+- **Full text.** Without a container runtime, papers are read from their abstracts only. See [Full text](#full-text).
+- **The dashboard and the daily schedule.** `paperwatch run --dashboard` keeps everything running. See
+  [Running every day](#running-every-day).
+
+There is also a setup script that does all of the above from one settings file, and can install a hardened Linux
+deployment: see [Setup script](#setup-script-and-the-hardened-linux-deployment).
 
 ## How it works
 
 ```text
- arXiv / OpenAlex / Zotero          your CPU                   local llama.cpp server         output/
- ─────────────────────────   ─────────────────────────   ─────────────────────────────   ─────────────────
-  collect ──► catalog ──────► screen & promote ─────────► read · score · compare ─────► papers/<id>/*.md
-  (fixed, rate-limited        (embeddings, fair           (evidence checked by code)      comparisons/*.md
-   requests only)              daily slots per topic)                                    daily/<date>.md
+ arXiv, OpenAlex,                    your CPU                     a language model                output/
+ Semantic Scholar, Zotero
+ ──────────────────────    ─────────────────────────────   ──────────────────────────────   ──────────────────────
+ collect ──► catalog ────► rank (embeddings, 7 signals) ──► rate abstracts (triage) ──┐      papers/<id>/*.md
+ (fixed requests,          shortlist per topic              read · check · score ◄────┘ ──► comparisons/*.md
+  spaced and budgeted)                                      compare · write the report  ──► daily/<date>.md
 ```
 
-1. **`collect`** syncs your seed papers, polls arXiv feeds, searches OpenAlex, and catalogs everything it finds. Each
-   work is stored once, however many routes report it, and its versions are kept apart. Full text is fetched for
-   the papers chosen for reading and extracted inside a network-less container.
-2. **Screening** (part of `collect`) scores every new candidate against every topic and promotes the day's best to
-   the reading queue.
-3. **`work`** runs the queue: it reads each paper, validates every citation, scores it for every topic, writes its
-   note, picks references worth following, and compares related reviews. When the queue is empty it makes no model
-   calls.
-4. **`report`** freezes the reviews completed before the daily cutoff (07:00 by default), has the model write an
-   overview whose every claim is checked against the cited passages, and publishes `output/daily/<date>.md`.
-   Rerunning it produces the same file.
+1. **Collect** (`paperwatch collect`) asks the paper providers for candidates: each topic's arXiv categories, keyword
+   searches for its approved phrases (recent and, with a bounded budget, older work), papers that cite or are related
+   to papers the topic already values, recommendations, and the **core references**: the works that several of a
+   topic's best candidates cite, which are mostly the older papers a field builds on. Every paper is stored once,
+   however many routes report it.
+2. **Rank.** Every candidate gets a score for every active topic, on your CPU: similarity to the question and to the
+   topic's example papers, word overlap, your feedback, how it was found, and citations, fused into one number
+   ([docs/RANKING.md](docs/RANKING.md)).
+3. **Triage.** The model rates the abstracts of each topic's short list from 0 to 4 against the question. Only
+   papers rated 2 or higher get a reading slot, the best ratings first. This step is called **promotion**: a promoted
+   paper is queued for a full reading. Slots that no well-rated paper fills stay empty. With abstract triage on,
+   `paperwatch run` and `run --once` start the collect that searches as `collect --await-ratings`. A topic whose newly
+   found papers still wait for a rating keeps its reading slots open, and the follow-up `collect --skip-searches`
+   fills them from all ratings, best rated first, so the day's best papers are read the same day. The follow-up runs
+   as soon as the ratings arrive, at the latest 60 minutes after the collect started.
+4. **Read.** The worker (`paperwatch work`) reads each promoted paper (its full text when the extractor can read it,
+   else its abstract) in bounded sections, and writes a review in which every claim quotes the passage it comes from.
+   Code checks every quotation and every number against the paper's text and rejects what it cannot find. It scores
+   the paper 0 to 100 for each topic, follows important references and compares papers on the same question. A
+   comparison is queued only for a review whose best topic score reaches `[report] minimum_reading_priority`, so the
+   daily comparison limit goes to papers the report shows; its partner is the closest comparable review and need not
+   reach the threshold.
+5. **Report** (`paperwatch report`) freezes the reviews finished before the daily cutoff (07:00 by default), has the
+   model write an overview whose every claim is checked against the cited passages, and publishes
+   `output/daily/<date>.md`. A published report never changes. After the ranked papers, the report lists under "Also
+   read" every other paper read since the previous report: its reading priority, a link to its reading note, its
+   topic and its paper id, and why it was not ranked when the reason is not simply a score below
+   `report.minimum_reading_priority` (at most 30 lines; a last line counts the rest). If one deserved better,
+   `paperwatch feedback <paper id> relevant` tells the ranker.
 
-All state lives in one SQLite database (`state/`). Generated notes and reports go to `output/`.
+A **role** is one kind of model task: `abstract_triage`, `section_reader`, `reviewer`, `topic_assessor`,
+`research` (references to follow), `comparison`, `writer` (the report), `phrase_suggester` and `healthcheck`. Each
+role can run on its own model. The model never gets tools: it receives plain text and answers in a fixed JSON form
+that code checks.
 
-## Requirements
+All state lives in one SQLite database in `state/`. Notes and reports are plain Markdown with relative links, so
+`output/` works as, or inside, an Obsidian vault.
 
-- Linux and Python 3.12+, with [uv](https://docs.astral.sh/uv/)
-- A [llama.cpp](https://github.com/ggml-org/llama.cpp) `llama-server` on `127.0.0.1` serving a model that supports
-  JSON-schema-constrained output and a context of at least 80k tokens per slot (`model.required_context_tokens`; the
-  daily report's writer reads 15 reviews at once). A reasoning model such as Qwen works well.
-- About 450 MB of disk for the screening model
-- Optional: **Podman** for PDF text extraction (without it, papers are reviewed from their abstracts)
-- Optional: a **Zotero** API key (read-only) for seed collections, and a free **OpenAlex** API key for full search
-  paging (without one, only the first page of each search is used)
-- Optional, for a hardened deployment: systemd, nftables, and sudo access
+## Topics
 
-How fast is it? On a 27B model with two workstation GPUs, one full-text reading took a median of 28 model-minutes;
-[docs/PERFORMANCE.md](docs/PERFORMANCE.md) has the measurements, the llama-server settings that matter, and how to
-measure your own setup (`paperwatch capacity`).
-
-## Quick start
-
-Everything is set up from **one settings file**, `settings/paperwatch.toml`, by **one script**, `./setup.sh`:
-
-```bash
-git clone https://github.com/Paskul/DailyPapers.git && cd DailyPapers
-
-./setup.sh                       # 1. first run: creates settings/paperwatch.toml from the example, then stops
-$EDITOR settings/paperwatch.toml # 2. set [setup] home and mode, and describe your [[topics]]
-./setup.sh                       # 3. installs everything the file describes, then checks it with `doctor`
-```
-
-`./setup.sh` is safe to re-run after any change. `./setup.sh --check` validates the file and changes nothing;
-`./setup.sh --settings-only` re-applies only the settings (the quick path after editing topics).
-
-The `[setup]` table at the top of the file decides how paperwatch is installed:
-
-```toml
-[setup]
-home = "/srv/paperwatch"          # database, notes, reports, models
-mode = "hardened"                 # "hardened": /opt install, service accounts, firewall, sandboxed services (sudo)
-                                  # "local": everything runs as you from this repository, no sudo
-credentials_file = "collector_credentials.toml"   # API keys stay in their own private file (mode 0600)
-install_embedding_model = true    # the pinned screening model (about 450 MB, hash-checked)
-build_extractor_image = true      # the sandboxed PDF extractor (Podman); its id is filled in automatically
-daily_schedule = false            # true: collect, work, and report every day by themselves (systemd timers)
-monitor_service = false           # true: keep the monitor page running (see "Monitor" below)
-monitor_port = 8765
-monitor_listen_address = "127.0.0.1"
-```
-
-Every other table is the configuration (daily limits, report time and timezone, model roles, budgets), each option
-with its default and an explanation, followed by your `[[topics]]`. The model server is the one thing setup does
-not start; run it yourself:
-
-```bash
-llama-server -m <your-model>.gguf --alias qwen-local --host 127.0.0.1 --port 8080 -c 32768 --offline
-```
-
-If your server uses another address or model name, change `[model] base_url` and `model_alias`. Run `llama-server`
-without `--tools`, `--agent`, `--mcp-servers-*`, `--ui-mcp-proxy`, `-hf`, or `--model-url`; `doctor` fails if the
-server exposes tools.
-
-Without the daily schedule, run the cycle by hand (`<paperwatch>` is `/opt/paperwatch/venv/bin/paperwatch` in
-hardened mode, `.venv/bin/paperwatch` in local mode; setup prints the exact commands):
-
-```bash
-<paperwatch> --home <home> collect
-<paperwatch> --home <home> work            # runs until stopped (Ctrl+C); use --once for one job
-<paperwatch> --home <home> report --early  # publish today's report now instead of at the cutoff
-```
-
-The report appears in `<home>/output/daily/`.
-
-## Configuring topics
-
-Each research interest is one `[[topics]]` block in `settings/paperwatch.toml`:
+Topics live in the database. You change them with `paperwatch topic` (or from the dashboard), or write many at
+once in a topics file and apply it.
 
 ```toml
 [[topics]]
 id = "team-safety"
-question = "Can a runtime monitor reject a joint robot plan before it blocks a human exit?"  # private, optional
-public_queries = ["multi-robot runtime assurance"]   # may be sent to arXiv / OpenAlex
+question = "Can a runtime monitor reject a joint robot plan before it blocks a human exit?"   # private
+public_queries = ["multi-robot runtime assurance", "runtime verification mobile robots"]       # sent to providers
 arxiv_categories = ["cs.RO", "cs.MA"]                # categories to watch
-zotero_collections = ["ABCD2345"]                    # seed papers from Zotero (key in the credentials file)
-csl_json_files = ["seeds/team-safety.json"]          # seed papers from a CSL JSON export, kept in settings/seeds/
+zotero_collections = []                              # seed papers from Zotero (key in the credentials file)
+csl_json_files = []                                  # seed papers from a CSL JSON export
+example_papers = ["arxiv:2401.01234"]                # private example papers
+priority = 1.0                                       # relative share of reading slots and search budget
+expires_on = "2027-03-31"                            # the topic pauses itself after this date
 ```
 
-- The **question** is only ever shown to the local model. Only `public_queries` and `arxiv_categories` are sent to
-  paper providers.
-- A topic needs keywords (a question or public queries), seeds, or both. A seeds-only topic watches its categories
-  and ranks what it finds against your seed papers.
-- Seed papers are never recommended back to you; they serve as reference points for "is this new to me?".
-- To use a PDF you already have, drop it into `<home>/local_sources/` named after its arXiv id or DOI
+```bash
+paperwatch topic apply topics.toml      # add new topics, revise changed ones (--prune archives the ones left out)
+paperwatch topic export topics.toml     # write the current topics (mode 0600: it holds your questions)
+paperwatch topic list                   # status, revision, priority, phrases
+```
+
+- The **question** is shown only to your models: the local one, and a hosted one if you route a role to it. It is
+  never sent to a paper provider.
+- **Phrases** and **categories** of active topics are sent to providers. A phrase you add is approved at once. The
+  model may *propose* phrases from good readings; a proposed phrase is sent nowhere until you approve it
+  (`paperwatch topic phrase approve KEY PHRASE`).
+- A **seed** is a paper that defines what a topic is about: an item of a Zotero collection or CSL JSON file, or an
+  example paper. Seeds are reference points for ranking ("is this close to what I already value?") and are never
+  recommended back to you. A topic needs a question, phrases, seeds, or a combination.
+- With `[collector] allow_lookup_by_seed_identifier = false` (the default), no request to a provider is built from a
+  paper you named or rated, even when a public search also found it. See [SECURITY.md](SECURITY.md), "What providers
+  learn".
+- `paperwatch topic edit` adds a revision; `topic replace` archives a topic and starts a new one without its scores.
+  When a topic's question or seeds change, the next `collect` scores its candidates again and re-assesses up to
+  `[reading] reassessments_per_topic_change` earlier readings against it.
+- **Pausing** a topic stops its searches, screening, reports and readings: queued readings of papers that only paused
+  or archived topics promoted wait until a topic of theirs is active again, and new editions of those papers are not
+  read. Archiving or replacing a topic ends those queued readings (a reading already running finishes). A paper that
+  an active topic also promoted is still read. Direct promotions and `paperwatch reread` are not affected.
+- **Feedback.** `paperwatch feedback PAPER relevant|not-relevant|seed [--topic KEY]` records your verdict; it changes
+  the ranking at the next `collect`. `paperwatch explain PAPER` says why a paper ranks where it does.
+- To use a PDF you already have, put it into `<home>/local_sources/` named after its arXiv id or DOI
   (`2401.01234v2.pdf`, `10.1109_xyz.pdf`). It is used instead of a download.
+- Papers from publishers that release no abstract are ranked against each other and listed in the report by title
+  ("Relevant by title, not read") when no full text can be read; they are never read from the title alone.
 
-API keys go in `settings/collector_credentials.toml` (mode 0600; start from
-[`settings/collector_credentials.example.toml`](settings/collector_credentials.example.toml)). Setup installs them
-where only the collector can read them. See [`settings/README.md`](settings/README.md) for what goes where.
+## Choosing a model
 
-## Monitor
+Every role runs on a named model. `[model]` is the model called `default`; more models are `[models.<name>]`
+tables, and `[roles.<name>] model = "<name>"` routes a role to one.
 
-`paperwatch monitor` serves a live, read-only web page of what paperwatch is doing, has done, and will do:
+| Backend | What it is | Notes |
+| --- | --- | --- |
+| `llama_cpp` (default) | a local llama.cpp server on this machine | free; one request at a time; needs 81,920 tokens of context per slot by default |
+| `anthropic` | the hosted Anthropic API | needs the optional dependency (`uv sync --extra anthropic` or `pip install -e '.[anthropic]'`), an API key, `[privacy] allow_hosted_models = true` and a spend limit above 0 |
+| `fake` | an offline stand-in | for tests and the demo |
 
-- **Now**: the worker's current job, down to the reading stage and the model call in progress (e.g. "Section 3 of 7 ·
-  Model call: section_reader (repair) · running 6m 12s"), the model server's health, the collector, and the
-  countdown to the next report.
-- **Timeline**: collect runs, jobs, every model call (by role; rejected answers hatched), and reports over the last
-  24 hours or more (back into the previous day), with the rest of the schedule up to the next report to the right of
-  the "now" line. Hover any bar for details.
-- **Plan and queue**: the scheduled collections and report, how many queued readings fit before the report (from the
-  measured time per reading), and the queue in the order the worker takes it.
-- **Events, totals, and limits**: readings finished (with their scores), rejected model answers, failed jobs,
-  collect runs, reports; per-day totals; today's budgets against their limits.
+A local model never falls back to a hosted one. If a model stops answering, only the jobs of that model wait.
 
-```bash
-<paperwatch> --home <home> monitor               # http://127.0.0.1:8765
-<paperwatch> --home <home> monitor --json        # one snapshot as JSON, no server
+### A hosted model, and what it sends
+
+```toml
+[privacy]
+allow_hosted_models = true
+
+[spend]
+daily_limit_usd = 2.0
+monthly_limit_usd = 30.0
+
+[models.hosted]
+backend = "anthropic"
+model = "claude-sonnet-5-5"
+api_key_file = "secrets/anthropic_api_key"   # relative to the home; mode 0600, owned by you
+
+[roles.abstract_triage]
+model = "hosted"
 ```
 
-Run it as yourself. It opens the database read-only, connects nowhere, and listens only on loopback or this
-machine's Tailscale address. To watch from another machine, tunnel the port over SSH:
+By default nothing is sent to a hosted AI service. If you turn on a hosted model, each role routed to it sends its
+instructions and input to the Anthropic API with your API key: topic questions (for the roles that read them), paper
+titles, abstracts, full-text passages, and the section notes and reviews made from them. Roles you do not route stay
+on the local model. `paperwatch doctor` lists every model, says which roles are hosted and what they receive, and
+checks the key file. The key is read from `api_key_file` (only when it is a regular file of yours with no group or
+world access) or from `ANTHROPIC_API_KEY`; never put it in `config.toml`.
 
-```bash
-ssh -L 8765:127.0.0.1:8765 <this host>           # then open http://localhost:8765 on that machine
+**Cost.** Built-in prices, in US dollars per million tokens of input / output: `claude-opus-5-5` 4 / 20,
+`claude-sonnet-5-5` 2 / 10, `claude-haiku-5-5` 0.10 / 0.50 (prompts up to 100,000 tokens). A full reading of a long
+paper takes about six calls; with the mean token counts measured on a local reasoning model
+([docs/PERFORMANCE.md](docs/PERFORMANCE.md)), four section readings, a review and an assessment come to about 60,000
+input and 34,000 output tokens, which would cost about $0.46 at Sonnet prices. This is an estimate from local token
+counts, not a measurement against the API; a hosted model's answers may be shorter or longer. Abstract triage costs about 15,000 to 30,000 input and 3,000
+to 4,000 output tokens per topic per day. With `batch = true` on a hosted model, calls that can wait go through the
+provider's batch interface at half the price; their jobs wait (most batches end within an hour, all within 24 hours).
+The report writer is never batched.
+
+**Spend limits.** `[spend] daily_limit_usd` and `monthly_limit_usd` (report time zone; 0 = no hosted spending at
+all). Every hosted call reserves its worst case before it is sent; a call whose worst case does not fit is not sent,
+and its job waits without using an attempt. The counted spend of a day or month never passes its limit. The
+provider's bill for that period passes the limit only where a request cost more than its worst case: a prompt with
+more tokens than UTF-8 bytes plus a framing allowance, a price above the configured one (or, for a refusal-fallback
+attempt, above the dearest model in the price table), or a provider that bills more than one attempt per request for
+a model the table says has no fallback. Batch requests count at an estimated maximum, so a batch adds to the bill
+beyond the limit only where its prompts were larger than estimated.
+
+**Refusals.** When a hosted model declines a request, the provider's fallback answers it with another of its own
+models (`refusal_fallback = "default"`); `claude-haiku-5-5` has no fallback, and `"off"` turns it off. A refusal that
+stands fails that paper's job.
+
+Use an API key that this installation alone uses: batches created with the same key by another tool can be mistaken
+for paperwatch's, and are then counted as possibly paid.
+
+## Full text
+
+paperwatch parses PDFs and XML only inside a container with no network, a read-only root, no capabilities, a
+non-root user and limits on memory, processes and time. Without a container runtime and the extractor image, papers
+are read from their abstracts only, and every review says so.
+
+1. Install a container runtime. Linux: rootless Podman from your distribution (`sudo apt install podman`). macOS:
+   `brew install podman`, then `podman machine init` and `podman machine start`. Docker also works in local mode:
+   set `[extractor] container_runtime = "docker"` (Docker's daemon runs as root, so membership in the docker group
+   is root-equivalent on that machine).
+2. Build the image (it downloads a Debian base image once): `PAPERWATCH_CONTAINER_RUNTIME=podman
+   deploy/build_extractor_image.sh ""`. It prints `image = "<64-hex id>"`.
+3. Put that line into the `[extractor]` table of `<home>/config.toml`.
+4. `paperwatch doctor` reports whether the runtime answers and has the image (it runs `<runtime> image inspect
+   <image>`; it never pulls or builds).
+
+The setup script does steps 2 and 3 for you. Source files that waited are extracted on the next `collect`. If the
+extractor is configured but cannot run, `collect` prints `Extractor: NOT usable ...` once per run, downloads no PDF
+in that run, and keeps the files that wait; nothing is marked failed.
+
+## Running every day
+
+`paperwatch run` keeps the daily schedule in one long-running command:
+
+- `collect` at each `[schedule] collect_times`, `work` all the time, and `report` at `[report] publish_time`, all in
+  `[report] timezone` (`paperwatch init` writes the machine's zone there). A collection or report missed while the
+  machine was off runs once when `run` starts.
+- Each command runs as its own child process with its own network policy: only `collect` may reach paper providers.
+  `run` itself opens no connection.
+- With a local model, the worker is stopped while the report is written and started again afterwards.
+- With abstract triage on, the collect that searches runs as `collect --await-ratings`, and a follow-up `collect
+  --skip-searches` follows as soon as the ratings arrive, at the latest 60 minutes after it started: the day's best
+  papers are read the same day.
+- A command that exits unexpectedly is started again after a growing delay. A failed `collect` is retried up to 3
+  times for one scheduled collect time.
+- Ctrl+C or SIGTERM stops the commands in order; one that does not stop within 60 seconds is killed. Only one `run`
+  per home: a second one exits with code 16.
+- `--dashboard` also keeps the dashboard running; `--port`, `--listen-address` and `--allow-host` are passed to it.
+- Each command's output goes to `<home>/state/logs/<command>.log`.
+
+To keep `run` running on Linux, a systemd user unit (`~/.config/systemd/user/paperwatch-run.service`, then
+`systemctl --user enable --now paperwatch-run` and `loginctl enable-linger` to keep it after logout):
+
+```ini
+[Unit]
+Description=paperwatch daily schedule
+
+[Service]
+ExecStart=%h/DailyPapers/.venv/bin/paperwatch --home %h/paperwatch run --dashboard
+Restart=on-failure
+RestartSec=60
+TimeoutStopSec=300
+KillMode=mixed
+
+[Install]
+WantedBy=default.target
 ```
 
-Or, on a Tailscale network, serve it on this machine's Tailscale address (`[setup] monitor_listen_address`, or
-`--listen-address $(tailscale ip -4)`) and open `http://<tailscale address>:8765` from any device on the tailnet.
-With `[setup] monitor_service = true`, setup keeps it running as your user service.
+On macOS, a launchd agent that runs the same command with `RunAtLoad` and `KeepAlive` does the same. For one run a
+day instead of a long-running process, cron works:
+`15 7 * * * /path/to/.venv/bin/paperwatch --home /path/to/home run --once >> /path/to/home/state/logs/cron.log 2>&1`.
 
-## Commands
+To run the steps by hand instead:
 
-| Command | What it does |
-| --- | --- |
-| `init` | Create the home directory and database. Never overwrites existing files; safe to rerun after an upgrade. |
-| `doctor` | Check the configuration, database, screening model, and model server (PASS / WARN / FAIL). |
-| `collect` | Sync seeds, collect new and older papers, follow references, screen, and queue the day's readings. |
-| `work [--once]` | Process queued readings, reference choices, and comparisons. Several workers can run at once. |
-| `report [--date D] [--early]` | Publish the daily report for a date (default: the latest date whose cutoff has passed). |
-| `reread PAPER_ID` | Request a fresh reading of a paper. |
-| `retry-failed [--component C] [--job ID] [--dry-run]` | Put failed jobs back in the queue with fresh attempts, keeping their saved reading stages (default: failures of the model's answers). |
-| `status` | Overview of topics, seed sources, papers, queue, searches, provider budgets, and the last report. |
-| `capacity` | Measured model time per role and per paper (with llama.cpp's own prompt and generation speeds), and an estimate of how many readings fit in a day. |
-| `backup DIR` / `backup --check-restore DIR` | Write a consistent snapshot (no credentials, no raw PDFs) / verify that a copy restores. |
-| `label-sample OUT.csv` | A shuffled sample of screened candidates without scores, for checking ranking quality by hand. |
-| `screening-calibration` | How a floor on the raw screening score would have changed which papers were read, judged by the topic assessments of the papers already read, and the floor it recommends (`screening.minimum_unnormalized_score`). |
-| `monitor [--port P] [--json]` | Live, read-only web page: current step, timeline, plan, queue, events (see Monitor). |
-| `access-check --component collector\|worker` | Verify the hardened deployment from a service account. |
+```bash
+paperwatch collect
+paperwatch work                # runs until stopped; --once runs one job; --concurrency N runs N jobs at once
+paperwatch report --now        # publish today's report now, with everything read so far
+```
 
-Run `paperwatch <command> --help` for every option. Failures print `paperwatch: FAILED [<component>] ...` and exit
-with a component-specific code (2 config, 3 model server unavailable, 4 database, 5 model output, 7 source, ...).
+A `collect` run by hand promotes from the ratings that exist, so the papers it finds are read after the next pass.
+Add `--await-ratings` only when a `collect --skip-searches` will follow.
+
+## The dashboard
+
+```bash
+paperwatch dashboard           # http://127.0.0.1:8765 ; a wall screen: http://127.0.0.1:8765/#/wall
+```
+
+The dashboard has views for the overview, reports, papers, topics, activity, models and spend, ranking quality and
+requests. It listens only on loopback or on this machine's Tailscale address, opens the database read-only, and loads
+nothing from other hosts.
+
+**Who can do what.** The **operator** reads everything and can make changes; **viewers** are everybody else who can
+open the address. What viewers may read is set with `[dashboard] viewer_access`:
+
+- `results` (the default): papers and their readings, daily reports, topics by their key with their phrases and
+  activity, jobs, models, spend and evaluation runs. Not a topic's question, example papers, notes, request
+  contents, reasons the model gave from the question, or which papers are your examples or seeds. Report summaries,
+  paper comparisons and suggested phrases are written with the question in view and can reveal what it is about;
+  replacing exact copies of the question is a safeguard against accidents, not a privacy control. If your questions
+  must stay private, use `status` or `none`.
+- `status`: only what the pipeline is doing: whether the worker, collector and report are running, the queue, today's
+  counts, models, spend and alerts. No paper, topic or report text.
+- `none`: nothing but the sign-in.
+
+On the dashboard machine every local account and program that can reach the port is a viewer. Behind
+`tailscale serve`, every device and user your tailnet's access rules let through is a viewer. **Tailscale Funnel**
+publishes the page to the whole internet: set `viewer_access = "none"` before you turn Funnel on.
+
+**Becoming the operator.**
+
+- *With the operator token, anywhere:* `paperwatch dashboard token` prints a token once; paste it into the page's
+  sign-in. The page keeps the session's secret in that browser tab only, so a reload keeps you signed in and closing
+  the tab ends it there. Signing out ends that session on the server (until the dashboard restarts or the session
+  would have expired). You cannot end one other session on its own: `paperwatch dashboard sign-out-everywhere` ends
+  every session, also across restarts. A wrong token is answered after about a second; there is no lockout.
+- *With `tailscale serve` on Linux:* list your login in `[dashboard] tailscale_logins`, keep the dashboard on
+  loopback, and put `tailscale serve` in front of it. The dashboard believes Tailscale's login header only from a
+  connection made by `tailscaled` itself: it checks the owner of the connecting socket in `/proc/net/tcp`
+  (`tailscaled` runs as `root` unless `[dashboard] tailscale_daemon_account` names another account). Another local
+  account, an SSH tunnel or a local proxy that sends the same header is a viewer.
+- *With `tailscale serve` elsewhere (macOS and other systems):* the owner of a connection cannot be checked, so the
+  header is ignored and you sign in with the token. `trust_tailscale_header_from_any_local_process = true` makes the
+  dashboard believe the header anyway; then every local account and process on the machine can act as the operator.
+- *Without Tailscale:* from another machine, use an SSH tunnel and sign in with the token:
+  `ssh -L 8765:127.0.0.1:8765 <host>`, then open `http://localhost:8765`.
+
+The developers have not tried `tailscale serve` or the Linux socket-owner check against a real `tailscaled`: the
+check was tested against crafted kernel tables only.
+
+**Host names.** The dashboard answers only to `localhost`, `127.0.0.1`, `::1`, its listen address and the names you
+add. To open it as `https://<machine>.<tailnet>.ts.net/` behind `tailscale serve`, add that name with
+`paperwatch dashboard --allow-host <name>` or `[dashboard] allowed_host_names`.
+
+**Changes from the page** (pause a topic, approve a phrase, mark a paper, read a paper next) are written to a
+separate request inbox (`state/inbox/requests.sqlite3`), never to the main database. They are applied within seconds
+under `paperwatch run`, otherwise by the next `collect`, `work` or `report`, or by `paperwatch requests apply`. A
+change that would send text to the paper providers (a search phrase) shows that text first and waits for "Send".
+
+The Reports view says "Early" for a report published with `report --early` and "Off schedule" for a one-off run
+(`report --now` after the scheduled cutoff), with both cutoffs. Once today's report is published, the countdown, the
+plan and the status answer name the next report that is not yet published. A paused provider operation (for example
+OpenAlex's semantic search) shows as an alert that names the route in words, says that other requests of the provider
+continue, and gives the end of the pause in the report's time zone. A visitor at `viewer_access = "none"` sees only
+the name, the clock and Sign in; at `status`, the header has no links to views. The header of a signed-in operator
+says "Signed in until" with the weekday and time a token session ends. After a change is queued, the form's fields are
+empty again.
+
+The page polls the server (the overview every 5 seconds, other views every 10 to 60 seconds, nothing while the tab is
+hidden), shows every time in the report's time zone, and follows the system's light or dark theme. Wall mode
+(`#/wall`) shows the overview in large type, without controls or private text; on any landscape screen from 1200 by
+700 pixels it fits the screen and every panel shows its content whole, without the "Today" sentences. A page left
+open across an upgrade notices it: a wall screen reloads by itself, any other page asks you to reload.
+
+![Wall mode on a 1920 by 1080 screen, showing the offline demo's invented papers](docs/images/dashboard-wall.jpg)
 
 ## Security and privacy
 
-Papers are untrusted input: a PDF can contain text written to manipulate an AI. `paperwatch` is designed so that
-even a fully compromised model cannot make it reach the network, run programs, or write outside its folders.
+Papers are untrusted input: a PDF can contain text written to manipulate a language model. paperwatch is designed so
+that even a fully manipulated model cannot make it reach the network, run programs or write outside its folders.
 
 - **The model has no tools.** It receives plain data in a fresh context per call and must answer in a fixed JSON
-  schema. Unknown fields, invented ids, and invented links are rejected.
-- **Requests are built by code, not by the model.** The collector can only call a small set of fixed operations
-  (search an approved query, poll a category, fetch a catalogued work). A model can only choose among ids it was
-  offered, and each id is checked again before use.
-- **Only the collector talks to the internet**, over HTTPS to an allow-list of hosts with per-provider rate limits and
-  budgets. Every request is logged with credentials redacted. Other commands can reach only the local model port.
-- **PDFs are extracted in a sandbox**: a pinned, rootless Podman container with no network, a read-only filesystem,
-  and no capabilities.
-- **Untrusted text is escaped** in every note and report, and links from papers are made non-clickable.
+  schema. Unknown fields, invented ids and invented links are rejected.
+- **Requests are built by code, not by the model.** The collector can only call a fixed set of operations (search an
+  approved phrase, poll a category, fetch a catalogued work). A model can only choose among ids it was offered.
+- **Only the collector talks to paper providers**, over HTTPS to an allow-list of hosts, with spacing between
+  requests and daily budgets. Every request is logged with credentials redacted. The model commands (`work`,
+  `report`, `reread`, `status`, `doctor`) reach only the configured models: the local model port, and with a hosted
+  model the Anthropic API (or the one host you named with `send_api_key_and_prompts_to_base_url_host`).
+- **PDFs are parsed in a sandbox** without network.
+- **Untrusted text is inert.** It never becomes a file name, a path or a shell command; it is escaped in notes and
+  reports (web addresses are defanged), and the dashboard inserts it only as text.
+- **Your files.** `paperwatch init` makes the home, its settings and the database readable by you only.
 
-The [hardened deployment](#hardened-deployment) adds OS-level enforcement: separate service accounts and
-nftables egress rules. A test in the suite plays a whole day with a hostile paper and a hostile model and checks that
-none of the above can be bypassed.
+What leaves your machine, and when:
 
-To report a vulnerability, please use GitHub's private reporting rather than an issue: see [SECURITY.md](SECURITY.md).
+| What | To whom | When | How to turn it off |
+| --- | --- | --- | --- |
+| Approved phrases, arXiv categories | arXiv, OpenAlex, Semantic Scholar | every `collect` | pause the topic, retire the phrase |
+| Ids of papers found through public routes (to follow citations, related works, recommendations, references) | OpenAlex, Semantic Scholar | `collect` | the switches in `[discovery]`, `[references]` |
+| Core references: ids of each topic's best candidates and of works they often cite | OpenAlex | `collect` | `[discovery] core_references_enabled = false` |
+| Full-text downloads of promoted papers | arXiv, OpenAlex's content host | `collect` | `[collection] daily_source_text_budget = 0` |
+| Your Zotero library's items (read) | Zotero | `collect`, with a Zotero key | leave `zotero_collections` empty |
+| Ids of your seeds, example papers and rated papers | OpenAlex, Semantic Scholar | only with `[collector] allow_lookup_by_seed_identifier = true` | off by default |
+| Prompts of hosted roles: paper text, and a topic's question for the roles that read it, with your API key | Anthropic | only with `[privacy] allow_hosted_models = true` and a role routed to a hosted model | off by default |
+| Two pinned model files are downloaded (nothing about you is sent) | the model's host (Hugging Face) | `paperwatch embedder install` | |
 
-## Hardened deployment
+Which candidates rank best follows from your private question, so the set of ids the core-references route and the
+reference fetches send says something about the question. No title, question or phrase is sent by them. Every
+request also shows the provider your network address and the time.
 
-`mode = "hardened"` (the default) installs `paperwatch` read-only under `/opt/paperwatch` with the home in
-`/srv/paperwatch`, separate collector and worker accounts, nftables egress rules (worker -> local model only,
-collector -> DNS + public HTTPS only), and sandboxed systemd services. `./setup.sh` runs these steps, each of which
-skips work that is already done, and asks for sudo where a step needs it:
+**Towards providers**, the collector spaces its requests (arXiv 3.5 s, OpenAlex 0.2 s, its semantic search and
+full-text downloads 1.5 s, Semantic Scholar 1.5 s, Zotero 1 s). A request refused with HTTP 429, 502, 503 or 504 is
+sent once more after a short wait (the provider's `Retry-After` if it is at most 30 seconds, else twice the spacing, at
+least 2 seconds); no retry is made when the provider reports the day's allowance spent or asks for a longer wait. If
+the retry is refused too, a 429 pauses only that operation, unless another operation of the provider is paused
+already, which pauses the whole provider; a server error (5xx), a timeout, a connection error, HTTP 401 or 403 pauses
+the provider at once, and an allowance reported spent pauses it until the next UTC day. Other pauses last five
+minutes, double with each consecutive failure up to six hours, and are never shorter than a `Retry-After`; a success
+ends them. `paperwatch status` and `doctor` show every pause. A request that was sent and failed makes its work,
+phrase or batch wait a week before it is asked again (a reference lookup uses one of its three attempts); a pause in
+force, a used-up budget or a rate limit (HTTP 429) never counts against the record asked.
+
+The [hardened deployment](#setup-script-and-the-hardened-linux-deployment) adds operating-system enforcement:
+separate service accounts and firewall rules. [SECURITY.md](SECURITY.md) has the threat model, every guarantee with
+its limits, and how to report a vulnerability (privately, please).
+
+## Commands
+
+Run `paperwatch <command> --help` for every option. Every command takes `--home DIR` (default: `$PAPERWATCH_HOME`,
+else the current directory) and `-v` for progress details.
+
+| Command | What it does |
+| --- | --- |
+| `init` | Create the home: `config.toml`, `topics.toml`, directories and the database. Never overwrites a file. |
+| `doctor [--live]` | Check the settings, database, screening model, extractor, dashboard and every model (PASS / WARN / FAIL with a hint). `--live` also sends a billed test request to hosted models. |
+| `demo` | Run the whole pipeline on invented papers, offline, then serve the dashboard (`--keep`, `--no-dashboard`, `--home DIR`). |
+| `run [--once] [--dashboard]` | Keep the daily schedule running (collect, work, report, the dashboard), or `--once`: one collect, the readings that are due, today's report. |
+| `collect [--skip-searches] [--await-ratings] [--fixture FILE]` | Sync seeds, collect new and older papers, follow references, rank, triage and queue the day's readings. `--await-ratings`: with abstract triage, keep the slots of a topic whose new papers wait for a rating open for a later `collect --skip-searches` (`run` passes it). |
+| `work [--once] [--concurrency N] [--now]` | Run queued jobs until stopped. `--now`: send every model call directly instead of waiting for a batch. |
+| `report [--date D] [--early \| --now]` | Publish the daily report for a date (default: the latest date whose cutoff has passed). `--now`: today's report, cut off at the current time (before or after the scheduled cutoff). `--early`: today's report before its scheduled cutoff. |
+| `status [--all] [SECTION ...]` | A short summary: what runs, today's funnel, the queue, what needs attention. `--all` prints everything; a section (topics, papers, jobs, queue, screening, reading, models, collection, providers, report) prints one part. |
+| `topic ...` | List, add, edit, pause, resume, replace, archive, prioritize topics; add, approve, reject, retire phrases; example papers; apply or export a topics file. |
+| `feedback PAPER VERDICT` / `feedback list` | Mark a paper `relevant`, `not-relevant` or `seed`; list verdicts. |
+| `explain PAPER` | Why a paper ranks where it does: its signals, abstract rating and promotion. |
+| `reread PAPER` | Queue a fresh reading of one paper. |
+| `retry-failed` | Put failed jobs back in the queue with fresh attempts, keeping their saved reading stages. |
+| `embedder install` / `embedder status` | Download and verify the pinned screening model; show which files are present and verified. |
+| `dashboard [token \| sign-out-everywhere \| token-off]` | Serve the dashboard; print a new operator token; end every session; turn token sign-in off. `--json` prints one snapshot. (`monitor` is an old name for it.) |
+| `requests list` / `requests apply` | List or apply the changes made from the dashboard. |
+| `capacity` | Measured model time per role and per reading, and how many readings fit in a day. |
+| `evaluate ranking` | Measure the ranker against graded papers (offline, no model; [docs/RANKING.md](docs/RANKING.md)). |
+| `label-sample OUT.csv` | Write a shuffled sample of candidates without scores, for grading by hand. |
+| `screening-calibration` | How a floor on the raw screening score would have changed which papers were read, and the floor it recommends. |
+| `backup DIR` / `backup --check-restore DIR` | Write a consistent snapshot (no credentials, no raw PDFs, no links followed) / check that a copy restores. |
+| `access-check --component collector\|worker` | Verify the hardened deployment from a service account (Linux). |
+
+Failures print `paperwatch: FAILED [<component>] ...` with a hint and exit with a code per component: 1 other, 2 settings,
+3 model unavailable, 4 database, 5 model answer, 6 inference slot timeout, 7 paper provider, 8 output files,
+9 unexpected worker error, 10 provider access or budget, 11 extractor, 12 screening model, 13 report not due or in
+progress, 14 spend limit, 16 another `run` supervises this home, 17 the demo refused a directory. `run --once` exits
+with 130 when stopped.
+
+## Configuration
+
+`<home>/config.toml` holds the configuration. Every key has a comment and its default; a fresh home gets the full
+template from `paperwatch init`. [settings/paperwatch.example.toml](settings/paperwatch.example.toml) shows the same
+template inside the setup script's settings file. The loader refuses unknown tables and keys (naming the closest
+valid one), values that cannot work, and keys of an earlier layout ([docs/UPGRADING.md](docs/UPGRADING.md)), and
+reports every problem in one run.
+
+| Table | What it sets |
+| --- | --- |
+| `[paths]` | where the database (`state_dir`) and the notes and reports (`output_dir`) go |
+| `[model]` | the default model: backend, address, alias, context window, timeouts |
+| `[models.<name>]` | more models, local or hosted, with hosted-only keys (`model`, `effort`, `api_key_file`, `batch`, `refusal_fallback`, prices) |
+| `[privacy]` | `allow_hosted_models` (off) |
+| `[spend]` | hosted spending per day and month (0 = none) |
+| `[roles.<name>]` | per role: output limit, timeout, reasoning effort, `model`, `batch` |
+| `[worker]` | attempts, retry delay, leases, `concurrency` |
+| `[report]` | `timezone`, `publish_time` (the cutoff), papers per report, the minimum reading priority |
+| `[schedule]` | `collect_times` |
+| `[collector]` | credentials file, user agent, `allow_lookup_by_seed_identifier`, OpenAlex cost limit |
+| `[collection]` | per-run safety limit, retention, work types and languages, the historical search, full-text downloads |
+| `[discovery]` | citing works, semantic search, recommendations, related works, core references, phrase suggestions: each with its switch |
+| `[screening]` | the embedding model, signal weights, fusion, normalization, daily promotions, near-duplicates, new releases |
+| `[screening.triage]` | abstract triage: on or off, the minimum rating, the short list |
+| `[reading]` | section sizes, passages, comparison anchors, re-assessments |
+| `[references]` | following references of reviewed papers |
+| `[comparisons]` | comparisons of two reviews per day |
+| `[extractor]` | container runtime, image id, limits |
+| `[access]` | service account names (hardened deployment) |
+| `[display]` | a banner line on every report, note and the dashboard |
+| `[dashboard]` | `viewer_access`, Tailscale logins, session length, allowed host names |
+| `[batch]` | the batch route of hosted models |
+
+The setup script's settings file adds a `[setup]` table (home, `mode`, schedule, dashboard service and port) and the
+`[[topics]]` blocks. API keys never go into these files: provider keys live in the collector credentials file,
+a hosted model's key in its own file.
+
+## Troubleshooting
+
+Start with `paperwatch doctor`. Each line is one check, grouped by part: `config`, `topics`, `paths`, `database`,
+`screening`, `extractor`, `providers`, `dashboard`, `model:<name>` and `privacy`. Every failed check has a `hint:`
+line below it. The usual ones:
+
+| Doctor says | What to do |
+| --- | --- |
+| `screening embedding model: ... model.onnx is missing` | `paperwatch embedder install` |
+| `model:default health: cannot connect to the llama.cpp server` | start `llama-server`, or fix `[model] base_url` |
+| `context budget: ... tokens per slot` too small | start the server with `--ctx-size 81920 --parallel 1`, or lower `[model] context_window_tokens` |
+| `tools and MCP` | restart `llama-server` without `--tools`, `--agent` or MCP options |
+| `extractor sandbox: no container runtime` (WARN) | papers are read from abstracts; see [Full text](#full-text) |
+| `topics active topics: no active topic` (WARN) | `paperwatch topic add` or `paperwatch topic apply FILE` |
+| `home privacy` (WARN) | run the `chmod go-rwx ...` it prints |
+| `providers pauses` (WARN) | nothing to do: the operation resumes by itself; `paperwatch status providers` says when |
+| `dashboard tailscale identity` (WARN) | the login header is ignored here; sign in with the token |
+| `database schema ... expected 1` | a database of an earlier layout: see [docs/UPGRADING.md](docs/UPGRADING.md) |
+
+Then `paperwatch status` lists what needs attention (failed jobs, paused providers and models, held readings) with the
+command that tells more; `paperwatch status jobs` shows why jobs failed and `paperwatch retry-failed` queues them
+again. Logs of `paperwatch run` are in `<home>/state/logs/`.
+
+## Setup script and the hardened Linux deployment
+
+`./setup.sh` installs everything from one settings file, `settings/paperwatch.toml`. It needs uv.
+
+```bash
+./setup.sh                         # first run: creates settings/paperwatch.toml from the example and stops
+$EDITOR settings/paperwatch.toml   # [setup] home and mode, the configuration, your [[topics]]
+./setup.sh                         # installs everything the file describes, then runs doctor
+```
+
+`./setup.sh --check` validates the file and changes nothing (it needs only a Python 3.12 or newer and never runs uv to
+install anything). `./setup.sh --settings-only` re-applies the settings, topics and keys (the quick path after
+editing topics) and keeps the PDF extractor that the last full run installed. Setup applies `[[topics]]` to the
+database: new ids are added, changed topics get a new revision, and a topic removed from the file is kept until you
+archive it.
+
+`[setup] mode = "local"` (the default) runs everything as you from the repository, without sudo, on Linux or macOS.
+Setup creates the home readable by your account only, installs the screening model, builds the extractor image when
+Podman or Docker is installed, and with `daily_schedule = true` installs systemd user units on Linux; otherwise keep
+`paperwatch run --dashboard` running.
+
+### The hardened deployment (optional, Linux only)
+
+`mode = "hardened"` installs paperwatch read-only under `/opt/paperwatch`, with the home in `/srv/paperwatch`,
+separate collector and worker accounts sharing a `paperwatch-state` group, nftables egress rules (the worker reaches
+the configured local model servers only; the collector DNS and public HTTPS only) and sandboxed systemd services.
+Setup asks for sudo where a step needs it:
 
 | Step | Script |
 | --- | --- |
 | install the application read-only in `/opt/paperwatch` | `deploy/install_application.sh` |
-| create the service accounts, the shared group, and permissions | `deploy/setup_service_accounts.sh` |
-| install the pinned screening model | `deploy/install_embedding_model.sh` |
+| create the service accounts, the shared group and permissions | `deploy/setup_service_accounts.sh` |
 | build the PDF extractor image if it is missing | `deploy/build_extractor_image.sh` |
-| install `config.toml`, `topics.toml`, keys, and seed files with the right owners | (setup itself) |
-| create or migrate the database | `paperwatch init`, as the worker account |
-| load the egress rules and keep them across reboots | `deploy/apply_egress_rules.sh` |
-| verify the access limits from both accounts, then the model server | `deploy/check_access_as_service_accounts.sh`, `doctor` |
-| daily schedule and monitor service on or off | `paperwatch.deployment.daily_schedule` |
+| install `config.toml`, `topics.toml`, keys and seed files with the right owners | (setup itself) |
+| create the database as the worker account, then apply the topics | `paperwatch init`, `paperwatch topic apply` |
+| install the pinned screening model | `deploy/install_embedding_model.sh` |
+| load the egress rules and the dashboard port rule | `deploy/apply_egress_rules.sh` |
+| verify the access limits from both accounts, then `doctor` | `deploy/check_access_as_service_accounts.sh` |
+| daily schedule and dashboard service on or off | `[setup] daily_schedule`, `monitor_service` |
 
-The egress rules are loaded by their own `paperwatch-egress.service`; don't persist them through the stock
-`nftables.service`, whose config begins with `flush ruleset` and would also remove other firewall rules (such as
-UFW's).
+Hardened mode supports the default account names, the default `state/`, `output/`, `credentials/collector.toml` and
+`local_sources/` inside the home, and local model servers on this machine. Setup refuses other values and a model
+server on another machine; use local mode for those. `deploy/install_application.sh` installs the dependencies with
+the exact versions and hashes from `uv.lock`; the paperwatch wheel itself is built with hatchling, which pip
+downloads for the build without a hash check. It needs a system Python 3.12 or newer with its venv module (Debian 13
+or Ubuntu 24.04: `python3`, `python3-venv`).
 
 With `daily_schedule = true`, `paperwatch-collect.timer` collects at `[schedule] collect_times`,
-`paperwatch-worker.service` reads continuously, and `paperwatch-report.timer` publishes at `[report] publish_time`
-(the report stops the worker while the writer runs and starts it again afterwards). Logs:
-`journalctl -u 'paperwatch-*' -f` (keys and paper text redacted).
+`paperwatch-worker.service` reads from boot on, and `paperwatch-report.timer` publishes at `[report] publish_time`.
+A collect never starts the worker; the report stops the worker while the writer runs and starts it again afterwards.
+The systemd collect unit runs a plain `collect`, so there newly found papers are rated and read one pass later.
+Logs: `journalctl -u 'paperwatch-*' -f` (keys and paper text redacted). The egress rules are loaded by their own
+`paperwatch-egress.service`; do not persist them through the stock `nftables.service`, whose configuration begins
+with `flush ruleset` and would also remove other firewall rules.
 
-### Trial run
+If setup adds you to the shared group, the run still goes to the end; log out of every session and in again before
+you use `paperwatch status` or the dashboard, then run `./setup.sh --settings-only` if the dashboard service is on.
 
-To try the full cycle unattended, `deploy/pilot/` installs a **one-day run** with one-shot systemd timers: it collects
-now and at the configured collection times, runs the worker until the cutoff, publishes the next morning's report,
-and then removes all of its units. It can never run a second time.
+**A hosted model in hardened mode** is an explicit opt-in. Set `[privacy] allow_hosted_models = true`, route a role
+to the model, keep its `base_url` at the provider's API, set `api_key_file = "model-credentials/<file>"`, put the key
+alone on one line in `settings/model-credentials/<file>` (yours, mode 0600), and make sure `uv.lock` pins the
+`anthropic` extra (`uv lock`, which needs the network). Then `./setup.sh` says what will leave the machine, installs
+the SDK and the key (readable by the worker account only), and lets the worker account reach the API's published
+addresses over HTTPS (port 443) and the local DNS resolver. The DNS rule lets the worker resolve any name; to close
+that channel, pin the API's address in `/etc/hosts` and delete the two DNS lines, as
+`deploy/nftables/paperwatch-egress.nft` explains. [SECURITY.md](SECURITY.md) lists exactly what is opened.
 
-```bash
-sudo env "PATH=$PATH" deploy/pilot/install_one_day_pilot.sh   # start
-paperwatch --home /srv/paperwatch status                      # follow progress
-journalctl -u 'paperwatch-pilot-*' -f                         # live logs (keys and paper text redacted)
-sudo deploy/pilot/stop_one_day_pilot.sh                       # end early
-```
+### Verify after installing
+
+This version's hardened deployment has not been run on a real host; an earlier version (0.1) ran one-day trials on
+one server in this mode. [docs/HARDENED_CHECKLIST.md](docs/HARDENED_CHECKLIST.md) lists what to check on your server
+after installing, step by step: setup's refusals, file owners, firewall rules, the access check from both accounts,
+the units, and the hosted-model opt-in.
+
+## Containers
+
+`Dockerfile` and `compose.yaml` run the simple mode in a container: `paperwatch run --dashboard` as a non-root user,
+with the home on a volume. They are untested: no container runtime was available to the developers. Read both
+files before you use them; their header comments say how. Inside the container there is no PDF extractor, so papers
+are read from their abstracts.
+
+## Status
+
+paperwatch is early software (version 0.1.0). It has not run unattended for weeks anywhere. What the developers
+exercised, by December 2026:
+
+- The offline test suite (about 2,000 tests) and the demo, on macOS. The CI workflow is set up to run the tests on
+  Linux and macOS on every push.
+- Live collection from arXiv, OpenAlex and Semantic Scholar on three public topics.
+- Live trials end to end, with a small real model answering every role through a test harness (each role's exact
+  request written to a file, the answer read back and checked by the host as a backend's answer would be). The last
+  one, on one public topic, ran without a provider key and without the PDF extractor: one full day (`run --once`, 20
+  minutes: 2,480 papers found, 128 abstracts rated, 30 papers read from their abstracts, 5 comparisons, a report of 3
+  papers with a cited overview, no failure) and part of a second day (collection, ratings and 12 readings, then
+  stopped). The trials exposed defects that were fixed: three in the first run, one in how a refused provider
+  request was handled, and in the last trial three weaknesses: the day's comparisons went to papers the report did
+  not show, the report did not mention the other readings, and on the second day the reading slots went to the
+  previous day's leftovers before the new papers were rated.
+- The changes made after the last trial (the comparison rule, the report's "Also read" list, `collect
+  --await-ratings` and its follow-up pass, the waits after failed requests, the rate-limit rule) have run in offline
+  tests only, not live.
+- The dashboard, looked at in one Chromium-based browser on a Mac, at phone, laptop and wall-screen sizes, on demo
+  data.
+
+What was not run by anyone:
+
+- this version's hardened Linux deployment (systemd units, nftables rules, service accounts) on a real host;
+- the container image for PDF extraction, and any container runtime: every trial reading was from abstracts (a CI
+  job is set up to build the image and extract one PDF on Linux, but no reading has used it);
+- Docker or Compose, including this repository's `Dockerfile` and `compose.yaml`;
+- a local llama.cpp server on this version;
+- the hosted API: no key was available, so the hosted backend and its batch route were tested only against a fake
+  server;
+- `tailscale serve`, and the Linux socket-owner check against a real `tailscaled`;
+- Windows (unsupported);
+- operation over weeks.
+
+The ranking measurements in [docs/RANKING.md](docs/RANKING.md) were graded by a second language model, not by
+people, on three topics.
 
 ## Project layout
 
 ```text
 src/paperwatch/
-  commands/       one module per CLI command
-  collection/     arXiv feeds, OpenAlex searches, historical search, full-text acquisition
-  seeds/          Zotero and CSL JSON seed sync
-  screening/      embedding model, scoring, and daily promotion
-  reading/        passages, reading plan, evidence checks, reading-priority rubric
-  references/     reference fetching and selection
-  comparisons/    comparisons of reviews on the same question
-  reporting/      daily cutoff, report selection, writer synthesis and fallback
-  rendering/      Markdown notes and reports (escaping, atomic writes)
-  monitor/        the read-only monitor page: snapshot, schedule, web server, static page
-  roles/          prompt, output schema, and checks for each model role
-  llm/            llama.cpp client, inference lock, outage handling
-  network/        provider rules, secure fetcher, request ledger, egress guard
-  deployment/     settings-file split, daily schedule and pilot systemd units
-  templates/      default config.toml and topics.toml
-setup.sh          one-step install / update from settings/paperwatch.toml
-deploy/           the steps setup.sh runs: installation, accounts, firewall, extractor image, trial run
-settings/         your private settings file and keys (gitignored) and examples
+  core/           vocabulary without dependencies: ids, records, dates, errors, clock
+  security/       egress guard, log and terminal redaction, Markdown safety, dashboard credentials
+  config/         typed, validated settings: one module per section, the loader, templates/
+  storage/        the SQLite database: schema, one store per area, the source cache
+  models/         model backends (llama.cpp, Anthropic, fake), embedders, inference slots, spend limits
+  providers/      provider rules, the gateway, response parsers, provider pauses
+  topics/         topic life cycle, seeds, the research profile
+  roles/          one module per model role: prompt, output schema, host-side checks
+  rendering/      Markdown notes for papers and comparisons
+  pipeline/       discovery, screening, fulltext, reading, comparisons, reporting, evaluation
+  app/            wiring: application context, collect and report runs, worker, scheduler, demo, backup
+  interfaces/     cli (one module per command) and dashboard (server, JSON API, static page)
+  deployment/     the setup script's settings file, systemd units
+  demo/           the invented corpus of the demo and the ranking benchmark
+setup.sh          install or update from settings/paperwatch.toml
+deploy/           the steps setup.sh runs: installation, accounts, firewall, extractor image
+settings/         your private settings file and keys (gitignored), and examples
 tests/            offline test suite, one file per feature
-docs/             performance measurements
-.github/          CI, CodeQL, Dependabot, and the release workflow
+docs/             architecture, ranking, performance, dashboard API, upgrading, the hardened-deployment checklist
 ```
 
 ## Development
@@ -313,21 +795,12 @@ docs/             performance measurements
 ```bash
 uv sync                      # the package plus the development tools
 uv run pre-commit install    # checks each commit: ruff, Biome, ShellCheck, mypy, secrets, the commit message
-uv run pytest                # offline: a fake model, fake paper providers, and a lightweight test embedder
+uv run pytest                # offline: a fake model, fake paper providers, a lightweight test embedder
 ```
 
-Optional tests against real components:
+[CONTRIBUTING.md](CONTRIBUTING.md) has the checks, the architecture and security rules, how to add a provider
+operation, a model backend, a role, a pipeline stage, a store or a schema change, and how releases are made.
 
-```bash
-PAPERWATCH_LIVE_MODEL=1 uv run pytest -m live_model                                       # real llama.cpp server
-PAPERWATCH_TEST_EXTRACTOR_IMAGE=<image id> uv run pytest -k real_podman                   # real extractor sandbox
-PAPERWATCH_TEST_EMBEDDING_MODEL_DIR=<home>/models/bge-base-en-v1.5 uv run pytest -k real_onnx   # real screening model
-```
-
-CI runs every check, the tests on Python 3.12 to 3.14, and the real-Podman sandbox test on each push and pull
-request. [CONTRIBUTING.md](CONTRIBUTING.md) describes the checks, the commit messages (Conventional Commits), the
-coding standards and security rules, and how releases are made; [CHANGELOG.md](CHANGELOG.md) lists the changes.
-
-## License
+## Licence
 
 [MIT](LICENSE)

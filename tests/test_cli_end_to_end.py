@@ -22,7 +22,7 @@ def test_recorded_paper_flows_through_cli_with_fake_model(initialized_home: Pape
 
     collect_result = initialized_home.run_cli("collect", "--fixture", str(RECORDED_PAPER_FIXTURE))
     assert collect_result.exit_code == 0, collect_result.stderr
-    assert "1 new" in collect_result.stdout and "Promotion: 1 paper(s) queued for review now" in collect_result.stdout
+    assert "1 new" in collect_result.stdout and "Promotion: 1 paper queued for review now" in collect_result.stdout
 
     work_result = initialized_home.run_cli("work", "--once")
     assert work_result.exit_code == 0, work_result.stderr
@@ -50,8 +50,8 @@ def test_recorded_paper_flows_through_cli_with_fake_model(initialized_home: Pape
 
     # Re-collecting the same paper must not create a second paper or a second reading.
     recollect_result = initialized_home.run_cli("collect", "--fixture", str(RECORDED_PAPER_FIXTURE))
-    assert "0 new, 1 already known, 0 new reading(s) of promoted papers queued" in recollect_result.stdout
-    assert "Promotion: 0 paper(s) queued for review now" in recollect_result.stdout
+    assert "0 new, 1 already known, 0 new readings of promoted papers queued" in recollect_result.stdout
+    assert "Promotion: 0 papers queued for review now" in recollect_result.stdout
     assert len(initialized_home.query("SELECT * FROM jobs")) == 1
 
     # Re-running the report for the same date changes nothing.
@@ -59,7 +59,7 @@ def test_recorded_paper_flows_through_cli_with_fake_model(initialized_home: Pape
     assert initialized_home.run_cli("report", "--date", report_date, "--early").exit_code == 0
     assert report_path.read_bytes() == report_bytes_before
 
-    status_result = initialized_home.run_cli("status")
+    status_result = initialized_home.run_cli("status", "--all")
     assert status_result.exit_code == 0
     assert "complete 1" in status_result.stdout and "abstract_only 1" in status_result.stdout
 
@@ -71,29 +71,33 @@ def test_unavailable_model_endpoint_names_component_and_preserves_input(initiali
 
     doctor_result = initialized_home.run_cli("doctor")
     assert doctor_result.exit_code == 3
-    assert "FAIL  model-server  health" in doctor_result.stdout
+    assert "FAIL  model:default  health" in doctor_result.stdout
 
     assert initialized_home.run_cli("collect", "--fixture", str(RECORDED_PAPER_FIXTURE)).exit_code == 0
 
     work_result = initialized_home.run_cli("work", "--once")
     assert work_result.exit_code == 3
-    assert "FAILED [model-server]" in work_result.stderr
+    assert "FAILED [model]" in work_result.stderr
     assert "returned to the queue without using an attempt" in work_result.stderr
     assert "is preserved" in work_result.stderr
 
     [paper_row] = initialized_home.query("SELECT status, title, abstract FROM papers")
     [job_row] = initialized_home.query("SELECT status, attempts, last_error_component FROM jobs")
     assert paper_row["status"] == "queued" and paper_row["abstract"]
-    assert (job_row["status"], job_row["attempts"], job_row["last_error_component"]) == ("queued", 0, "model-server")
+    assert (job_row["status"], job_row["attempts"], job_row["last_error_component"]) == ("queued", 0, "model")
     assert initialized_home.query("SELECT COUNT(*) FROM reviews")[0][0] == 0
 
-    status_result = initialized_home.run_cli("status")
-    assert "Model server: PAUSED" in status_result.stdout
+    status_result = initialized_home.run_cli("status", "--all")
+    assert "Model default: " in status_result.stdout and "PAUSED until" in status_result.stdout
 
-    report_result = initialized_home.run_cli("report", "--date", "2026-11-19")
+    # The model went away just now, so the report must end its window now: an early report of today.
+    report_date = initialized_home.make_todays_report_publishable_early()
+    report_result = initialized_home.run_cli("report", "--date", report_date, "--early")
     assert report_result.exit_code == 0
-    report_text = (initialized_home.home_dir / "output" / "daily" / "2026-11-19.md").read_text()
-    assert "Model server: unavailable" in report_text  # an outage is distinguished from a quiet day
+    report_text = (initialized_home.home_dir / "output" / "daily" / f"{report_date}.md").read_text()
+    assert (
+        "Models: local model server 'default' unavailable" in report_text
+    )  # an outage is distinguished from a quiet day
 
     # The preserved input completes once a model is available again.
     initialized_home.use_fake_model()
@@ -105,7 +109,7 @@ def test_unavailable_model_endpoint_names_component_and_preserves_input(initiali
 
 def test_broken_config_names_config_component(initialized_home: PaperwatchHome) -> None:
     initialized_home.replace_in_config('"http://127.0.0.1:8080/v1"', '"https://api.example.com/v1"')
-    status_result = initialized_home.run_cli("status")
+    status_result = initialized_home.run_cli("status", "--all")
     assert status_result.exit_code == 2
     assert "FAILED [config]" in status_result.stderr and "not a loopback address" in status_result.stderr
 
@@ -126,7 +130,7 @@ HEAVY_LIBRARIES = ("numpy", "jsonschema", "httpx", "onnxruntime", "tokenizers")
 def test_building_the_parser_imports_no_heavy_library():
     """`paperwatch --help` (and any argument error) must not pay for numpy, jsonschema, httpx, and the rest."""
     probe = (
-        "import sys, paperwatch.cli as cli; cli.build_argument_parser(); "
+        "import sys, paperwatch.interfaces.cli.main as cli; cli.build_argument_parser(); "
         f"print(sorted(name for name in {HEAVY_LIBRARIES!r} if name in sys.modules))"
     )
     completed = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, timeout=60, check=False)
@@ -135,15 +139,18 @@ def test_building_the_parser_imports_no_heavy_library():
 
 
 def test_every_command_of_the_parser_has_a_runner_that_loads():
-    from paperwatch import cli
+    from paperwatch.interfaces.cli import main as cli
 
     subcommand_actions = [
         action for action in cli.build_argument_parser()._actions if isinstance(action, argparse._SubParsersAction)
     ]
     parser_commands = set(subcommand_actions[0].choices)
-    assert parser_commands == set(cli.COMMAND_RUNNER_LOCATIONS) | {"init", "monitor"}
+    assert parser_commands == set(cli.COMMAND_RUNNER_LOCATIONS) | {"init", "dashboard", "monitor", "run", "demo"}
     for command_name in cli.COMMAND_RUNNER_LOCATIONS:
         assert callable(cli.load_command_runner(command_name))
+    from paperwatch.interfaces.cli.commands.run_command import run_scheduler_command
+
+    assert callable(run_scheduler_command)
 
 
 def test_paperwatch_runs_numpy_with_one_blas_thread_unless_the_operator_chose_otherwise():

@@ -1,8 +1,8 @@
 """Section reader role: read ONE bounded reading section of a long paper and return evidence-backed notes.
 
-Used when a paper's text needs more than one reading section (paperwatch.reading.reading_plan). Each call is a
+Used when a paper's text needs more than one reading section (paperwatch.pipeline.reading.reading_plan). Each call is a
 fresh context holding the orientation (title and abstract, which are not citable here), the section's passages, and
-nothing else. Its validated notes are saved at once (paperwatch.reading.stage_results), so a later timeout does not
+nothing else. Its validated notes are saved at once (paperwatch.storage.reading_stage_results), so a later timeout does not
 repeat this call. The reviewer role then synthesizes the review from all section notes.
 
 Role input (plain data):
@@ -35,12 +35,12 @@ from paperwatch.roles.evidence_fields import (
 from paperwatch.roles.output_guards import find_invented_web_addresses
 
 SECTION_READER_ROLE_NAME = "section_reader"
-# v2 (2026-11-21): the evidence rules tell the model to cite the passage that holds a quoted number (tables are often
-# separate passages). v1 notes passed the same checks, so they are still reused (stage_results.py re-checks them).
-# v3 (2026-11-22, after the second pilot): ids one per entry, the 1200-character limit, and numbers kept out of the
-# uncited section_summary (the reviewer copied them from there and could not cite them). Same schema and checks.
-# v4 (2026-11-23, after the third pilot): a finding may name the passages that state its numbers (number_passage_ids,
-# an optional field); earlier notes still validate and are reused after passing today's checks.
+# Prompt versions: v2: the evidence rules tell the model to cite the passage that holds a quoted number (tables are
+# often separate passages). v1 notes passed the same checks, so they are still reused (stage_results.py re-checks
+# them). v3: ids one per entry, the 1200-character limit, and numbers kept out of the uncited section_summary (the
+# reviewer would copy them from there and could not cite them). Same schema and checks. v4: a finding may name the
+# passages that state its numbers (number_passage_ids, an optional field); earlier notes still validate and are
+# reused after passing today's checks.
 SECTION_READER_PROMPT_VERSION = "section-reader-v4"
 SECTION_READER_REUSABLE_EARLIER_PROMPT_VERSIONS = ("section-reader-v3", "section-reader-v2", "section-reader-v1")
 FINDING_KINDS = ("other", "research_question", "method", "assumption", "evaluation_setting", "result", "limitation")
@@ -144,4 +144,5 @@ SECTION_READER_ROLE = RoleDefinition(
     find_semantic_problems=_find_section_reader_problems,
     salvage_answer=_salvage_section_reader_answer,
     reusable_earlier_prompt_versions=SECTION_READER_REUSABLE_EARLIER_PROMPT_VERSIONS,
+    calls_can_wait=True,  # its job can be parked until a batch answers (roles/batch_route.py)
 )

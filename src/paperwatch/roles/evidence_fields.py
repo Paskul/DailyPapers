@@ -3,15 +3,15 @@
 Field shapes (every object rejects unknown fields):
     finding     {claim, conditions, passage_id, excerpt, number_passage_ids?}
                 an AUTHORS' claim, quoted from one passage. The optional number_passage_ids (at most 3) name the
-                passages that state the claim's numbers when the quoted passage does not: in the third pilot
-                (2026-11-23) the numbers of 117 results sat in a different passage from their quotation, usually a
-                results table next to the sentence that discusses it. The model may fill it; otherwise the host adds
-                the passage that states the numbers (roles/answer_salvage.py).
+                passages that state the claim's numbers when the quoted passage does not: the numbers of a result
+                often sit in a different passage from its quotation, usually a results table next to the sentence
+                that discusses it. The model may fill it; otherwise the host adds the passage that states the numbers
+                (roles/answer_salvage.py).
     statement   {statement, evidence_status, supporting_passage_ids}
                 evidence_status "insufficient_evidence" lets the reviewer say the text does not support an answer.
                 A statement cites at most 6 passages; the reviewer's three single statements (research question,
-                method, evaluation setting) summarize the whole paper and may cite 10. In the second pilot the cap of
-                6 made the model join ids into one entry ("P18P19", "P35-P37"); roles/answer_salvage.py splits those.
+                method, evaluation setting) summarize the whole paper and may cite 10. A cap of 6 makes a model join ids
+                into one entry ("P18P19", "P35-P37"); roles/answer_salvage.py splits those.
     limitation  {statement, stated_by: authors|reviewer, supporting_passage_ids}
     inference   {inference, supporting_passage_ids}         the MODEL's reasoning, kept apart from authors' claims
     ambiguous   {passage_id, issue}                         a passage that can be read more than one way
@@ -19,8 +19,8 @@ Field shapes (every object rejects unknown fields):
 Enum values are ordered conservative-first ("insufficient_evidence" before "supported"), so the smallest valid
 answer claims nothing. String lengths are checked here, not in the schema: long maxLength bounds make llama.cpp's
 grammar large and slow. The prompt asks for the TARGET lengths; the host rejects only beyond the MAXIMUM lengths,
-because the model overshoots whatever limit it is given by a little (third pilot: methods of 1620 and 1643
-characters against a stated 1600), and a ~10-minute repair call is too high a price for a few sentences.
+because the model overshoots whatever limit it is given by a little (a method of 1620 characters against a stated
+1600, say), and a repair call of several minutes is too high a price for a few sentences.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from paperwatch.reading.evidence_checks import (
+from paperwatch.roles.evidence_checks import (
     PassageTextById,
     check_cited_statement,
     check_quoted_finding,
@@ -39,8 +39,8 @@ EVIDENCE_STATUS_INSUFFICIENT = "insufficient_evidence"
 EVIDENCE_STATUS_SUPPORTED = "supported"
 TARGET_STATEMENT_CHARACTERS = 1200  # what the prompt asks for
 MAXIMUM_STATEMENT_CHARACTERS = 1500  # what the host accepts
-# The reviewer's research question, method and evaluation setting describe the whole paper. Trial of 2026-11-22: two
-# of four first answers had a method of 1352 and 1435 characters, and each cost a ~10-minute repair call.
+# The reviewer's research question, method and evaluation setting describe the whole paper, so they get a longer
+# limit than the other statements: a method of 1400 characters would otherwise cost a repair call of several minutes.
 TARGET_SINGLE_STATEMENT_CHARACTERS = 1600
 MAXIMUM_SINGLE_STATEMENT_CHARACTERS = 2000
 MAXIMUM_PASSAGES_PER_STATEMENT = 6

@@ -38,17 +38,19 @@ body:
     attributes:
       label: Setup mode
       options:
-        - local
-        - hardened
-        - other / not using setup.sh
+        - setup.sh, local mode
+        - setup.sh, hardened mode
+        - paperwatch run from a clone, without setup.sh
+        - container (Dockerfile or compose.yaml)
+        - other
   - type: textarea
     id: doctor
     attributes:
       label: Output of `paperwatch --home <home> doctor`
-      description: It shows the configuration, database, screening model, and model server checks. Check it for anything private first.
+      description: It shows the configuration, database, screening model, extractor, dashboard and model checks. Check it for anything private first.
       render: text
   - type: textarea
     id: environment
     attributes:
       label: Environment
-      description: Linux distribution, Python version, llama.cpp build, and the model you serve.
+      description: Operating system (Linux distribution or macOS version), Python version, the model (llama.cpp build and the model you serve, or the hosted model's name), and the container runtime if any.

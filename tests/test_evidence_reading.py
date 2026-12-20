@@ -5,7 +5,7 @@ Also covered: stable passages with pages and sections, bounded reading sections 
 resumes instead of restarting), one bounded repair, the rubric (4, 3, 2, 3 -> 80/100; evidence capped for abstract
 only; "comparison unavailable"), comparison anchors, the note, holding readings for their source text, switching a
 queued reading to newly extracted full text, and falling back to the abstract when the cached text is gone.
-The fake model (paperwatch.llm.fake_answers) quotes the first words of what it is given, so every answer passes the
+The fake model (paperwatch.roles.fake_answers) quotes the first words of what it is given, so every answer passes the
 real evidence checks; extracted text is installed into the cache directly (no Podman needed).
 """
 
@@ -19,30 +19,33 @@ import pytest
 from conftest import build_in_process_app
 from jsonschema import Draft202012Validator
 
-from paperwatch.catalog import record_collected_paper
-from paperwatch.clock import utc_now, utc_now_timestamp
-from paperwatch.commands.work_command import WorkCycleOutcome, run_single_work_cycle
-from paperwatch.db import write_transaction
-from paperwatch.dispatch_order import dispatch_order_for_older_paper
-from paperwatch.errors import ConfigurationError, ModelCallTimedOut, ModelOutputInvalid
-from paperwatch.jobs import claim_next_due_job
-from paperwatch.llm.fake_answers import build_fake_section_notes
-from paperwatch.llm.fake_client import FakeModelClient
-from paperwatch.reading.evidence_checks import find_numbers_needing_evidence
-from paperwatch.reading.passages import SectionKind, build_abstract_passages, segment_extracted_text
-from paperwatch.reading.reading_plan import plan_full_text_reading
-from paperwatch.reading.reading_priority import score_topic_assessment
-from paperwatch.readings import ReadingEnqueueOutcome, enqueue_reading_if_needed, release_readings_held_for_source_text
-from paperwatch.review_inputs import fingerprint_extracted_reading_text
+from paperwatch.app.worker.work_cycle import WorkCycleOutcome, run_single_work_cycle
+from paperwatch.core.clock import utc_now, utc_now_timestamp
+from paperwatch.core.errors import ModelCallTimedOut, ModelOutputInvalid
+from paperwatch.core.paper_records import CollectedPaperRecord
+from paperwatch.core.reading_priority import score_topic_assessment
+from paperwatch.core.review_inputs import fingerprint_extracted_reading_text
+from paperwatch.pipeline.fulltext.passages import SectionKind, build_abstract_passages, segment_extracted_text
+from paperwatch.pipeline.reading.reading_plan import plan_full_text_reading
 from paperwatch.roles.base import parse_and_validate_role_output
+from paperwatch.roles.evidence_checks import find_numbers_needing_evidence
+from paperwatch.roles.fake_answers import build_fake_model_client, build_fake_section_notes
 from paperwatch.roles.reviewer import REVIEWER_OUTPUT_SCHEMA
 from paperwatch.roles.section_reader import SECTION_READER_ROLE
-from paperwatch.screening.review_promotion import (
+from paperwatch.storage.catalog import record_collected_paper
+from paperwatch.storage.database import write_transaction
+from paperwatch.storage.dispatch_order import dispatch_order_for_older_paper
+from paperwatch.storage.jobs import claim_next_due_job
+from paperwatch.storage.promotions import (
     promote_paper_directly_and_queue_review,
     queue_new_reading_for_promoted_paper_in_transaction,
 )
-from paperwatch.source_cache import store_extracted_text
-from paperwatch.sources.types import CollectedPaperRecord
+from paperwatch.storage.reading_queue import (
+    ReadingEnqueueOutcome,
+    enqueue_reading_if_needed,
+    release_readings_held_for_source_text,
+)
+from paperwatch.storage.source_cache import store_extracted_text
 
 SMALL_READING_LIMITS = {  # several reading sections from a short synthetic paper
     "section_max_characters = 24000": "section_max_characters = 1500",
@@ -192,9 +195,9 @@ def test_full_truncated_and_abstract_only_papers_share_one_schema_and_are_not_re
     ).fetchone()
     assert full_cited["page_number"] == 1  # the fake quotes the first passage of the first section
 
-    section_calls = app.model_client.requests_for_role("section_reader")
+    section_calls = app.model_backend.requests_for_role("section_reader")
     assert len(section_calls) == len(full_record["sections_read"]) + len(truncated_record["sections_read"])
-    calls_after_first_run = len(app.model_client.received_requests)
+    calls_after_first_run = len(app.model_backend.received_requests)
 
     # An unchanged second run reads none of them again.
     with write_transaction(app.connection):
@@ -207,7 +210,7 @@ def test_full_truncated_and_abstract_only_papers_share_one_schema_and_are_not_re
                 app.connection, paper_id, active_seed_paper_ids=frozenset(), max_attempts=3
             )
     assert drain(app) == []
-    assert len(app.model_client.received_requests) == calls_after_first_run
+    assert len(app.model_backend.received_requests) == calls_after_first_run
 
     for paper_id, review_row in reviews.items():  # the worker wrote each permanent note after its commit
         note_text = (app.config.paper_notes_dir / paper_id / f"{review_row['review_id']}.md").read_text()
@@ -254,11 +257,11 @@ def section_answer(**finding_overrides) -> str:
 
 def test_a_valid_finding_passes_and_an_invented_metric_or_unknown_passage_is_rejected():
     assert parse_and_validate_role_output(SECTION_READER_ROLE, section_answer(), SECTION_INPUT)["findings"]
-    with pytest.raises(ModelOutputInvalid, match=r"the number\(s\) 97.3 do not occur in the cited passage"):
+    with pytest.raises(ModelOutputInvalid, match=r"1 number 97.3% does not occur in the cited passage"):
         parse_and_validate_role_output(
             SECTION_READER_ROLE, section_answer(claim="The monitor reached 97.3% accuracy."), SECTION_INPUT
         )
-    with pytest.raises(ModelOutputInvalid, match=r"the number\(s\) 500 do not occur"):
+    with pytest.raises(ModelOutputInvalid, match=r"1 number 500 does not occur"):
         parse_and_validate_role_output(SECTION_READER_ROLE, section_answer(conditions="500 episodes"), SECTION_INPUT)
     with pytest.raises(ModelOutputInvalid, match="passage id 'P99' is not in the input packet"):
         parse_and_validate_role_output(SECTION_READER_ROLE, section_answer(passage_id="P99"), SECTION_INPUT)
@@ -295,7 +298,7 @@ def test_a_timeout_resumes_from_the_saved_sections_instead_of_restarting(reading
             raise ModelCallTimedOut("role 'section_reader' exceeded its time limit (simulated)")
         return json.dumps(build_fake_section_notes(request.role_input))
 
-    app.model_client = FakeModelClient({"section_reader": time_out_on_the_third_section_once})
+    app.model_backend = build_fake_model_client({"section_reader": time_out_on_the_third_section_once})
     paper_id = add_paper(app, "2611.00004v1", "Long paper (synthetic)", extracted_text=synthetic_full_text())
 
     assert drain(app) == [WorkCycleOutcome.JOB_RETRY_SCHEDULED, WorkCycleOutcome.JOB_COMPLETED]
@@ -306,7 +309,7 @@ def test_a_timeout_resumes_from_the_saved_sections_instead_of_restarting(reading
     assert section_call_count == len(sections_read) + 1
     sections_requested = [
         request.role_input["reading_section"]["section_number"]
-        for request in app.model_client.requests_for_role("section_reader")
+        for request in app.model_backend.requests_for_role("section_reader")
     ]
     assert sections_requested[:3] == [1, 2, 3] and sections_requested[3] == 3
     assert len(set(sections_requested)) == len(sections_read)
@@ -377,12 +380,12 @@ def test_an_earlier_review_on_the_same_question_becomes_a_comparison_anchor(read
     app = reading_app
     first_paper_id = add_paper(app, "2611.00005v1", "First paper (synthetic)")
     drain(app)
-    first_assessor_input = app.model_client.requests_for_role("topic_assessor")[0].role_input
+    first_assessor_input = app.model_backend.requests_for_role("topic_assessor")[0].role_input
     assert first_assessor_input["topics"][0]["comparison_available"] is False
 
     add_paper(app, "2611.00006v1", "Second paper (synthetic)")
     drain(app)
-    second_topic_input = app.model_client.requests_for_role("topic_assessor")[1].role_input["topics"][0]
+    second_topic_input = app.model_backend.requests_for_role("topic_assessor")[1].role_input["topics"][0]
     first_review_id = app.connection.execute(
         "SELECT review_id FROM reviews WHERE paper_id = ?", (first_paper_id,)
     ).fetchone()[0]
@@ -402,12 +405,18 @@ def test_an_earlier_review_on_the_same_question_becomes_a_comparison_anchor(read
     assert f"Compared reviews: `{first_review_id}`" in second_note  # an id in a code span is never escaped
 
 
-def test_a_reading_section_that_cannot_fit_the_context_budget_is_refused_at_config_load(tmp_path):
-    with pytest.raises(ConfigurationError, match="exceeds model.required_context_tokens"):
-        build_in_process_app(
-            tmp_path / "home", config_replacements={"section_max_characters = 24000": "section_max_characters = 300000"}
-        )
-    assert "section_max_characters = 300000" in (tmp_path / "home" / "config.toml").read_text()
+def test_a_reading_section_larger_than_the_model_can_take_is_cut_to_the_models_capacity(tmp_path):
+    from paperwatch.app.context import reading_capacity
+
+    app = build_in_process_app(
+        tmp_path / "home", config_replacements={"section_max_characters = 24000": "section_max_characters = 300000"}
+    )
+    capacity = reading_capacity(app.config, app.model_registry)
+    section_reader_limits = app.config.role_limits["section_reader"]
+    # 81920-token context, 16384 reserved for the answer: far less than 300000 characters fit one call.
+    assert 100_000 < capacity.section_reader_characters < 300_000
+    assert capacity.section_reader_characters < (81920 - section_reader_limits.max_output_tokens) * 4
+    app.close()
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -463,4 +472,4 @@ def test_missing_cached_text_falls_back_to_the_abstract_without_a_model_call(rea
         == "abstract_only"
     )
     assert app.connection.execute("SELECT extraction_status FROM edition_source_texts").fetchone()[0] == "failed"
-    assert app.model_client.requests_for_role("section_reader") == []
+    assert app.model_backend.requests_for_role("section_reader") == []
