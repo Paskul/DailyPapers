@@ -33,14 +33,22 @@ export function createReportsView(route) {
 
   function renderList() {
     renderIfChanged(listRegion, [loaded.items, chosenDate], () => {
-      if (!loaded.items.length) return [emptyState("No reports yet.", "A report appears here after each day's cutoff.")];
+      if (!loaded.items.length)
+        return [emptyState("No reports yet.", "A report appears here after each day's cutoff.")];
       const list = el("ul", "date-list");
       for (const item of loaded.items) {
         const link = pageLink(formatDate(item.report_date), `reports/${item.report_date}`);
         if (item.report_date === chosenDate) link.setAttribute("aria-current", "page");
         link.dataset.focusKey = `report-${item.report_date}`;
         list.append(
-          h("li", "", [link, el("span", "subtle", ` ${plural(item.item_count, "paper")}${item.status === "published" ? "" : ` · ${STATUS_WORDS[item.status] || item.status}`}`)]),
+          h("li", "", [
+            link,
+            el(
+              "span",
+              "subtle",
+              ` ${plural(item.item_count, "paper")}${item.status === "published" ? "" : ` · ${STATUS_WORDS[item.status] || item.status}`}`,
+            ),
+          ]),
         );
       }
       return [list];
@@ -70,7 +78,9 @@ export function createReportsView(route) {
       renderIfChanged(reportRegion, report, renderReport);
     } catch (error) {
       if (error instanceof ApiError && error.status === 404) {
-        renderIfChanged(reportRegion, "missing", () => [el("p", "empty-state", `There is no report for ${chosenDate}.`)]);
+        renderIfChanged(reportRegion, "missing", () => [
+          el("p", "empty-state", `There is no report for ${chosenDate}.`),
+        ]);
         return;
       }
       throw error;
@@ -143,9 +153,11 @@ function renderReport(report) {
     body.append(link);
     const reason = item.review_id ? reasons[item.review_id] : null;
     if (reason) body.append(el("p", "item-reason", reason));
-    if (item.one_sentence_summary && item.one_sentence_summary !== reason) body.append(el("p", "item-summary", item.one_sentence_summary));
+    if (item.one_sentence_summary && item.one_sentence_summary !== reason)
+      body.append(el("p", "item-summary", item.one_sentence_summary));
     const meta = [item.best_topic_key, words(item.entry_label), item.coverage ? words(item.coverage) : null];
-    if (item.reading_priority !== null && item.reading_priority !== undefined) meta.push(`priority ${item.reading_priority}`);
+    if (item.reading_priority !== null && item.reading_priority !== undefined)
+      meta.push(`priority ${item.reading_priority}`);
     if (item.previous_report_date) meta.push(`earlier in the report of ${formatDate(item.previous_report_date)}`);
     body.append(el("p", "item-meta", meta.filter(Boolean).join(" · ")));
     node.append(body);

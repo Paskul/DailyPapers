@@ -21,7 +21,12 @@ function partsOf(periodParts, spend) {
     parts.push({ value, label: `${words}: ${formatMoney(value)}`, className, phrase: words });
   }
   const batch = spend.may_still_arrive_usd || 0;
-  parts.push({ value: batch, label: `${BATCH_PART[1]}: ${formatMoney(batch)}`, className: BATCH_PART[2], phrase: `that ${BATCH_PART[1]} may still cost` });
+  parts.push({
+    value: batch,
+    label: `${BATCH_PART[1]}: ${formatMoney(batch)}`,
+    className: BATCH_PART[2],
+    phrase: `that ${BATCH_PART[1]} may still cost`,
+  });
   return parts;
 }
 
@@ -47,7 +52,16 @@ export function spendMeters(spend) {
   for (const [label, name, total, periodParts, limit] of periods) {
     const counted = total + (spend.may_still_arrive_usd || 0);
     const parts = partsOf(periodParts, spend).filter((part) => part.value > 0);
-    wrapper.append(meter(label, counted, limit || null, `${formatMoney(counted)} of ${limit ? formatMoney(limit) : "no limit"}`, null, parts));
+    wrapper.append(
+      meter(
+        label,
+        counted,
+        limit || null,
+        `${formatMoney(counted)} of ${limit ? formatMoney(limit) : "no limit"}`,
+        null,
+        parts,
+      ),
+    );
     sentences.append(el("li", "subtle", describePeriod(name, total, periodParts, limit, spend)));
   }
   wrapper.append(sentences);

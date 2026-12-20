@@ -106,7 +106,14 @@ export function onSessionChange(listener) {
 }
 
 function sessionFingerprint() {
-  return JSON.stringify([session.loaded, session.mayWrite, session.operator, session.viewerAccess, session.signIn, session.banner]);
+  return JSON.stringify([
+    session.loaded,
+    session.mayWrite,
+    session.operator,
+    session.viewerAccess,
+    session.signIn,
+    session.banner,
+  ]);
 }
 
 // The page_version the first session answer carried; a later answer that differs means the server was upgraded.
@@ -159,7 +166,11 @@ export async function loadSession() {
 
 // `recheckOnRefusal` is false for signing in, where 401 means a wrong token, not a changed session.
 async function postJson(path, payload, withSecret, recheckOnRefusal = true) {
-  const headers = { "Content-Type": "application/json", "X-Paperwatch-Request": "1", ...(withSecret ? secretHeaders() : {}) };
+  const headers = {
+    "Content-Type": "application/json",
+    "X-Paperwatch-Request": "1",
+    ...(withSecret ? secretHeaders() : {}),
+  };
   const response = await fetch(API + path, {
     method: "POST",
     headers,

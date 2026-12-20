@@ -4,7 +4,19 @@
 
 import { ApiError, getJson, query } from "../api.js";
 import { ratingMarks, signalBar } from "../charts.js";
-import { button, el, emptyState, externalLink, facts, h, pageLink, renderIfChanged, section, statusBadge, table } from "../dom.js";
+import {
+  button,
+  el,
+  emptyState,
+  externalLink,
+  facts,
+  h,
+  pageLink,
+  renderIfChanged,
+  section,
+  statusBadge,
+  table,
+} from "../dom.js";
 import { formatDate, formatDayTime, formatNumber, formatPercent, routeLabel, words } from "../format.js";
 import { showControls, showPrivate } from "../page.js";
 import { statusLine, submitRequest } from "../writes.js";
@@ -61,15 +73,30 @@ export function createPaperView(route) {
       if (error instanceof ApiError && error.status === 404) {
         renderIfChanged(headerRegion, "missing", () => [
           el("h1", "", "No such paper"),
-          emptyState("This paper is not in the catalog (it may have been removed by retention).", pageLink("Back to the papers", "papers")),
+          emptyState(
+            "This paper is not in the catalog (it may have been removed by retention).",
+            pageLink("Back to the papers", "papers"),
+          ),
         ]);
         return;
       }
       throw error;
     }
     const privateShown = showPrivate();
-    renderIfChanged(headerRegion, detail.paper ? [detail.paper, detail.links, detail.withdrawal, detail.possible_matches, detail.exclusion, detail.note, privateShown] : null, () =>
-      renderHeader(detail),
+    renderIfChanged(
+      headerRegion,
+      detail.paper
+        ? [
+            detail.paper,
+            detail.links,
+            detail.withdrawal,
+            detail.possible_matches,
+            detail.exclusion,
+            detail.note,
+            privateShown,
+          ]
+        : null,
+      () => renderHeader(detail),
     );
     // The controls hold form input: build them once per paper and visibility, never on a poll.
     const controlsKey = `${paperId}:${showControls()}:${privateShown}:${detail.scores.map((score) => score.topic_key).join(",")}`;
@@ -77,15 +104,23 @@ export function createPaperView(route) {
       controlsFor = controlsKey;
       controlsRegion.replaceChildren(...(showControls() ? [renderControls(detail)] : []));
     }
-    renderIfChanged(foundRegion, [detail.discoveries, detail.editions, detail.citation_counts, detail.report_appearances], () => renderFound(detail));
-    renderIfChanged(chosenRegion, [detail.scores, detail.triage, detail.promotion, privateShown], () => renderChosen(detail));
+    renderIfChanged(
+      foundRegion,
+      [detail.discoveries, detail.editions, detail.citation_counts, detail.report_appearances],
+      () => renderFound(detail),
+    );
+    renderIfChanged(chosenRegion, [detail.scores, detail.triage, detail.promotion, privateShown], () =>
+      renderChosen(detail),
+    );
     renderIfChanged(reviewRegion, [detail.review, detail.reviews, privateShown], () =>
       renderReview(detail, (nextReviewId) => {
         reviewId = nextReviewId;
         refresh().catch(() => {});
       }),
     );
-    renderIfChanged(restRegion, [detail.feedback, detail.jobs, detail.source_texts, privateShown], () => renderRest(detail));
+    renderIfChanged(restRegion, [detail.feedback, detail.jobs, detail.source_texts, privateShown], () =>
+      renderRest(detail),
+    );
   }
 
   return { title: "Paper", refreshMs: 60000, element, refresh };
@@ -98,7 +133,9 @@ function renderHeader(detail) {
   const nodes = [el("h1", "paper-title", paper.title)];
   if (paper.authors && paper.authors.length) {
     const shown = paper.authors.slice(0, 12).join(", ");
-    nodes.push(el("p", "authors", paper.authors.length > 12 ? `${shown}, and ${paper.authors.length - 12} more` : shown));
+    nodes.push(
+      el("p", "authors", paper.authors.length > 12 ? `${shown}, and ${paper.authors.length - 12} more` : shown),
+    );
   }
   const links = [];
   if (detail.links.arxiv) links.push(externalLink("arXiv", detail.links.arxiv));
@@ -116,19 +153,36 @@ function renderHeader(detail) {
   );
   if (detail.note) nodes.push(renderNote(detail.note));
   if (detail.withdrawal) {
-    nodes.push(h("p", "notice", [statusBadge("critical", "Withdrawn"), ` ${words(detail.withdrawal.notice_kind)}, reported by ${detail.withdrawal.reported_by_route} on ${formatDayTime(detail.withdrawal.detected_at)}.`]));
+    nodes.push(
+      h("p", "notice", [
+        statusBadge("critical", "Withdrawn"),
+        ` ${words(detail.withdrawal.notice_kind)}, reported by ${detail.withdrawal.reported_by_route} on ${formatDayTime(detail.withdrawal.detected_at)}.`,
+      ]),
+    );
   }
   if (detail.exclusion) {
     const reason = detail.exclusion.reason ? ` ${detail.exclusion.reason}` : "";
-    const kind = detail.exclusion.kind === "possible_copy" ? "it may be a copy of another paper" : "its work type or language is not admitted";
-    const notice = h("p", "notice", [statusBadge("warning", "Kept out of promotion"), ` ${kind}.${showPrivate() ? reason : ""}`]);
-    if (detail.exclusion.related_paper_id) notice.append(" ", pageLink("the other paper", `papers/${detail.exclusion.related_paper_id}`));
+    const kind =
+      detail.exclusion.kind === "possible_copy"
+        ? "it may be a copy of another paper"
+        : "its work type or language is not admitted";
+    const notice = h("p", "notice", [
+      statusBadge("warning", "Kept out of promotion"),
+      ` ${kind}.${showPrivate() ? reason : ""}`,
+    ]);
+    if (detail.exclusion.related_paper_id)
+      notice.append(" ", pageLink("the other paper", `papers/${detail.exclusion.related_paper_id}`));
     nodes.push(notice);
   }
   if (detail.possible_matches && detail.possible_matches.length) {
     const list = el("ul", "plain-list");
     for (const match of detail.possible_matches) {
-      list.append(h("li", "", [pageLink(match.other_paper_id, `papers/${match.other_paper_id}`), ` ${words(match.match_reason)} (${words(match.resolution)})`]));
+      list.append(
+        h("li", "", [
+          pageLink(match.other_paper_id, `papers/${match.other_paper_id}`),
+          ` ${words(match.match_reason)} (${words(match.resolution)})`,
+        ]),
+      );
     }
     nodes.push(h("div", "notice", [el("p", "", "This may be the same work as:"), list]));
   }
@@ -144,12 +198,21 @@ function renderHeader(detail) {
 function renderNote(note) {
   const box = el("div", "notice note-notice");
   // reason_text is the server's sentence, the same one `paperwatch explain` and the report use.
-  box.append(h("p", "", [statusBadge("warning", "Noted, not read"), ` ${formatDayTime(note.noted_at)}: ${note.reason_text || words(note.note_reason)}. A model never reads a paper from its title alone.`]));
+  box.append(
+    h("p", "", [
+      statusBadge("warning", "Noted, not read"),
+      ` ${formatDayTime(note.noted_at)}: ${note.reason_text || words(note.note_reason)}. A model never reads a paper from its title alone.`,
+    ]),
+  );
   const ranked = [];
   if (note.topic_key) ranked.push(`for ${note.topic_key}`);
   if (note.rank_in_topic) ranked.push(`at rank ${note.rank_in_topic}${note.pool_size ? ` of ${note.pool_size}` : ""}`);
-  if (note.triage_rating !== null && note.triage_rating !== undefined) ranked.push(`rated ${note.triage_rating} of 4 from its title`);
-  if (ranked.length) box.append(el("p", "", `It ranked ${ranked.join(", ")}. Its reading slot went to the next paper that could be read.`));
+  if (note.triage_rating !== null && note.triage_rating !== undefined)
+    ranked.push(`rated ${note.triage_rating} of 4 from its title`);
+  if (ranked.length)
+    box.append(
+      el("p", "", `It ranked ${ranked.join(", ")}. Its reading slot went to the next paper that could be read.`),
+    );
   box.append(
     el(
       "p",
@@ -208,7 +271,13 @@ function renderControls(detail) {
   form.append(h("div", "field actions", buttons));
   form.addEventListener("submit", (event) => event.preventDefault());
   panel.append(form);
-  panel.append(el("p", "subtle", "“Use as example paper” also adds it to the topic's example papers. Read next puts its reading before all other work."));
+  panel.append(
+    el(
+      "p",
+      "subtle",
+      "“Use as example paper” also adds it to the topic's example papers. Read next puts its reading before all other work.",
+    ),
+  );
   panel.append(status);
   return panel;
 }
@@ -220,7 +289,12 @@ function renderFound(detail) {
   if (detail.discoveries.length) {
     panel.append(
       table(
-        [["Route", ""], ["When", "nowrap"], ["Announced as", ""], ["Rank at the source", "num"]],
+        [
+          ["Route", ""],
+          ["When", "nowrap"],
+          ["Announced as", ""],
+          ["Rank at the source", "num"],
+        ],
         detail.discoveries.map((discovery) => [
           routeLabel(discovery.route),
           formatDayTime(discovery.discovered_at),
@@ -237,18 +311,32 @@ function renderFound(detail) {
     panel.append(el("h3", "", "Editions"));
     const list = el("ul", "plain-list");
     for (const edition of detail.editions) {
-      list.append(el("li", "", `${edition.version_label || edition.edition_key}: ${formatDate(edition.published_date)}, first seen ${formatDayTime(edition.first_seen_at)} by ${edition.first_seen_route}`));
+      list.append(
+        el(
+          "li",
+          "",
+          `${edition.version_label || edition.edition_key}: ${formatDate(edition.published_date)}, first seen ${formatDayTime(edition.first_seen_at)} by ${edition.first_seen_route}`,
+        ),
+      );
     }
     panel.append(list);
   }
   if (detail.citation_counts.length) {
-    panel.append(el("p", "subtle", `Citations: ${detail.citation_counts.map((count) => `${count.citation_count} (${count.counted_by})`).join(", ")}.`));
+    panel.append(
+      el(
+        "p",
+        "subtle",
+        `Citations: ${detail.citation_counts.map((count) => `${count.citation_count} (${count.counted_by})`).join(", ")}.`,
+      ),
+    );
   }
   if (detail.report_appearances.length) {
     const appearances = el("p", "subtle", "In the reports of ");
     detail.report_appearances.forEach((appearance, index) => {
       if (index) appearances.append(", ");
-      appearances.append(pageLink(`${formatDate(appearance.report_date)} (#${appearance.rank})`, `reports/${appearance.report_date}`));
+      appearances.append(
+        pageLink(`${formatDate(appearance.report_date)} (#${appearance.rank})`, `reports/${appearance.report_date}`),
+      );
     });
     panel.append(appearances);
   }
@@ -266,10 +354,18 @@ function renderChosen(detail) {
     panel.append(el("p", "lead", sentence));
     panel.append(
       facts([
-        ["Rank in its topic", explanation.rank_in_topic ? `${explanation.rank_in_topic} of ${explanation.pool_size}` : null],
+        [
+          "Rank in its topic",
+          explanation.rank_in_topic ? `${explanation.rank_in_topic} of ${explanation.pool_size}` : null,
+        ],
         ["Screening score", formatNumber(promotion.screening_score, 3)],
         ["Fusion", explanation.fusion_note || words(promotion.fusion)],
-        ["Overlap with papers already taken", explanation.redundancy === undefined || explanation.redundancy === null ? null : formatPercent(explanation.redundancy)],
+        [
+          "Overlap with papers already taken",
+          explanation.redundancy === undefined || explanation.redundancy === null
+            ? null
+            : formatPercent(explanation.redundancy),
+        ],
       ]),
     );
   } else {
@@ -279,7 +375,12 @@ function renderChosen(detail) {
   if (triage.length) {
     panel.append(el("h3", "", "Abstract rating"));
     const withReason = showPrivate() && triage.some((entry) => entry.reason);
-    const columns = [["Topic", "ident"], ["Rating", "nowrap"], ["Short list", ""], ["Rated", "nowrap"]];
+    const columns = [
+      ["Topic", "ident"],
+      ["Rating", "nowrap"],
+      ["Short list", ""],
+      ["Rated", "nowrap"],
+    ];
     if (withReason) columns.push(["The model's reason (private)", ""]);
     panel.append(
       table(
@@ -287,12 +388,16 @@ function renderChosen(detail) {
         triage.map((entry) => {
           let rating = "not rated yet";
           if (entry.rating !== null && entry.rating !== undefined) {
-            rating = entry.current ? ratingMarks(entry.rating) : h("span", "", [ratingMarks(entry.rating), " stale: the topic or the prompt changed"]);
+            rating = entry.current
+              ? ratingMarks(entry.rating)
+              : h("span", "", [ratingMarks(entry.rating), " stale: the topic or the prompt changed"]);
           }
           const row = [
             entry.topic_key,
             rating,
-            entry.shortlisted ? `on it (${INCLUSION_WORDS[entry.inclusion] || words(entry.inclusion)}, rank ${entry.fused_rank})` : "not on it",
+            entry.shortlisted
+              ? `on it (${INCLUSION_WORDS[entry.inclusion] || words(entry.inclusion)}, rank ${entry.fused_rank})`
+              : "not on it",
             entry.rated_at ? formatDayTime(entry.rated_at) : "—",
           ];
           if (withReason) row.push(entry.reason ? el("span", "private-text", entry.reason) : "");
@@ -301,7 +406,8 @@ function renderChosen(detail) {
         "Abstract ratings",
       ),
     );
-    if (!showPrivate() && showControls()) panel.append(el("p", "subtle", "The model's reasons are hidden with the private text."));
+    if (!showPrivate() && showControls())
+      panel.append(el("p", "subtle", "The model's reasons are hidden with the private text."));
   }
   if (!detail.scores.length) {
     panel.append(el("p", "subtle", "No topic has scored this paper."));
@@ -309,12 +415,17 @@ function renderChosen(detail) {
   }
   for (const score of detail.scores) {
     const block = el("div", "score-block");
-    block.append(el("h3", "", `${score.topic_key}${score.topic_status !== "active" ? ` (${words(score.topic_status)})` : ""}`));
+    block.append(
+      el("h3", "", `${score.topic_key}${score.topic_status !== "active" ? ` (${words(score.topic_status)})` : ""}`),
+    );
     block.append(
       facts([
         ["Fused score", formatNumber(score.fused_score, 3)],
         ["Raw score", formatNumber(score.raw_score, 3)],
-        ["Matched phrases", score.matched_phrases && score.matched_phrases.length ? score.matched_phrases.join(", ") : null],
+        [
+          "Matched phrases",
+          score.matched_phrases && score.matched_phrases.length ? score.matched_phrases.join(", ") : null,
+        ],
         ["Read from", score.title_only ? "the title only" : null],
       ]),
     );
@@ -323,7 +434,16 @@ function renderChosen(detail) {
     for (const [name, value] of Object.entries(score.signals || {})) {
       rows.push([SIGNAL_WORDS[name] || words(name), signalBar(value, words(name))]);
     }
-    block.append(table([["Signal", ""], ["Value (0 to 1)", "signal-cell"]], rows, `Signals for ${score.topic_key}`));
+    block.append(
+      table(
+        [
+          ["Signal", ""],
+          ["Value (0 to 1)", "signal-cell"],
+        ],
+        rows,
+        `Signals for ${score.topic_key}`,
+      ),
+    );
     panel.append(block);
   }
   return [panel];
@@ -334,15 +454,24 @@ function renderChosen(detail) {
 function passageButtons(ids) {
   const wrapper = el("span", "passage-refs");
   for (const reference of ids || []) {
-    const id = typeof reference === "string" ? reference : reference && typeof reference.passage_id === "string" ? reference.passage_id : null;
+    const id =
+      typeof reference === "string"
+        ? reference
+        : reference && typeof reference.passage_id === "string"
+          ? reference.passage_id
+          : null;
     if (!id) continue;
-    const referenceButton = button(id, () => {
-      const target = document.getElementById(`passage-${id}`);
-      if (target) {
-        target.scrollIntoView({ block: "center" });
-        target.focus({ preventScroll: true });
-      }
-    }, "passage-ref");
+    const referenceButton = button(
+      id,
+      () => {
+        const target = document.getElementById(`passage-${id}`);
+        if (target) {
+          target.scrollIntoView({ block: "center" });
+          target.focus({ preventScroll: true });
+        }
+      },
+      "passage-ref",
+    );
     referenceButton.setAttribute("aria-label", `evidence passage ${id}`);
     wrapper.append(referenceButton);
   }
@@ -351,14 +480,18 @@ function passageButtons(ids) {
 
 function statementItem(label, statementObject) {
   if (!statementObject) return null;
-  const text = typeof statementObject === "string" ? statementObject : statementObject.statement || statementObject.claim;
+  const text =
+    typeof statementObject === "string" ? statementObject : statementObject.statement || statementObject.claim;
   if (!text) return null;
-  const ids = statementObject.supporting_passage_ids || (statementObject.passage_id ? [statementObject.passage_id] : statementObject.evidence);
+  const ids =
+    statementObject.supporting_passage_ids ||
+    (statementObject.passage_id ? [statementObject.passage_id] : statementObject.evidence);
   const node = el("div", "statement");
   if (label) node.append(el("h4", "", label));
   node.append(h("p", "", [text, " ", passageButtons(Array.isArray(ids) ? ids : [])]));
   if (statementObject.conditions) node.append(el("p", "subtle", `Conditions: ${statementObject.conditions}`));
-  if (statementObject.evidence_status && statementObject.evidence_status !== "supported") node.append(el("p", "subtle", `Evidence: ${words(statementObject.evidence_status)}`));
+  if (statementObject.evidence_status && statementObject.evidence_status !== "supported")
+    node.append(el("p", "subtle", `Evidence: ${words(statementObject.evidence_status)}`));
   return node;
 }
 
@@ -366,7 +499,8 @@ function listOfStatements(label, items) {
   if (!items || !items.length) return null;
   const wrapper = el("div", "statement-list");
   wrapper.append(el("h4", "", label));
-  for (const item of items) wrapper.append(statementItem(null, item) || el("p", "", typeof item === "string" ? item : ""));
+  for (const item of items)
+    wrapper.append(statementItem(null, item) || el("p", "", typeof item === "string" ? item : ""));
   return wrapper;
 }
 
@@ -381,7 +515,11 @@ function renderReview(detail, chooseReview) {
     const choose = el("select");
     choose.id = "review-choice";
     for (const summary of detail.reviews) {
-      const option = el("option", "", `${formatDayTime(summary.completed_at)} · ${words(summary.coverage)} · ${words(summary.reading_generation)}`);
+      const option = el(
+        "option",
+        "",
+        `${formatDayTime(summary.completed_at)} · ${words(summary.coverage)} · ${words(summary.reading_generation)}`,
+      );
       option.value = summary.review_id;
       choose.append(option);
     }
@@ -391,10 +529,22 @@ function renderReview(detail, chooseReview) {
     label.htmlFor = choose.id;
     panel.append(h("div", "field inline", [label, choose]));
   }
-  panel.append(el("p", "subtle", `${words(review.coverage)} · ${review.model_identity || "model"} · ${formatDayTime(review.completed_at)}`));
+  panel.append(
+    el(
+      "p",
+      "subtle",
+      `${words(review.coverage)} · ${review.model_identity || "model"} · ${formatDayTime(review.completed_at)}`,
+    ),
+  );
   const content = review.content || {};
   if (content.one_sentence_summary) panel.append(el("p", "lead", content.one_sentence_summary));
-  if (content.insufficient_evidence) panel.append(h("p", "notice", [statusBadge("warning", "Thin evidence"), " The reviewer found too little in the text to judge it well."]));
+  if (content.insufficient_evidence)
+    panel.append(
+      h("p", "notice", [
+        statusBadge("warning", "Thin evidence"),
+        " The reviewer found too little in the text to judge it well.",
+      ]),
+    );
   for (const node of [
     statementItem("Research question", content.research_question),
     statementItem("Method", content.method),
@@ -416,8 +566,14 @@ function renderReview(detail, chooseReview) {
       const item = el("li", "passage");
       item.id = `passage-${passage.passage_id}`;
       item.tabIndex = -1;
-      const where = [passage.section_title, passage.page_number ? `page ${passage.page_number}` : null].filter(Boolean).join(", ");
-      item.append(el("span", "passage-id", passage.passage_id), el("span", "subtle", where ? ` ${where}` : ""), el("p", "", passage.passage_text));
+      const where = [passage.section_title, passage.page_number ? `page ${passage.page_number}` : null]
+        .filter(Boolean)
+        .join(", ");
+      item.append(
+        el("span", "passage-id", passage.passage_id),
+        el("span", "subtle", where ? ` ${where}` : ""),
+        el("p", "", passage.passage_text),
+      );
       list.append(item);
     }
     details.append(list);
@@ -438,7 +594,13 @@ function renderAssessments(assessments) {
   }
   for (const assessment of assessments) {
     const block = el("div", "assessment");
-    block.append(el("h3", "", `${assessment.topic_key}: reading priority ${assessment.topic_score}${assessment.reassessment ? " (reassessed)" : ""}`));
+    block.append(
+      el(
+        "h3",
+        "",
+        `${assessment.topic_key}: reading priority ${assessment.topic_score}${assessment.reassessment ? " (reassessed)" : ""}`,
+      ),
+    );
     const ratings = (assessment.content && assessment.content.ratings) || {};
     const rows = [];
     for (const [name, rating] of Object.entries(ratings)) {
@@ -446,12 +608,23 @@ function renderAssessments(assessments) {
       row.push(showPrivate() && rating && rating.explanation ? rating.explanation : "");
       rows.push(row);
     }
-    block.append(table([["Rating", ""], ["Value", "nowrap"], [showPrivate() ? "Why" : "", ""]], rows, `Ratings for ${assessment.topic_key}`));
+    block.append(
+      table(
+        [
+          ["Rating", ""],
+          ["Value", "nowrap"],
+          [showPrivate() ? "Why" : "", ""],
+        ],
+        rows,
+        `Ratings for ${assessment.topic_key}`,
+      ),
+    );
     const scoring = assessment.content ? assessment.content.scoring : null;
     if (scoring && scoring.evidence_strength_capped_for_abstract_only) {
       block.append(el("p", "subtle", "Evidence strength was capped because only the abstract was read."));
     }
-    if (showPrivate() && assessment.content && assessment.content.rationale) block.append(el("p", "private-text", assessment.content.rationale));
+    if (showPrivate() && assessment.content && assessment.content.rationale)
+      block.append(el("p", "private-text", assessment.content.rationale));
     panel.append(block);
   }
   return panel;
@@ -461,9 +634,15 @@ function renderComparisons(comparisons) {
   const panel = section("Compared with", "panel");
   for (const comparison of comparisons) {
     const block = el("div", "comparison");
-    block.append(h("h3", "", [pageLink(comparison.other_title || comparison.other_paper_id, `papers/${comparison.other_paper_id}`), el("span", "subtle", ` · ${comparison.topic_key}`)]));
+    block.append(
+      h("h3", "", [
+        pageLink(comparison.other_title || comparison.other_paper_id, `papers/${comparison.other_paper_id}`),
+        el("span", "subtle", ` · ${comparison.topic_key}`),
+      ]),
+    );
     const content = comparison.content || {};
-    if (content.conditions_comparability) block.append(el("p", "subtle", `Conditions: ${words(content.conditions_comparability)}`));
+    if (content.conditions_comparability)
+      block.append(el("p", "subtle", `Conditions: ${words(content.conditions_comparability)}`));
     const conclusion = content.reader_conclusion;
     if (conclusion && conclusion.statement) block.append(el("p", "", conclusion.statement));
     const agreements = (content.agreements || []).map((item) => item.statement).filter(Boolean);
@@ -492,7 +671,13 @@ function renderRest(detail) {
   if (detail.feedback.length) {
     panel.append(
       table(
-        [["Verdict", ""], ["Topic", ""], ["By", ""], ["When", "nowrap"], [showPrivate() ? "Note" : "", ""]],
+        [
+          ["Verdict", ""],
+          ["Topic", ""],
+          ["By", ""],
+          ["When", "nowrap"],
+          [showPrivate() ? "Note" : "", ""],
+        ],
         detail.feedback.map((entry) => [
           words(entry.verdict),
           entry.topic_key || "every topic",
@@ -504,14 +689,22 @@ function renderRest(detail) {
       ),
     );
   } else {
-    panel.append(el("p", "subtle", showControls() ? "No feedback yet: the buttons above mark it." : "No feedback yet."));
+    panel.append(
+      el("p", "subtle", showControls() ? "No feedback yet: the buttons above mark it." : "No feedback yet."),
+    );
   }
   nodes.push(panel);
   const work = section("Work on this paper", "panel");
   if (detail.source_texts.length) {
     work.append(
       table(
-        [["Text", ""], ["Extraction", ""], ["Characters", "num"], ["Attempts", "num"], ["Last error", ""]],
+        [
+          ["Text", ""],
+          ["Extraction", ""],
+          ["Characters", "num"],
+          ["Attempts", "num"],
+          ["Last error", ""],
+        ],
         detail.source_texts.map((text) => [
           `${words(text.acquisition_status)}${text.text_route ? ` (${text.text_route})` : ""}`,
           words(text.extraction_status),
@@ -526,13 +719,26 @@ function renderRest(detail) {
   if (detail.jobs.length) {
     work.append(
       table(
-        [["Job", ""], ["Status", ""], ["Attempts", "num"], ["Updated", "nowrap"], ["Last error", ""]],
-        detail.jobs.map((job) => [words(job.kind), words(job.status), `${job.attempts} of ${job.max_attempts}`, formatDayTime(job.updated_at), job.last_error || ""]),
+        [
+          ["Job", ""],
+          ["Status", ""],
+          ["Attempts", "num"],
+          ["Updated", "nowrap"],
+          ["Last error", ""],
+        ],
+        detail.jobs.map((job) => [
+          words(job.kind),
+          words(job.status),
+          `${job.attempts} of ${job.max_attempts}`,
+          formatDayTime(job.updated_at),
+          job.last_error || "",
+        ]),
         "Jobs",
       ),
     );
   }
-  if (!detail.source_texts.length && !detail.jobs.length) work.append(el("p", "subtle", "No job and no source text for this paper."));
+  if (!detail.source_texts.length && !detail.jobs.length)
+    work.append(el("p", "subtle", "No job and no source text for this paper."));
   nodes.push(work);
   return nodes;
 }

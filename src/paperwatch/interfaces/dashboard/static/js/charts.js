@@ -78,7 +78,12 @@ export function columnChart(points, options) {
   root.setAttribute("aria-label", options.label);
   root.append(svg("line", { class: "baseline", x1: 0, x2: width, y1: topPad + plotHeight, y2: topPad + plotHeight }));
   if (!points.length || maximum <= 0) {
-    const nothing = svg("text", { class: "chart-note", x: width / 2, y: topPad + plotHeight / 2, "text-anchor": "middle" });
+    const nothing = svg("text", {
+      class: "chart-note",
+      x: width / 2,
+      y: topPad + plotHeight / 2,
+      "text-anchor": "middle",
+    });
     nothing.textContent = options.emptyText || "nothing yet";
     root.append(nothing);
     return root;
@@ -94,7 +99,9 @@ export function columnChart(points, options) {
     const title = svg("title");
     title.textContent = point.title;
     group.append(title);
-    group.append(svg("rect", { class: "column-hit", x: leftPad + index * slot, y: topPad, width: slot, height: plotHeight }));
+    group.append(
+      svg("rect", { class: "column-hit", x: leftPad + index * slot, y: topPad, width: slot, height: plotHeight }),
+    );
     if (barHeight > 0) group.append(svg("path", { class: "column-bar", d: roundedTopBar(x, y, barWidth, barHeight) }));
     root.append(group);
     if (index % labelEvery === 0 || index === points.length - 1) {

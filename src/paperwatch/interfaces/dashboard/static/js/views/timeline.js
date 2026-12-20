@@ -2,9 +2,18 @@
 // plan until the next report, the queue in the worker's order, recent events, per-day figures and today's limits.
 // `root` is the activity view's element; every part draws into its own child, found by data-part.
 
-import { el, liveUntil, svg, table } from "../dom.js";
-import { formatDayLabel, formatDayTime, formatDuration, formatTime, localParts, parseTime, plural, relativeTo } from "../format.js";
 import { meter } from "../charts.js";
+import { el, liveUntil, svg, table } from "../dom.js";
+import {
+  formatDayLabel,
+  formatDayTime,
+  formatDuration,
+  formatTime,
+  localParts,
+  parseTime,
+  plural,
+  relativeTo,
+} from "../format.js";
 
 const PAST_WIDTH_SHARE = 0.68;
 const ROLE_COLORS = {
@@ -57,14 +66,22 @@ export function buildTimelineSkeleton() {
   const timelinePanel = el("section", "panel");
   timelinePanel.append(el("h2", "", "Timeline"));
   timelinePanel.append(
-    el("p", "subtle", "Past work left of the now line, the schedule right of it (each side has its own time scale). Hover a bar for details."),
+    el(
+      "p",
+      "subtle",
+      "Past work left of the now line, the schedule right of it (each side has its own time scale). Hover a bar for details.",
+    ),
   );
   const wrap = el("div", "timeline-wrap");
   wrap.dataset.part = "timeline-wrap";
   const legend = el("div", "timeline-legend");
   legend.dataset.part = "legend";
   const scroll = el("div", "timeline-scroll");
-  const chart = svg("svg", { class: "timeline", role: "img", "aria-label": "Timeline of collect runs, jobs, model calls and reports" });
+  const chart = svg("svg", {
+    class: "timeline",
+    role: "img",
+    "aria-label": "Timeline of collect runs, jobs, model calls and reports",
+  });
   chart.dataset.part = "timeline";
   scroll.append(chart);
   const tooltip = el("div", "tooltip");
@@ -150,13 +167,21 @@ function renderTimeline(root, snapshot) {
   const laneTop = (index) => axisHeight + index * (laneHeight + laneGap);
 
   const defs = svg("defs");
-  const hatch = svg("pattern", { id: "rejected-hatch", width: 5, height: 5, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" });
+  const hatch = svg("pattern", {
+    id: "rejected-hatch",
+    width: 5,
+    height: 5,
+    patternUnits: "userSpaceOnUse",
+    patternTransform: "rotate(45)",
+  });
   hatch.append(svg("rect", { width: 2, height: 5, fill: "var(--surface-1)" }));
   defs.append(hatch);
   svgRoot.append(defs);
 
   lanes.forEach((lane, index) => {
-    svgRoot.append(svg("rect", { class: "lane-bg", x: labelWidth, y: laneTop(index), width: plotWidth, height: laneHeight, rx: 4 }));
+    svgRoot.append(
+      svg("rect", { class: "lane-bg", x: labelWidth, y: laneTop(index), width: plotWidth, height: laneHeight, rx: 4 }),
+    );
     const label = svg("text", { class: "lane-label", x: 0, y: laneTop(index) + laneHeight / 2 + 4 });
     label.textContent = lane;
     svgRoot.append(label);
@@ -173,7 +198,8 @@ function renderTimeline(root, snapshot) {
   );
 
   // Hour ticks and day boundaries in the report's time zone.
-  const stepFor = (spanMs, segmentWidth) => [1, 2, 3, 6, 12, 24].find((step) => (spanMs / 3600000 / step) * 64 <= segmentWidth) || 24;
+  const stepFor = (spanMs, segmentWidth) =>
+    [1, 2, 3, 6, 12, 24].find((step) => (spanMs / 3600000 / step) * 64 <= segmentWidth) || 24;
   const pastStep = stepFor(now - start, pastWidth);
   const futureStep = stepFor(end - now, Math.max(1, futureWidth));
   const firstHour = Math.ceil(start / 3600000) * 3600000;
@@ -186,21 +212,32 @@ function renderTimeline(root, snapshot) {
     if (parts.hour === 0) {
       svgRoot.append(svg("line", { class: "day-line", x1: x, x2: x, y1: 2, y2: height }));
       // Near the right edge a label ends at its line instead of starting there, so the card's edge never cuts it.
-      const dayLabel = svg("text", width - x < DAY_LABEL_ROOM ? { class: "day-label", x: x - 4, y: 12, "text-anchor": "end" } : { class: "day-label", x: x + 4, y: 12 });
+      const dayLabel = svg(
+        "text",
+        width - x < DAY_LABEL_ROOM
+          ? { class: "day-label", x: x - 4, y: 12, "text-anchor": "end" }
+          : { class: "day-label", x: x + 4, y: 12 },
+      );
       dayLabel.textContent = formatDayLabel(new Date(time));
       svgRoot.append(dayLabel);
     } else if (parts.hour % tickStep === 0) {
       svgRoot.append(svg("line", { class: "grid-line", x1: x, x2: x, y1: axisHeight - 6, y2: height }));
     }
     if (parts.hour % tickStep === 0) {
-      const tickLabel = svg("text", width - x < TICK_LABEL_ROOM ? { class: "axis-label", x: x - 3, y: axisHeight - 10, "text-anchor": "end" } : { class: "axis-label", x: x + 3, y: axisHeight - 10 });
+      const tickLabel = svg(
+        "text",
+        width - x < TICK_LABEL_ROOM
+          ? { class: "axis-label", x: x - 3, y: axisHeight - 10, "text-anchor": "end" }
+          : { class: "axis-label", x: x + 3, y: axisHeight - 10 },
+      );
       tickLabel.textContent = `${String(parts.hour).padStart(2, "0")}:00`;
       svgRoot.append(tickLabel);
     }
   }
 
   const tooltips = [];
-  const span = (item) => `${formatDayTime(item.start)} – ${item.running ? "now" : formatTime(item.end)} (${formatDuration(parseTime(item.end) - parseTime(item.start))})`;
+  const span = (item) =>
+    `${formatDayTime(item.start)} – ${item.running ? "now" : formatTime(item.end)} (${formatDuration(parseTime(item.end) - parseTime(item.start))})`;
   // Work shorter than the scale can show still gets MINIMUM_BAR_WIDTH pixels; a finished one ends at its own end, so
   // the bar of a run that just ended does not hide under the "now" line. The tooltip gives the real duration.
   const addBar = (laneIndex, item, fill, lines, hatched) => {
@@ -211,14 +248,38 @@ function renderTimeline(root, snapshot) {
     const barWidth = Math.max(MINIMUM_BAR_WIDTH, finish - start);
     const x1 = item.running ? start : Math.max(labelWidth, Math.min(start, finish - barWidth));
     const short = finish - start < MINIMUM_BAR_WIDTH;
-    const bar = svg("rect", { class: short ? "bar short" : "bar", x: x1, y: top, width: barWidth, height: barHeight, rx: Math.min(3, barWidth / 2), fill });
+    const bar = svg("rect", {
+      class: short ? "bar short" : "bar",
+      x: x1,
+      y: top,
+      width: barWidth,
+      height: barHeight,
+      rx: Math.min(3, barWidth / 2),
+      fill,
+    });
     if (item.running) bar.setAttribute("stroke-dasharray", "3 2");
     svgRoot.append(bar);
     if (hatched) {
-      svgRoot.append(svg("rect", { x: x1, y: top, width: barWidth, height: barHeight, rx: Math.min(3, barWidth / 2), fill: "url(#rejected-hatch)", "pointer-events": "none" }));
+      svgRoot.append(
+        svg("rect", {
+          x: x1,
+          y: top,
+          width: barWidth,
+          height: barHeight,
+          rx: Math.min(3, barWidth / 2),
+          fill: "url(#rejected-hatch)",
+          "pointer-events": "none",
+        }),
+      );
     }
     const hitWidth = Math.max(12, barWidth);
-    const hit = svg("rect", { class: "hit", x: x1 - (hitWidth - barWidth) / 2, y: top - 2, width: hitWidth, height: barHeight + 4 });
+    const hit = svg("rect", {
+      class: "hit",
+      x: x1 - (hitWidth - barWidth) / 2,
+      y: top - 2,
+      width: hitWidth,
+      height: barHeight + 4,
+    });
     hit.dataset.tooltip = String(tooltips.length);
     tooltips.push({ lines, bar });
     svgRoot.append(hit);
@@ -235,7 +296,9 @@ function renderTimeline(root, snapshot) {
       [span(run)],
       [`${plural(run.new_papers, "new paper")}, ${run.promoted} promoted, ${plural(run.full_texts, "full text")}`],
       requests ? [`requests: ${requests}${run.failed_requests ? `, ${run.failed_requests} failed` : ""}`] : null,
-      ...(run.stages || []).map((stage) => [`· ${stage.label}: ${formatDuration(parseTime(stage.end) - parseTime(stage.start))} ${stage.outcome === "ok" ? "" : stage.outcome}`]),
+      ...(run.stages || []).map((stage) => [
+        `· ${stage.label}: ${formatDuration(parseTime(stage.end) - parseTime(stage.start))} ${stage.outcome === "ok" ? "" : stage.outcome}`,
+      ]),
       run.inferred ? ["reconstructed from requests and promotions"] : null,
       run.note ? [run.note] : null,
     ]);
@@ -259,7 +322,9 @@ function renderTimeline(root, snapshot) {
       [
         [call.role ? `${call.role}${call.repair ? " (repair)" : ""}` : "model call in progress", true],
         call.title ? [call.title] : null,
-        [`${call.running ? "running" : rejected ? `rejected: ${String(call.outcome).replace(/_/g, " ")}` : "accepted"} · ${call.minutes} min${call.tokens ? ` · ${call.tokens} tokens` : ""}`],
+        [
+          `${call.running ? "running" : rejected ? `rejected: ${String(call.outcome).replace(/_/g, " ")}` : "accepted"} · ${call.minutes} min${call.tokens ? ` · ${call.tokens} tokens` : ""}`,
+        ],
         [span(call)],
         call.inferred ? ["started when the previous call ended (inferred)"] : null,
         call.error ? [call.error] : null,
@@ -272,7 +337,9 @@ function renderTimeline(root, snapshot) {
       [run.label, true],
       [span(run)],
       [run.running ? "in progress" : run.outcome],
-      ...(run.stages || []).map((stage) => [`· ${stage.label}: ${formatDuration(parseTime(stage.end) - parseTime(stage.start))}`]),
+      ...(run.stages || []).map((stage) => [
+        `· ${stage.label}: ${formatDuration(parseTime(stage.end) - parseTime(stage.start))}`,
+      ]),
     ]);
   }
 
@@ -282,7 +349,14 @@ function renderTimeline(root, snapshot) {
     const laneIndex = moment.kind === "collect" ? 0 : 3;
     const x = xOf(parseTime(moment.at).getTime());
     const y = laneTop(laneIndex) + laneHeight / 2;
-    const diamond = svg("rect", { class: `planned ${moment.kind}`, x: x - 5, y: y - 5, width: 10, height: 10, transform: `rotate(45 ${x} ${y})` });
+    const diamond = svg("rect", {
+      class: `planned ${moment.kind}`,
+      x: x - 5,
+      y: y - 5,
+      width: 10,
+      height: 10,
+      transform: `rotate(45 ${x} ${y})`,
+    });
     if (!moment.installed) diamond.setAttribute("stroke-dasharray", "2 2");
     svgRoot.append(diamond);
     const hit = svg("rect", { class: "hit", x: x - 8, y: y - 10, width: 16, height: 20 });
@@ -291,7 +365,11 @@ function renderTimeline(root, snapshot) {
       lines: [
         [moment.label, true],
         [`${formatDayTime(moment.at)} (${relativeTo(moment.at)})`],
-        [moment.installed ? `scheduled by the ${moment.source} timers` : "configured, but no timer is installed: it will not run on its own"],
+        [
+          moment.installed
+            ? `scheduled by the ${moment.source} timers`
+            : "configured, but no timer is installed: it will not run on its own",
+        ],
       ],
     });
     svgRoot.append(hit);
@@ -345,13 +423,16 @@ function renderLegend(legend, lanesData) {
   const add = (color, label, hatched) => {
     const item = el("span", "legend-item");
     const swatch = el("span", "legend-swatch");
-    swatch.style.background = hatched ? `repeating-linear-gradient(45deg, ${color} 0 3px, var(--surface-1) 3px 5px)` : color;
+    swatch.style.background = hatched
+      ? `repeating-linear-gradient(45deg, ${color} 0 3px, var(--surface-1) 3px 5px)`
+      : color;
     item.append(swatch, el("span", "", label));
     legend.append(item);
   };
   const roles = new Set(lanesData.model.map((call) => call.role).filter(Boolean));
   for (const role of Object.keys(ROLE_COLORS)) if (roles.has(role)) add(ROLE_COLORS[role], role.replace(/_/g, " "));
-  if (lanesData.model.some((call) => !["ok", "running"].includes(call.outcome))) add("var(--text-secondary)", "rejected answer", true);
+  if (lanesData.model.some((call) => !["ok", "running"].includes(call.outcome)))
+    add("var(--text-secondary)", "rejected answer", true);
   add("var(--series-neutral)", "collect run");
   add("var(--text-muted)", "job done");
   add("var(--accent)", "job running");
@@ -372,7 +453,11 @@ function renderPlan(container, plan) {
   const upcoming = plan.moments.filter((moment) => !moment.past);
   for (const moment of upcoming) {
     const item = el("li");
-    item.append(el("span", "when", formatDayTime(moment.at)), el("span", "", moment.label + (moment.installed ? "" : " (not scheduled)")), liveUntil(moment.at));
+    item.append(
+      el("span", "when", formatDayTime(moment.at)),
+      el("span", "", moment.label + (moment.installed ? "" : " (not scheduled)")),
+      liveUntil(moment.at),
+    );
     list.append(item);
   }
   if (!upcoming.length) list.append(el("li", "past", "Nothing planned in this window."));
@@ -393,7 +478,13 @@ function renderPlan(container, plan) {
     );
   } else {
     box.append(el("strong", "", `${plural(estimate.queued_readings, "reading")} queued`));
-    box.append(el("div", "subtle", "No reading has finished in the last 7 days, so there is no per-reading time to estimate from yet."));
+    box.append(
+      el(
+        "div",
+        "subtle",
+        "No reading has finished in the last 7 days, so there is no per-reading time to estimate from yet.",
+      ),
+    );
   }
   container.append(box);
 }
@@ -417,8 +508,20 @@ function renderQueue(container, queue) {
     const due = job.held ? [el("span", "pill held", "held"), " ", liveUntil(job.due_at)] : "due";
     return [String(index + 1), title, job.class_label, due];
   });
-  container.append(table([["#", "num"], ["Paper or job", "title-cell"], ["Class", "nowrap"], ["Due", ""]], rows, "Queue"));
-  if (queue.total > queue.next_jobs.length) container.append(el("p", "subtle", `… and ${queue.total - queue.next_jobs.length} more`));
+  container.append(
+    table(
+      [
+        ["#", "num"],
+        ["Paper or job", "title-cell"],
+        ["Class", "nowrap"],
+        ["Due", ""],
+      ],
+      rows,
+      "Queue",
+    ),
+  );
+  if (queue.total > queue.next_jobs.length)
+    container.append(el("p", "subtle", `… and ${queue.total - queue.next_jobs.length} more`));
 }
 
 function renderEvents(root, events) {
@@ -448,7 +551,8 @@ function renderEvents(root, events) {
     const item = el("li");
     item.append(el("span", "event-when", formatDayTime(event.at)));
     const text = el("div", "event-text");
-    if (SEVERITY_LABELS[event.severity]) text.append(el("span", `severity ${event.severity}`, SEVERITY_LABELS[event.severity]));
+    if (SEVERITY_LABELS[event.severity])
+      text.append(el("span", `severity ${event.severity}`, SEVERITY_LABELS[event.severity]));
     text.append(event.text);
     if (event.title) text.append(el("div", "event-title", event.title));
     if (event.detail) text.append(el("div", "event-detail", event.detail));
@@ -467,13 +571,29 @@ function renderDays(container, days) {
     ["Promoted", "num"],
     ["Requests", "num"],
   ];
-  const rows = days.map((day) => [day.date, String(day.readings), String(day.model_hours), `${day.model_calls} (${day.rejected_calls})`, String(day.new_papers), String(day.promoted), String(day.requests)]);
+  const rows = days.map((day) => [
+    day.date,
+    String(day.readings),
+    String(day.model_hours),
+    `${day.model_calls} (${day.rejected_calls})`,
+    String(day.new_papers),
+    String(day.promoted),
+    String(day.requests),
+  ]);
   container.replaceChildren(table(columns, rows, "Per day"));
 }
 
 function renderBudgets(container, budgets) {
   container.replaceChildren();
   for (const budget of budgets) {
-    container.append(meter(budget.label, budget.used, budget.limit, budget.limit ? `${budget.used} of ${budget.limit}` : String(budget.used), budget.note));
+    container.append(
+      meter(
+        budget.label,
+        budget.used,
+        budget.limit,
+        budget.limit ? `${budget.used} of ${budget.limit}` : String(budget.used),
+        budget.note,
+      ),
+    );
   }
 }

@@ -62,7 +62,9 @@ export function createRequestsView() {
   const loaded = { items: [], nextCursor: null, pendingLimit: null };
 
   async function refresh() {
-    const answer = await getJson(`requests${query({ status: filter.value, limit: Math.min(200, Math.max(PAGE_SIZE, loaded.items.length)) })}`);
+    const answer = await getJson(
+      `requests${query({ status: filter.value, limit: Math.min(200, Math.max(PAGE_SIZE, loaded.items.length)) })}`,
+    );
     loaded.items = answer.items;
     loaded.nextCursor = answer.next_cursor;
     loaded.pendingLimit = answer.pending_limit;
@@ -71,7 +73,9 @@ export function createRequestsView() {
 
   function render() {
     const privateShown = showPrivate();
-    renderIfChanged(region, [loaded.items, privateShown, filter.value], () => renderRequests(loaded.items, privateShown, filter.value));
+    renderIfChanged(region, [loaded.items, privateShown, filter.value], () =>
+      renderRequests(loaded.items, privateShown, filter.value),
+    );
     moreRegion.replaceChildren();
     if (loaded.nextCursor) {
       moreRegion.append(
@@ -106,7 +110,10 @@ function contentsOf(request) {
   if (!payload || typeof payload !== "object") return "";
   const shown = Object.entries(payload)
     .filter(([name]) => name !== "topic_key" && name !== "paper_id")
-    .map(([name, value]) => `${words(name)}: ${Array.isArray(value) ? value.join(", ") : value === null ? "none" : String(value)}`);
+    .map(
+      ([name, value]) =>
+        `${words(name)}: ${Array.isArray(value) ? value.join(", ") : value === null ? "none" : String(value)}`,
+    );
   return shown.join("; ");
 }
 
@@ -115,18 +122,36 @@ function renderRequests(items, privateShown, filterValue) {
     return [
       emptyState(
         filterValue ? "No request with this status." : "Nothing has been asked from the dashboard yet.",
-        filterValue ? null : h("span", "", ["Signed in as the operator, you can change topics, phrases and give feedback on papers here; ", code("paperwatch requests list"), " shows the same list."]),
+        filterValue
+          ? null
+          : h("span", "", [
+              "Signed in as the operator, you can change topics, phrases and give feedback on papers here; ",
+              code("paperwatch requests list"),
+              " shows the same list.",
+            ]),
       ),
     ];
   }
   const pending = items.filter((request) => request.status === "pending").length;
   const nodes = [];
   if (pending) nodes.push(el("p", "", `${plural(pending, "request")} waiting for the pipeline.`));
-  const columns = [["Asked", "nowrap"], ["What", ""], ["About", ""], ["Status", ""], ["Applied", "nowrap"]];
+  const columns = [
+    ["Asked", "nowrap"],
+    ["What", ""],
+    ["About", ""],
+    ["Status", ""],
+    ["Applied", "nowrap"],
+  ];
   if (privateShown) columns.push(["Contents", ""], ["Result", ""]);
   const rows = items.map((request) => {
     const [kind, word] = REQUEST_STATES[request.status] || ["idle", request.status];
-    const row = [formatDayTime(request.requested_at), KIND_WORDS[request.kind] || words(request.kind), subjectOf(request), statusBadge(kind, word), request.applied_at ? formatDayTime(request.applied_at) : "—"];
+    const row = [
+      formatDayTime(request.requested_at),
+      KIND_WORDS[request.kind] || words(request.kind),
+      subjectOf(request),
+      statusBadge(kind, word),
+      request.applied_at ? formatDayTime(request.applied_at) : "—",
+    ];
     if (privateShown) row.push(el("span", "private-text", contentsOf(request)), request.result_message || "");
     return row;
   });

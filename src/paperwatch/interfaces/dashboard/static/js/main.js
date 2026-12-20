@@ -40,7 +40,17 @@ const VIEWS = {
   requests: () => createRequestsView(),
 };
 
-const app = { access: null, view: null, routeKey: null, timer: null, refreshing: false, again: false, lastSuccess: 0, failure: null, version: "" };
+const app = {
+  access: null,
+  view: null,
+  routeKey: null,
+  timer: null,
+  refreshing: false,
+  again: false,
+  lastSuccess: 0,
+  failure: null,
+  version: "",
+};
 
 function decodeSegment(segment) {
   try {
@@ -61,7 +71,10 @@ function parseRoute() {
 
 function notFoundView() {
   const element = el("div", "view");
-  element.append(el("h1", "", "No such page"), emptyState("This address does not name a part of the dashboard.", pageLink("Go to the overview", "")));
+  element.append(
+    el("h1", "", "No such page"),
+    emptyState("This address does not name a part of the dashboard.", pageLink("Go to the overview", "")),
+  );
   return { title: "Not found", refreshMs: 0, element, refresh: async () => {} };
 }
 
@@ -102,7 +115,8 @@ function navigate(initial, rebuild) {
   document.title = `${app.view.title} · paperwatch`;
   for (const link of document.querySelectorAll("#nav a")) {
     const target = link.getAttribute("href").replace(/^#\/?/, "");
-    if (target === route.name || (target === "" && route.name === "overview")) link.setAttribute("aria-current", "page");
+    if (target === route.name || (target === "" && route.name === "overview"))
+      link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
   if (!initial) {
@@ -175,14 +189,16 @@ function showFailure(error) {
   }
   const since = app.lastSuccess ? ` Showing what arrived at ${formatTime(new Date(app.lastSuccess))}.` : "";
   let text = `The dashboard server cannot be reached; retrying.${since}`;
-  if (error instanceof ApiError && error.status === 503) text = `paperwatch's data cannot be read right now (${error.message}); retrying.${since}`;
+  if (error instanceof ApiError && error.status === 503)
+    text = `paperwatch's data cannot be read right now (${error.message}); retrying.${since}`;
   else if (error instanceof ApiError) text = `The dashboard answered with an error: ${error.message}.${since}`;
   notice.textContent = text;
   notice.hidden = false;
 }
 
 function showFooter() {
-  document.getElementById("footer").textContent = `paperwatch${app.version ? ` ${app.version}` : ""} · times in ${currentTimeZone()}`;
+  document.getElementById("footer").textContent =
+    `paperwatch${app.version ? ` ${app.version}` : ""} · times in ${currentTimeZone()}`;
 }
 
 function showZone() {

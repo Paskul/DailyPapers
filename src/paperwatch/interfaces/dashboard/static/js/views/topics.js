@@ -29,7 +29,9 @@ export function topicFunnel(funnel) {
     const value = funnel ? funnel[key] : null;
     if (value === null || value === undefined) continue;
     if (key === "noted_papers" && !value) continue; // shown only for a topic that has noted papers
-    row.append(h("li", "funnel-step", [el("span", "funnel-value", formatCount(value)), el("span", "funnel-label", label)]));
+    row.append(
+      h("li", "funnel-step", [el("span", "funnel-value", formatCount(value)), el("span", "funnel-label", label)]),
+    );
   }
   return row;
 }
@@ -52,14 +54,16 @@ export function createTopicsView() {
   async function refresh() {
     const answer = await getJson(`topics${query({ include_archived: archivedBox.checked ? 1 : "" })}`);
     const details = await Promise.all(
-      answer.items.slice(0, MAXIMUM_DETAILED_TOPICS).map((topic) =>
-        getJson(`topics/${encodeURIComponent(topic.topic_id)}`).catch(() => null),
-      ),
+      answer.items
+        .slice(0, MAXIMUM_DETAILED_TOPICS)
+        .map((topic) => getJson(`topics/${encodeURIComponent(topic.topic_id)}`).catch(() => null)),
     );
     const coverageById = {};
     for (const detail of details) if (detail) coverageById[detail.topic_id] = detail.coverage || [];
     const privateShown = showPrivate();
-    renderIfChanged(cardsRegion, [answer.items, coverageById, privateShown], () => renderCards(answer.items, coverageById, privateShown));
+    renderIfChanged(cardsRegion, [answer.items, coverageById, privateShown], () =>
+      renderCards(answer.items, coverageById, privateShown),
+    );
     const controls = showControls();
     if (addFormShownFor !== controls) {
       addFormShownFor = controls;
@@ -68,7 +72,13 @@ export function createTopicsView() {
         panel.append(el("p", "subtle", "The topic is searched and ranked from the next collect run."));
         panel.append(buildAddTopicForm());
       } else {
-        panel.append(h("p", "subtle", ["Add a topic with ", code('paperwatch topic add KEY --question "..." --phrase "..."'), ", or sign in here as the operator."]));
+        panel.append(
+          h("p", "subtle", [
+            "Add a topic with ",
+            code('paperwatch topic add KEY --question "..." --phrase "..."'),
+            ", or sign in here as the operator.",
+          ]),
+        );
       }
       addRegion.replaceChildren(panel);
     }
@@ -105,7 +115,9 @@ function renderCards(topics, coverageById, privateShown) {
     return [
       emptyState(
         "No topics yet. A topic is what you want to read about: a question, some search phrases, and example papers.",
-        showControls() ? "Add one with the form below." : h("span", "", ["Add one with ", code("paperwatch topic add"), "."]),
+        showControls()
+          ? "Add one with the form below."
+          : h("span", "", ["Add one with ", code("paperwatch topic add"), "."]),
       ),
     ];
   }
@@ -115,22 +127,35 @@ function renderCards(topics, coverageById, privateShown) {
     if (topic.status === "archived") title.href = `#/topics/${encodeURIComponent(topic.topic_id)}`;
     title.dataset.focusKey = `topic-${topic.topic_id}`;
     card.append(h("h2", "topic-card-title", [title]));
-    const meta = [topicBadge(topic.status), el("span", "subtle", ` priority ${formatNumber(topic.priority)} · revision ${topic.revision}`)];
+    const meta = [
+      topicBadge(topic.status),
+      el("span", "subtle", ` priority ${formatNumber(topic.priority)} · revision ${topic.revision}`),
+    ];
     if (topic.expires_on) meta.push(el("span", "subtle", ` · ends ${formatDate(topic.expires_on)}`));
     card.append(h("p", "topic-meta", meta));
-    if (privateShown && typeof topic.question === "string") card.append(el("p", "private-text question", topic.question));
+    if (privateShown && typeof topic.question === "string")
+      card.append(el("p", "private-text question", topic.question));
     card.append(topicFunnel(topic.funnel));
     const phrases = topic.phrases || {};
     const phraseLine = el("p", "subtle", `${plural(phrases.approved || 0, "approved phrase")}`);
     if (phrases.proposed) {
       phraseLine.append(" · ");
-      phraseLine.append(pageLink(`${plural(phrases.proposed, "suggested phrase")} to decide`, `topics/${topic.topic_key}`, "attention"));
+      phraseLine.append(
+        pageLink(`${plural(phrases.proposed, "suggested phrase")} to decide`, `topics/${topic.topic_key}`, "attention"),
+      );
     }
     card.append(phraseLine);
     const funnel = topic.funnel || {};
-    const verdicts = (funnel.relevant_verdicts || 0) + (funnel.not_relevant_verdicts || 0) + (funnel.seed_verdicts || 0);
+    const verdicts =
+      (funnel.relevant_verdicts || 0) + (funnel.not_relevant_verdicts || 0) + (funnel.seed_verdicts || 0);
     if (verdicts) {
-      card.append(el("p", "subtle", `feedback: ${formatCount(funnel.relevant_verdicts)} relevant, ${formatCount(funnel.not_relevant_verdicts)} not, ${formatCount(funnel.seed_verdicts)} examples`));
+      card.append(
+        el(
+          "p",
+          "subtle",
+          `feedback: ${formatCount(funnel.relevant_verdicts)} relevant, ${formatCount(funnel.not_relevant_verdicts)} not, ${formatCount(funnel.seed_verdicts)} examples`,
+        ),
+      );
     }
     card.append(coverageSummary(coverageById[topic.topic_id] || []));
     return card;

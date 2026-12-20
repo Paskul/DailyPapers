@@ -169,7 +169,9 @@ export function createPapersView(route) {
     const active = FILTER_NAMES.filter((name) => filters[name]).length;
     filterSummary.textContent = active ? `Filter and order (${active} set)` : "Filter and order";
     summaryRegion.textContent = `${formatCount(loaded.items.length)}${loaded.nextCursor ? "+" : ""} ${loaded.items.length === 1 && !loaded.nextCursor ? "paper" : "papers"}${active ? " matching the filter" : ""}.`;
-    renderIfChanged(tableRegion, [loaded.items, filters.topic, loaded.topicKeys], () => renderTable(loaded.items, filters, active, loaded.topicKeys));
+    renderIfChanged(tableRegion, [loaded.items, filters.topic, loaded.topicKeys], () =>
+      renderTable(loaded.items, filters, active, loaded.topicKeys),
+    );
     moreRegion.replaceChildren();
     if (loaded.nextCursor) {
       const more = button("Load more", () => {
@@ -204,10 +206,16 @@ function renderTable(items, filters, activeFilters, topicKeys) {
     return [
       activeFilters
         ? emptyState("No paper matches this filter.", "Clear it to see the whole catalog.")
-        : emptyState("The catalog is empty.", "Papers appear here after the first collect run (`paperwatch run`, or `paperwatch collect`)."),
+        : emptyState(
+            "The catalog is empty.",
+            "Papers appear here after the first collect run (`paperwatch run`, or `paperwatch collect`).",
+          ),
     ];
   }
-  const withRating = filters.sort === "triage_rating" || filters.triage || items.some((item) => item.triage_rating !== undefined && item.triage_rating !== null);
+  const withRating =
+    filters.sort === "triage_rating" ||
+    filters.triage ||
+    items.some((item) => item.triage_rating !== undefined && item.triage_rating !== null);
   const columns = [
     ["Title", "title-cell"],
     ["Status", ""],

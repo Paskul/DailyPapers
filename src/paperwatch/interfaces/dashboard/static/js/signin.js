@@ -52,9 +52,10 @@ export function renderSessionArea(area) {
     return;
   }
   const readOnly = el("span", "session-state subtle", "Read-only");
-  readOnly.title = session.signIn && session.signIn.tailscale
-    ? "Open the dashboard through tailscale serve with a listed login to make changes."
-    : "Sign-in is off. paperwatch dashboard token turns token sign-in on.";
+  readOnly.title =
+    session.signIn && session.signIn.tailscale
+      ? "Open the dashboard through tailscale serve with a listed login to make changes."
+      : "Sign-in is off. paperwatch dashboard token turns token sign-in on.";
   area.append(readOnly);
 }
 
@@ -68,7 +69,8 @@ function signedIn(session) {
     who = `Signed in until ${formatTimeWithWeekday(operator.session_expires_at)}`;
   }
   const state = el("span", "session-state", who);
-  if (operator.sign_in_method !== "tailscale" && operator.session_expires_at) state.title = `Signed in until ${formatDayTime(operator.session_expires_at)}`;
+  if (operator.sign_in_method !== "tailscale" && operator.session_expires_at)
+    state.title = `Signed in until ${formatDayTime(operator.session_expires_at)}`;
   wrapper.append(state);
   const privacy = button(privateHidden() ? "Show private text" : "Hide private text", () => {
     setPrivateHidden(!privateHidden());
@@ -121,7 +123,11 @@ function tokenSignIn() {
   submit.type = "submit";
   const status = el("p", "session-error");
   status.setAttribute("role", "status");
-  const help = prose("p", "field-help", "Made with `paperwatch dashboard token` on the server. It is sent once and not kept by this page.");
+  const help = prose(
+    "p",
+    "field-help",
+    "Made with `paperwatch dashboard token` on the server. It is sent once and not kept by this page.",
+  );
   form.append(h("div", "field", [label, field]), help, h("div", "field actions", [submit]), status);
   open.setAttribute("aria-controls", "sign-in-form");
   form.id = "sign-in-form";
@@ -140,10 +146,10 @@ function tokenSignIn() {
         submit.disabled = false;
         if (error instanceof ApiError && error.status === 401) status.textContent = "That is not the operator token.";
         else if (error instanceof ApiError && error.status === 403) {
-          status.textContent = error.code === "token_sign_in_off" ? "Token sign-in is off on the server now." : error.message;
+          status.textContent =
+            error.code === "token_sign_in_off" ? "Token sign-in is off on the server now." : error.message;
           loadSession().catch(() => {});
-        }
-        else if (error instanceof ApiError) status.textContent = error.message;
+        } else if (error instanceof ApiError) status.textContent = error.message;
         else status.textContent = "No answer from the dashboard.";
         field.focus();
       });

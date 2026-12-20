@@ -17,7 +17,16 @@ import {
   section,
   statusBadge,
 } from "../dom.js";
-import { alertText, describeOperationPauses, formatCount, formatDate, formatDayTime, formatTime, plural, words } from "../format.js";
+import {
+  alertText,
+  describeOperationPauses,
+  formatCount,
+  formatDate,
+  formatDayTime,
+  formatTime,
+  plural,
+  words,
+} from "../format.js";
 import { isWallMode, showControls } from "../page.js";
 import { spendMeters } from "./spend.js";
 
@@ -92,15 +101,18 @@ export function createOverviewView() {
     if (!isWallMode() || rotationTimer) return;
     const hasMore = cache.report && cache.report.items.length > 5;
     const delay = showingWallReport ? WALL_REPORT_MS : WALL_OVERVIEW_MS;
-    rotationTimer = setTimeout(() => {
-      rotationTimer = null;
-      const more = cache.report && cache.report.items.length > 5;
-      showingWallReport = more ? !showingWallReport : false;
-      grid.hidden = showingWallReport;
-      wallReport.hidden = !showingWallReport;
-      fitWallAlerts(alertsPanel, alertsRegion, cache.alerts);
-      scheduleRotation();
-    }, hasMore ? delay : WALL_OVERVIEW_MS);
+    rotationTimer = setTimeout(
+      () => {
+        rotationTimer = null;
+        const more = cache.report && cache.report.items.length > 5;
+        showingWallReport = more ? !showingWallReport : false;
+        grid.hidden = showingWallReport;
+        wallReport.hidden = !showingWallReport;
+        fitWallAlerts(alertsPanel, alertsRegion, cache.alerts);
+        scheduleRotation();
+      },
+      hasMore ? delay : WALL_OVERVIEW_MS,
+    );
   }
 
   async function refresh() {
@@ -128,7 +140,10 @@ export function createOverviewView() {
       );
     }
     const latestDate = overview.latest_report ? overview.latest_report.report_date : null;
-    if (latestDate && (!cache.report || cache.report.report_date !== latestDate || now - cache.reportAt > REPORT_EVERY_MS)) {
+    if (
+      latestDate &&
+      (!cache.report || cache.report.report_date !== latestDate || now - cache.reportAt > REPORT_EVERY_MS)
+    ) {
       optional.push(
         getJson(`reports/${encodeURIComponent(latestDate)}`)
           .then((answer) => {
@@ -145,8 +160,10 @@ export function createOverviewView() {
     renderIfChanged(funnelRegion, [overview.funnel, overview.triage, cache.topics ? cache.topics.length : null], () =>
       renderFunnel(overview.funnel, overview.triage, cache.topics),
     );
-    renderIfChanged(queueRegion, [overview.queue, overview.batch_work, overview.estimate, overview.next_events, overview.now.report], () =>
-      renderQueue(overview),
+    renderIfChanged(
+      queueRegion,
+      [overview.queue, overview.batch_work, overview.estimate, overview.next_events, overview.now.report],
+      () => renderQueue(overview),
     );
     renderIfChanged(healthRegion, [overview.models, overview.spend, overview.alerts, cache.providers], () =>
       renderHealth(overview, cache.providers),
@@ -154,8 +171,10 @@ export function createOverviewView() {
     renderIfChanged(alertsRegion, overview.alerts, renderAlerts);
     cache.alerts = overview.alerts;
     fitWallAlerts(alertsPanel, alertsRegion, cache.alerts);
-    renderIfChanged(reportRegion, [overview.latest_report, reasonsOf(cache.report), cache.topics ? cache.topics.length : null], () =>
-      renderLatestReport(overview.latest_report, cache.report, cache.topics),
+    renderIfChanged(
+      reportRegion,
+      [overview.latest_report, reasonsOf(cache.report), cache.topics ? cache.topics.length : null],
+      () => renderLatestReport(overview.latest_report, cache.report, cache.topics),
     );
     if (isWallMode()) {
       renderIfChanged(wallReportRegion, cache.report, () => renderWallReport(cache.report));
@@ -209,7 +228,11 @@ function renderNow(now) {
     workerLines.push(lineWith(["next job due ", liveUntil(worker.next_due_at)]));
   }
   if (worker.state === "not_running") {
-    workerLines.push(isWallMode() ? "Nothing reads papers until it is started." : lineWith(["Start it with ", code("paperwatch run"), "."]));
+    workerLines.push(
+      isWallMode()
+        ? "Nothing reads papers until it is started."
+        : lineWith(["Start it with ", code("paperwatch run"), "."]),
+    );
   }
   cards.push(card("Worker", statusBadge(workerKind, workerText), workerLines));
 
@@ -231,7 +254,10 @@ function renderNow(now) {
   cards.push(
     card(
       "Collector",
-      statusBadge(collector.state === "running" ? "busy" : "idle", collector.state === "running" ? "Collecting" : "Idle"),
+      statusBadge(
+        collector.state === "running" ? "busy" : "idle",
+        collector.state === "running" ? "Collecting" : "Idle",
+      ),
       collectorLines,
     ),
   );
@@ -240,11 +266,18 @@ function renderNow(now) {
   const [reportKind, reportText] = REPORT_STATES[report.state] || ["idle", words(report.state)];
   const reportLines = [];
   if (report.next_cutoff) {
-    reportLines.push(lineWith([`${formatDate(report.next_report_date)} at ${formatTime(report.next_cutoff)}, `, liveUntil(report.next_cutoff)]));
+    reportLines.push(
+      lineWith([
+        `${formatDate(report.next_report_date)} at ${formatTime(report.next_cutoff)}, `,
+        liveUntil(report.next_cutoff),
+      ]),
+    );
   }
   for (const step of (report.steps || []).slice(-2)) reportLines.push(step.label);
   if (report.latest) {
-    reportLines.push(`latest ${formatDate(report.latest.report_date)}: ${words(report.latest.status)}, ${plural(report.latest.papers, "paper")}`);
+    reportLines.push(
+      `latest ${formatDate(report.latest.report_date)}: ${words(report.latest.status)}, ${plural(report.latest.papers, "paper")}`,
+    );
   }
   cards.push(card("Report", statusBadge(reportKind, reportText), reportLines));
 
@@ -252,7 +285,13 @@ function renderNow(now) {
   const modelStates = { busy: ["busy", "Busy"], idle: ["good", "Ready"], paused: ["critical", "Unavailable"] };
   const [modelKind, modelText] = modelStates[model.state] || ["idle", words(model.state)];
   const modelLines = [];
-  if (model.paused_until) modelLines.push(lineWith([`paused after ${plural(model.consecutive_failures, "failure")}; retry `, liveUntil(model.paused_until)]));
+  if (model.paused_until)
+    modelLines.push(
+      lineWith([
+        `paused after ${plural(model.consecutive_failures, "failure")}; retry `,
+        liveUntil(model.paused_until),
+      ]),
+    );
   if (model.last_error) modelLines.push(model.last_error);
   const calls = model.calls_last_24h || {};
   const total = Object.values(calls).reduce((sum, count) => sum + count, 0);
@@ -271,7 +310,11 @@ function renderFunnel(funnel, triage, topics) {
         "No topics yet, so nothing is searched or read.",
         isWallMode()
           ? "Add a topic to start."
-          : h("span", "", ["Add one with ", code("paperwatch topic add KEY --question \"...\""), showControls() ? ", or on the Topics page." : "."]),
+          : h("span", "", [
+              "Add one with ",
+              code('paperwatch topic add KEY --question "..."'),
+              showControls() ? ", or on the Topics page." : ".",
+            ]),
       ),
     );
   }
@@ -290,28 +333,49 @@ function renderFunnel(funnel, triage, topics) {
   const noted = Object.entries(funnel.noted_by_topic || {}).filter(([, count]) => count);
   if (noted.length) {
     nodes.push(
-      el("p", "subtle", `Noted, not read today (relevant by title, nothing to read): ${noted.map(([topic, count]) => `${topic || "no topic"} ${formatCount(count)}`).join(", ")}.`),
+      el(
+        "p",
+        "subtle",
+        `Noted, not read today (relevant by title, nothing to read): ${noted.map(([topic, count]) => `${topic || "no topic"} ${formatCount(count)}`).join(", ")}.`,
+      ),
     );
   }
   const reasons = Object.entries(funnel.promoted_by_reason || {});
   if (reasons.length) {
-    nodes.push(el("p", "subtle", `Promoted by ${reasons.map(([reason, count]) => `${words(reason)} ${formatCount(count)}`).join(", ")}.`));
+    nodes.push(
+      el(
+        "p",
+        "subtle",
+        `Promoted by ${reasons.map(([reason, count]) => `${words(reason)} ${formatCount(count)}`).join(", ")}.`,
+      ),
+    );
   }
   const excluded = Object.entries(funnel.excluded_by_kind || {});
   if (excluded.length) {
-    nodes.push(el("p", "subtle", `Kept out of promotion: ${excluded.map(([kind, count]) => `${words(kind)} ${formatCount(count)}`).join(", ")}.`));
+    nodes.push(
+      el(
+        "p",
+        "subtle",
+        `Kept out of promotion: ${excluded.map(([kind, count]) => `${words(kind)} ${formatCount(count)}`).join(", ")}.`,
+      ),
+    );
   }
   return nodes;
 }
 
 // Abstract triage in one line: what waits for the model, and the reading slots no rated paper could fill.
 function triageLine(triage) {
-  const parts = [`${plural(triage.waiting, "abstract")} waiting for a rating`, `${formatCount(triage.rated)} of ${formatCount(triage.listed)} short-listed rated`];
+  const parts = [
+    `${plural(triage.waiting, "abstract")} waiting for a rating`,
+    `${formatCount(triage.rated)} of ${formatCount(triage.listed)} short-listed rated`,
+  ];
   if (triage.slots_awaiting_ratings) {
     parts.push(`${plural(triage.slots_awaiting_ratings, "reading slot")} kept open until the new abstracts are rated`);
   }
   if (triage.empty_slots || !triage.slots_awaiting_ratings) {
-    parts.push(`${plural(triage.empty_slots, "reading slot")} left empty at the last collect (${formatDayTime(triage.marked_at)})`);
+    parts.push(
+      `${plural(triage.empty_slots, "reading slot")} left empty at the last collect (${formatDayTime(triage.marked_at)})`,
+    );
   }
   if (triage.topics_fell_back) parts.push(`${plural(triage.topics_fell_back, "topic")} fell back to the fused order`);
   if (triage.given_up) parts.push(`${formatCount(triage.given_up)} without a usable answer`);
@@ -331,8 +395,17 @@ function renderQueue(overview) {
   const figures = el("div", "figures");
   figures.append(figure(formatCount(open), "jobs queued"));
   const estimate = overview.estimate || {};
-  if (estimate.queued_readings && estimate.readings_before_cutoff !== null && estimate.readings_before_cutoff !== undefined) {
-    figures.append(figure(`${formatCount(estimate.readings_before_cutoff)} of ${formatCount(estimate.queued_readings)}`, "readings fit before the report"));
+  if (
+    estimate.queued_readings &&
+    estimate.readings_before_cutoff !== null &&
+    estimate.readings_before_cutoff !== undefined
+  ) {
+    figures.append(
+      figure(
+        `${formatCount(estimate.readings_before_cutoff)} of ${formatCount(estimate.queued_readings)}`,
+        "readings fit before the report",
+      ),
+    );
   } else {
     figures.append(figure(formatCount(estimate.queued_readings), "readings queued"));
   }
@@ -345,7 +418,13 @@ function renderQueue(overview) {
   nodes.push(figures);
   if (parked) {
     const batch = overview.batch_work || {};
-    nodes.push(el("p", "subtle", `${plural(parked, "job")} waiting for a batch answer${batch.open_batches && batch.open_batches.length ? ` (${plural(batch.open_batches.length, "open batch", "open batches")})` : ""}: not stuck.`));
+    nodes.push(
+      el(
+        "p",
+        "subtle",
+        `${plural(parked, "job")} waiting for a batch answer${batch.open_batches && batch.open_batches.length ? ` (${plural(batch.open_batches.length, "open batch", "open batches")})` : ""}: not stuck.`,
+      ),
+    );
   }
   const upcoming = (overview.next_events || []).filter((event) => !event.past).slice(0, 3);
   if (upcoming.length) {
@@ -407,11 +486,27 @@ function renderHealth(overview, providers) {
   }
   const extractorAlert = (overview.alerts || []).find((alert) => alert.kind === "extractor_missing");
   strip.append(
-    healthItem("PDF extractor", extractorAlert ? "warning" : "good", extractorAlert ? (isWallMode() ? "abstracts only" : "not set up: abstracts only") : isWallMode() ? "fine" : "no problem reported", null),
+    healthItem(
+      "PDF extractor",
+      extractorAlert ? "warning" : "good",
+      extractorAlert
+        ? isWallMode()
+          ? "abstracts only"
+          : "not set up: abstracts only"
+        : isWallMode()
+          ? "fine"
+          : "no problem reported",
+      null,
+    ),
   );
   nodes.push(strip);
   const spend = overview.spend || {};
-  if (spend.hosted_models_enabled || spend.daily_limit_usd > 0 || spend.monthly_limit_usd > 0 || spend.this_month_usd > 0) {
+  if (
+    spend.hosted_models_enabled ||
+    spend.daily_limit_usd > 0 ||
+    spend.monthly_limit_usd > 0 ||
+    spend.this_month_usd > 0
+  ) {
     nodes.push(spendMeters(spend));
   } else {
     nodes.push(el("p", "subtle", "No hosted model is configured: nothing is spent."));
@@ -433,13 +528,22 @@ function renderAlerts(alerts, limit = MAXIMUM_ALERTS) {
   const list = el("ul", "alert-list");
   for (const alert of alerts.slice(0, limit)) {
     const item = el("li", `alert alert-${alert.severity}`);
-    item.append(statusBadge(alert.severity === "error" ? "critical" : "warning", alert.severity === "error" ? "Error" : "Warning"));
+    item.append(
+      statusBadge(
+        alert.severity === "error" ? "critical" : "warning",
+        alert.severity === "error" ? "Error" : "Warning",
+      ),
+    );
     item.append(el("span", "alert-message", alertText(alert)));
     list.append(item);
   }
   const nodes = [list];
   if (alerts.length > limit) {
-    nodes.push(isWallMode() ? el("p", "subtle", `and ${alerts.length - limit} more`) : pageLink(`and ${alerts.length - limit} more in Activity`, "activity"));
+    nodes.push(
+      isWallMode()
+        ? el("p", "subtle", `and ${alerts.length - limit} more`)
+        : pageLink(`and ${alerts.length - limit} more in Activity`, "activity"),
+    );
   }
   return nodes;
 }
@@ -471,14 +575,17 @@ function reportItem(item, reasons) {
   const node = el("li", "report-item");
   node.append(el("span", "rank", String(item.rank)));
   const body = el("div", "report-item-body");
-  const title = isWallMode() ? el("span", "item-title", item.title) : pageLink(item.title, `papers/${item.paper_id}`, "item-title");
+  const title = isWallMode()
+    ? el("span", "item-title", item.title)
+    : pageLink(item.title, `papers/${item.paper_id}`, "item-title");
   body.append(title);
   const reason = (item.review_id && reasons[item.review_id]) || item.one_sentence_summary;
   if (reason) body.append(el("p", "item-reason", reason));
   const meta = [];
   if (item.best_topic_key) meta.push(item.best_topic_key);
   if (item.entry_label) meta.push(words(item.entry_label));
-  if (item.reading_priority !== null && item.reading_priority !== undefined) meta.push(`priority ${item.reading_priority}`);
+  if (item.reading_priority !== null && item.reading_priority !== undefined)
+    meta.push(`priority ${item.reading_priority}`);
   body.append(el("p", "item-meta", meta.join(" · ")));
   node.append(body);
   return node;
@@ -486,12 +593,19 @@ function reportItem(item, reasons) {
 
 function renderLatestReport(latest, report, topics) {
   if (!latest) {
-    const next = topics && topics.length === 0 ? "Add a topic first; then the daily report appears here after its cutoff." : "The first report appears here after the day's cutoff, or with `paperwatch report --early`.";
+    const next =
+      topics && topics.length === 0
+        ? "Add a topic first; then the daily report appears here after its cutoff."
+        : "The first report appears here after the day's cutoff, or with `paperwatch report --early`.";
     return [emptyState("No report has been published yet.", next)];
   }
   const nodes = [];
   const heading = el("p", "report-heading");
-  heading.append(isWallMode() ? el("span", "", formatDate(latest.report_date, true)) : pageLink(formatDate(latest.report_date, true), `reports/${latest.report_date}`));
+  heading.append(
+    isWallMode()
+      ? el("span", "", formatDate(latest.report_date, true))
+      : pageLink(formatDate(latest.report_date, true), `reports/${latest.report_date}`),
+  );
   if (report) heading.append(el("span", "subtle", ` · ${plural(report.item_count, "paper")}`));
   nodes.push(heading);
   const reasons = reasonsOf(report);

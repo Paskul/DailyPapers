@@ -12,9 +12,19 @@ import { confirmOutbound, statusLine, submitRequest } from "../writes.js";
 import { buildEditTopicForm, buildOneFieldForm, buildReplaceTopicForm, input } from "./topic_forms.js";
 import { topicBadge, topicFunnel } from "./topics.js";
 
-const PHRASE_STATES = { proposed: ["warning", "suggested"], approved: ["good", "approved"], rejected: ["idle", "rejected"], retired: ["idle", "retired"] };
+const PHRASE_STATES = {
+  proposed: ["warning", "suggested"],
+  approved: ["good", "approved"],
+  rejected: ["idle", "rejected"],
+  retired: ["idle", "retired"],
+};
 const PHRASE_ORDER = ["proposed", "approved", "retired", "rejected"];
-const COVERAGE_STATES = { ran: ["good", "ran"], idle: ["idle", "idle"], blocked: ["warning", "blocked"], off: ["idle", "off"] };
+const COVERAGE_STATES = {
+  ran: ["good", "ran"],
+  idle: ["idle", "idle"],
+  blocked: ["warning", "blocked"],
+  off: ["idle", "off"],
+};
 const INCLUSION_WORDS = { top: "top of the ranking", new_release: "new release", exploration: "exploration sample" };
 const PHRASE_LEAVES = "This phrase will be sent to the paper providers as a search, from this machine:";
 
@@ -33,7 +43,16 @@ export function createTopicView(route) {
   const seedsRegion = el("div");
   const historyRegion = el("div");
   const formsRegion = el("div");
-  element.append(headerRegion, actionsRegion, phrasesPanel, triageRegion, coverageRegion, seedsRegion, historyRegion, formsRegion);
+  element.append(
+    headerRegion,
+    actionsRegion,
+    phrasesPanel,
+    triageRegion,
+    coverageRegion,
+    seedsRegion,
+    historyRegion,
+    formsRegion,
+  );
   let formsFor = null;
   let editForm = null;
   let actions = null;
@@ -61,7 +80,11 @@ export function createTopicView(route) {
       if (error instanceof ApiError && error.status === 404) {
         renderIfChanged(headerRegion, "missing", () => [
           el("h1", "", "No such topic"),
-          h("p", "empty-state", [`There is no active or paused topic ${reference}.`, " ", pageLink("All topics", "topics")]),
+          h("p", "empty-state", [
+            `There is no active or paused topic ${reference}.`,
+            " ",
+            pageLink("All topics", "topics"),
+          ]),
         ]);
         phrasesPanel.hidden = true;
         return;
@@ -72,8 +95,19 @@ export function createTopicView(route) {
     phrasesPanel.hidden = false;
     const controls = showControls() && topic.status !== "archived";
     const privateShown = showPrivate();
-    renderIfChanged(headerRegion, [topic.topic_key, topic.status, topic.priority, topic.expires_on, topic.revision, topic.funnel, topic.arxiv_categories, privateShown ? topic.question : null], () =>
-      renderHeader(topic, privateShown),
+    renderIfChanged(
+      headerRegion,
+      [
+        topic.topic_key,
+        topic.status,
+        topic.priority,
+        topic.expires_on,
+        topic.revision,
+        topic.funnel,
+        topic.arxiv_categories,
+        privateShown ? topic.question : null,
+      ],
+      () => renderHeader(topic, privateShown),
     );
     phraseNotice.textContent = topic.phrase_notice || "An approved phrase is sent to the paper providers as a search.";
     const formsKey = `${topic.topic_id}:${showControls()}:${privateShown}`;
@@ -92,7 +126,9 @@ export function createTopicView(route) {
     renderIfChanged(phrasesRegion, [topic.phrases, controls], () => renderPhrases(topic, controls, phraseStatus));
     renderIfChanged(triageRegion, topic.triage || null, () => renderTriage(topic));
     renderIfChanged(coverageRegion, [topic.coverage, topic.fusion_fit], () => renderCoverage(topic));
-    renderIfChanged(seedsRegion, [privateShown ? topic.example_papers : null, privateShown], () => renderSeeds(topic, privateShown));
+    renderIfChanged(seedsRegion, [privateShown ? topic.example_papers : null, privateShown], () =>
+      renderSeeds(topic, privateShown),
+    );
     renderIfChanged(historyRegion, [topic.revisions, privateShown], () => renderHistory(topic, privateShown));
   }
 
@@ -108,11 +144,19 @@ function renderHeader(topic, privateShown) {
       ["Revision", String(topic.revision)],
       ["arXiv categories", (topic.arxiv_categories || []).join(", ") || "none"],
       ["Created", formatDayTime(topic.created_at)],
-      ["Replaces", topic.replaces_topic_id ? pageLink(topic.replaces_topic_id, `topics/${topic.replaces_topic_id}`) : null],
+      [
+        "Replaces",
+        topic.replaces_topic_id ? pageLink(topic.replaces_topic_id, `topics/${topic.replaces_topic_id}`) : null,
+      ],
     ]),
   );
   if (privateShown && typeof topic.question === "string") {
-    nodes.push(h("div", "private-block", [el("h2", "small-heading", "Question (private)"), el("p", "private-text question", topic.question)]));
+    nodes.push(
+      h("div", "private-block", [
+        el("h2", "small-heading", "Question (private)"),
+        el("p", "private-text question", topic.question),
+      ]),
+    );
   }
   nodes.push(topicFunnel(topic.funnel));
   return nodes;
@@ -152,7 +196,8 @@ function buildActions(initialTopic) {
     expiry,
     "Set the end",
     (value) => {
-      if (value === (expiry.dataset.stored || "")) return value ? "The topic ends on that day already." : "The topic has no end already.";
+      if (value === (expiry.dataset.stored || ""))
+        return value ? "The topic ends on that day already." : "The topic has no end already.";
       return { kind: "topic_set_expiry", payload: { topic_key: topicKey, expires_on: value || null } };
     },
     "Empty: the topic never ends.",
@@ -187,7 +232,10 @@ function buildActions(initialTopic) {
         button(
           "Archive…",
           () => {
-            if (window.confirm(`Archive ${topicKey}? It is no longer searched or ranked; its data stays in the database.`)) send("topic_archive");
+            if (
+              window.confirm(`Archive ${topicKey}? It is no longer searched or ranked; its data stays in the database.`)
+            )
+              send("topic_archive");
           },
           "danger",
         ),
@@ -214,29 +262,57 @@ function renderPhraseForm(topic) {
     (value) => {
       if (!value) return "Type a phrase first.";
       const text = value.replace(/\s+/g, " ");
-      return { kind: "phrase_add", payload: { topic_key: topic.topic_key, phrase: text }, clear: true, outbound: [text] };
+      return {
+        kind: "phrase_add",
+        payload: { topic_key: topic.topic_key, phrase: text },
+        clear: true,
+        outbound: [text],
+      };
     },
     "Approved at once: you see exactly what will be sent to the paper providers before it is sent.",
   ).element;
 }
 
 function renderPhrases(topic, controls, status) {
-  const phrases = (topic.phrases || []).slice().sort((left, right) => PHRASE_ORDER.indexOf(left.status) - PHRASE_ORDER.indexOf(right.status));
-  if (!phrases.length) return [emptyState("No search phrases.", controls ? "Add one above: it becomes a search at the paper providers." : null)];
-  const columns = [["Phrase", ""], ["Status", ""], ["Why it was suggested", ""], ["Decided", "nowrap"]];
+  const phrases = (topic.phrases || [])
+    .slice()
+    .sort((left, right) => PHRASE_ORDER.indexOf(left.status) - PHRASE_ORDER.indexOf(right.status));
+  if (!phrases.length)
+    return [
+      emptyState("No search phrases.", controls ? "Add one above: it becomes a search at the paper providers." : null),
+    ];
+  const columns = [
+    ["Phrase", ""],
+    ["Status", ""],
+    ["Why it was suggested", ""],
+    ["Decided", "nowrap"],
+  ];
   if (controls) columns.push(["", "actions-cell"]);
   const rows = phrases.map((phrase) => {
     const [kind, word] = PHRASE_STATES[phrase.status] || ["idle", phrase.status];
     const why = [];
     if (phrase.suggestion_reason) why.push(phrase.suggestion_reason);
     if (phrase.suggested_from_paper_id) {
-      why.push(" (from ", pageLink(phrase.suggested_from_title || phrase.suggested_from_paper_id, `papers/${phrase.suggested_from_paper_id}`), ")");
+      why.push(
+        " (from ",
+        pageLink(
+          phrase.suggested_from_title || phrase.suggested_from_paper_id,
+          `papers/${phrase.suggested_from_paper_id}`,
+        ),
+        ")",
+      );
     }
     if (!why.length) why.push(words(phrase.origin));
-    const row = [el("span", "phrase", phrase.phrase), statusBadge(kind, word), why, phrase.decided_at ? formatDayTime(phrase.decided_at) : "—"];
+    const row = [
+      el("span", "phrase", phrase.phrase),
+      statusBadge(kind, word),
+      why,
+      phrase.decided_at ? formatDayTime(phrase.decided_at) : "—",
+    ];
     if (controls) {
       const actions = [];
-      const send = (kind) => submitRequest(kind, { topic_key: topic.topic_key, phrase: phrase.phrase }, status, actions);
+      const send = (kind) =>
+        submitRequest(kind, { topic_key: topic.topic_key, phrase: phrase.phrase }, status, actions);
       if (phrase.status === "proposed") {
         const approve = button(
           "Approve…",
@@ -245,7 +321,10 @@ function renderPhrases(topic, controls, status) {
         );
         approve.setAttribute("aria-label", `Approve “${phrase.phrase}”: it will be sent to the paper providers`);
         approve.title = "It will be sent to the paper providers as a search";
-        actions.push(approve, button("Reject", () => send("phrase_reject")));
+        actions.push(
+          approve,
+          button("Reject", () => send("phrase_reject")),
+        );
       } else if (phrase.status === "approved") {
         actions.push(button("Retire", () => send("phrase_retire")));
       }
@@ -279,13 +358,30 @@ function renderTriage(topic) {
   );
   panel.append(
     facts([
-      ["Short list", `${formatCount(triage.top)} from the top of the ranking, ${formatCount(triage.new_releases)} new releases, ${formatCount(triage.exploration)} exploration sample, of a pool of ${formatCount(triage.pool_size)}`],
+      [
+        "Short list",
+        `${formatCount(triage.top)} from the top of the ranking, ${formatCount(triage.new_releases)} new releases, ${formatCount(triage.exploration)} exploration sample, of a pool of ${formatCount(triage.pool_size)}`,
+      ],
       ["Ratings", ratings || "none yet"],
       ["Waiting since", triage.waiting && triage.waiting_since ? formatDayTime(triage.waiting_since) : null],
-      ["Given up", triage.given_up ? `${plural(triage.given_up, "paper")} offered three times without a usable answer` : null],
-      ["Reading slots kept open", triage.slots_awaiting_ratings ? `${formatCount(triage.slots_awaiting_ratings)}: filled by a follow-up collect once the new abstracts are rated` : null],
-      ["Empty reading slots", `${formatCount(triage.empty_slots)} at the last collect (${formatDayTime(triage.marked_at)})`],
-      ["Fallback", triage.fell_back ? "the last collect promoted by the fused order: the ratings waited too long" : null],
+      [
+        "Given up",
+        triage.given_up ? `${plural(triage.given_up, "paper")} offered three times without a usable answer` : null,
+      ],
+      [
+        "Reading slots kept open",
+        triage.slots_awaiting_ratings
+          ? `${formatCount(triage.slots_awaiting_ratings)}: filled by a follow-up collect once the new abstracts are rated`
+          : null,
+      ],
+      [
+        "Empty reading slots",
+        `${formatCount(triage.empty_slots)} at the last collect (${formatDayTime(triage.marked_at)})`,
+      ],
+      [
+        "Fallback",
+        triage.fell_back ? "the last collect promoted by the fused order: the ratings waited too long" : null,
+      ],
       ["Triage job", triage.job_open ? "queued or running" : null],
     ]),
   );
@@ -296,7 +392,12 @@ function renderTriage(topic) {
   }
   panel.append(
     table(
-      [["Paper", "title-cell"], ["On the list as", ""], ["Rank", "num"], ["Rating", "nowrap"]],
+      [
+        ["Paper", "title-cell"],
+        ["On the list as", ""],
+        ["Rank", "num"],
+        ["Rating", "nowrap"],
+      ],
       items.map((item) => [
         pageLink(item.title || item.paper_id, `papers/${item.paper_id}`),
         INCLUSION_WORDS[item.inclusion] || words(item.inclusion),
@@ -306,7 +407,12 @@ function renderTriage(topic) {
       "Short list",
     ),
   );
-  panel.append(pageLink("These papers in the paper list, by rating", `papers?topic=${encodeURIComponent(topic.topic_key)}&sort=triage_rating`));
+  panel.append(
+    pageLink(
+      "These papers in the paper list, by rating",
+      `papers?topic=${encodeURIComponent(topic.topic_key)}&sort=triage_rating`,
+    ),
+  );
   return [panel];
 }
 
@@ -318,7 +424,16 @@ function renderCoverage(topic) {
   } else {
     panel.append(
       table(
-        [["Search", ""], ["Route", ""], ["State", ""], ["Last run", "nowrap"], ["Returned", "num"], ["New", "num"], ["Progress", ""], ["Why it stopped", ""]],
+        [
+          ["Search", ""],
+          ["Route", ""],
+          ["State", ""],
+          ["Last run", "nowrap"],
+          ["Returned", "num"],
+          ["New", "num"],
+          ["Progress", ""],
+          ["Why it stopped", ""],
+        ],
         coverage.map((entry) => {
           const [kind, word] = COVERAGE_STATES[entry.outcome] || ["idle", entry.outcome];
           const progress = entry.plan_progress;
@@ -330,7 +445,8 @@ function renderCoverage(topic) {
           }
           const leftOut = Object.entries(entry.left_out_by_reason || {});
           const stopped = [entry.stop_reason ? words(entry.stop_reason) : ""];
-          if (leftOut.length) stopped.push(` left out: ${leftOut.map(([reason, count]) => `${words(reason)} ${count}`).join(", ")}`);
+          if (leftOut.length)
+            stopped.push(` left out: ${leftOut.map(([reason, count]) => `${words(reason)} ${count}`).join(", ")}`);
           return [
             entry.public_value || "—",
             entry.route_family ? routeFamilyLabel(entry.route_family) : entry.coverage_key,
@@ -353,9 +469,17 @@ function renderCoverage(topic) {
       facts([
         ["Decision", words(fit.decision)],
         ["Why", fit.decision_reason],
-        ["Labels counted", `${formatCount(fit.relevant_labels)} relevant, ${formatCount(fit.not_relevant_labels)} not relevant (assessed readings, your verdicts, example papers and abstract ratings; each paper once), and ${formatCount(fit.weak_negatives)} weak negatives that train but do not count`],
+        [
+          "Labels counted",
+          `${formatCount(fit.relevant_labels)} relevant, ${formatCount(fit.not_relevant_labels)} not relevant (assessed readings, your verdicts, example papers and abstract ratings; each paper once), and ${formatCount(fit.weak_negatives)} weak negatives that train but do not count`,
+        ],
         ["Fitted", fit.fitted_at ? formatDayTime(fit.fitted_at) : null],
-        ["Quality learned / default", fit.learned_quality === null ? null : `${formatNumber(fit.learned_quality, 3)} / ${formatNumber(fit.default_quality, 3)}`],
+        [
+          "Quality learned / default",
+          fit.learned_quality === null
+            ? null
+            : `${formatNumber(fit.learned_quality, 3)} / ${formatNumber(fit.default_quality, 3)}`,
+        ],
       ]),
     );
   }
@@ -382,14 +506,28 @@ function renderHistory(topic, privateShown) {
     panel.append(el("p", "subtle", "No revisions."));
     return [panel];
   }
-  const columns = [["Revision", "num"], ["When", "nowrap"], ["By", ""], ["Categories", ""]];
+  const columns = [
+    ["Revision", "num"],
+    ["When", "nowrap"],
+    ["By", ""],
+    ["Categories", ""],
+  ];
   if (privateShown) columns.push(["Note", ""], ["Question", ""]);
   panel.append(
     table(
       columns,
       revisions.map((revision) => {
-        const row = [String(revision.revision), formatDayTime(revision.created_at), revision.created_by, (revision.arxiv_categories || []).join(", ")];
-        if (privateShown) row.push(el("span", "private-text", revision.change_note || "—"), el("span", "private-text", revision.question || ""));
+        const row = [
+          String(revision.revision),
+          formatDayTime(revision.created_at),
+          revision.created_by,
+          (revision.arxiv_categories || []).join(", "),
+        ];
+        if (privateShown)
+          row.push(
+            el("span", "private-text", revision.change_note || "—"),
+            el("span", "private-text", revision.question || ""),
+          );
         return row;
       }),
       "Revisions",

@@ -46,7 +46,8 @@ export function describeError(error) {
     if (error.status === 401) return "Your session has ended: sign in again, then repeat this.";
     if (error.status === 403) return `Refused: ${error.message}. Reload the page if this repeats.`;
     if (error.status === 429) return `Not now: ${error.message}. Wait a little before trying again.`;
-    if (error.status === 503) return `The dashboard cannot reach paperwatch's data right now (${error.message}). Try again shortly.`;
+    if (error.status === 503)
+      return `The dashboard cannot reach paperwatch's data right now (${error.message}). Try again shortly.`;
     return `Refused: ${error.message}`;
   }
   return "No answer from the dashboard: the request may or may not have arrived. Look in Requests before repeating it.";
@@ -69,11 +70,15 @@ export function confirmOutbound(node, sentence, items, onSend, controls) {
     node.hidden = true;
     setDisabled(disabled, false);
   });
-  const send = button("Send", () => {
-    send.disabled = true;
-    cancel.disabled = true;
-    onSend();
-  }, "primary");
+  const send = button(
+    "Send",
+    () => {
+      send.disabled = true;
+      cancel.disabled = true;
+      onSend();
+    },
+    "primary",
+  );
   node.replaceChildren(el("span", "", sentence), list, h("span", "button-row", [send, cancel]));
   send.focus();
 }
@@ -134,6 +139,11 @@ async function followRequest(request, node) {
   const word = current.status === "rejected" ? "Not applied" : "Failed";
   if (!message) say(node, `${word}. The pipeline gave no reason; Requests lists it.`, "error");
   else if (showPrivate()) say(node, `${word}: ${message}`, "error");
-  else say(node, `${word}. The reason is hidden with the private text; Requests shows it when private text is shown.`, "error");
+  else
+    say(
+      node,
+      `${word}. The reason is hidden with the private text; Requests shows it when private text is shown.`,
+      "error",
+    );
   return current.status === "rejected" ? "rejected" : "failed";
 }

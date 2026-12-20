@@ -44,7 +44,13 @@ function format(name) {
       weekdayTime: new Intl.DateTimeFormat(undefined, { ...base, weekday: "short", ...time }),
       day: new Intl.DateTimeFormat(undefined, { ...base, ...day }),
       dayYear: new Intl.DateTimeFormat(undefined, { ...base, ...day, year: "numeric" }),
-      longDay: new Intl.DateTimeFormat(undefined, { ...base, weekday: "long", day: "numeric", month: "long", year: "numeric" }),
+      longDay: new Intl.DateTimeFormat(undefined, {
+        ...base,
+        weekday: "long",
+        day: "numeric",
+        month: "long",
+        year: "numeric",
+      }),
       parts: new Intl.DateTimeFormat("en-GB", { ...base, ...time, year: "numeric", month: "2-digit", day: "2-digit" }),
     };
   }
@@ -199,7 +205,9 @@ export function plural(count, singular, pluralForm) {
 // A provider that is partly paused, in the words of the API's operation names: "semantic search paused until 14:05;
 // other requests continue".
 export function describeOperationPauses(pausedOperations) {
-  const routes = pausedOperations.map((paused) => `${paused.operation_name || words(paused.operation)} paused until ${formatTime(paused.paused_until)}`);
+  const routes = pausedOperations.map(
+    (paused) => `${paused.operation_name || words(paused.operation)} paused until ${formatTime(paused.paused_until)}`,
+  );
   return `${routes.join(", ")}; other requests continue`;
 }
 

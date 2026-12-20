@@ -42,7 +42,12 @@ export function createQualityView() {
 function renderRuns(runs) {
   const panel = section("Benchmark results over time", "panel");
   if (!runs.length) {
-    panel.append(emptyState("No evaluation has been run yet.", h("span", "", ["Run ", code("paperwatch evaluate"), " to measure how well the ranker finds relevant papers."])));
+    panel.append(
+      emptyState(
+        "No evaluation has been run yet.",
+        h("span", "", ["Run ", code("paperwatch evaluate"), " to measure how well the ranker finds relevant papers."]),
+      ),
+    );
     return [panel];
   }
   const oldestFirst = runs.slice().reverse();
@@ -50,7 +55,12 @@ function renderRuns(runs) {
   for (const [index, run] of oldestFirst.entries()) {
     for (const score of run.scores || []) {
       const key = `${score.configuration} · ${score.metric}`;
-      if (!series[key]) series[key] = { values: new Array(oldestFirst.length).fill(null), configuration: score.configuration, metric: score.metric };
+      if (!series[key])
+        series[key] = {
+          values: new Array(oldestFirst.length).fill(null),
+          configuration: score.configuration,
+          metric: score.metric,
+        };
       series[key].values[index] = score.value;
     }
   }
@@ -68,11 +78,29 @@ function renderRuns(runs) {
         sparkline(entry.values, `${key} over ${known.length} runs`),
       ];
     });
-  panel.append(table([["Configuration", ""], ["Metric", ""], ["Latest", "num"], ["Since the first run", "num"], ["Trend", ""]], trendRows, "Metrics over time"));
+  panel.append(
+    table(
+      [
+        ["Configuration", ""],
+        ["Metric", ""],
+        ["Latest", "num"],
+        ["Since the first run", "num"],
+        ["Trend", ""],
+      ],
+      trendRows,
+      "Metrics over time",
+    ),
+  );
   panel.append(el("h3", "", "Runs"));
   panel.append(
     table(
-      [["When", "nowrap"], ["Labels", ""], ["Topics", "num"], ["Embedder", ""], ["Threshold", "num"]],
+      [
+        ["When", "nowrap"],
+        ["Labels", ""],
+        ["Topics", "num"],
+        ["Embedder", ""],
+        ["Threshold", "num"],
+      ],
       runs.map((run) => [
         formatDayTime(run.run_at),
         `${words(run.label_source)}${run.label_source_detail ? ` (${run.label_source_detail})` : ""}`,
@@ -99,7 +127,10 @@ function renderTopics(topics) {
     const fit = topic.fusion_fit;
     block.append(
       facts([
-        ["Your verdicts", `${formatCount(labels.relevant)} relevant, ${formatCount(labels.not_relevant)} not relevant, ${formatCount(labels.seed)} marked as example papers (feedback given on papers, the latest per paper)`],
+        [
+          "Your verdicts",
+          `${formatCount(labels.relevant)} relevant, ${formatCount(labels.not_relevant)} not relevant, ${formatCount(labels.seed)} marked as example papers (feedback given on papers, the latest per paper)`,
+        ],
         [
           "Labels the ranker counted",
           fit
@@ -108,20 +139,39 @@ function renderTopics(topics) {
         ],
         ["Combination", fit ? words(fit.decision) : "not fitted yet"],
         ["Why", fit ? fit.decision_reason : null],
-        ["Learned / default quality", fit && fit.learned_quality !== null ? `${formatNumber(fit.learned_quality, 3)} / ${formatNumber(fit.default_quality, 3)}` : null],
+        [
+          "Learned / default quality",
+          fit && fit.learned_quality !== null
+            ? `${formatNumber(fit.learned_quality, 3)} / ${formatNumber(fit.default_quality, 3)}`
+            : null,
+        ],
       ]),
     );
     const weights = fit && fit.weights ? Object.entries(fit.weights) : [];
     if (weights.length) {
       block.append(
         table(
-          [["Signal", ""], ["Weight", "signal-cell"]],
-          weights.map(([name, weight]) => [words(name), typeof weight === "number" && weight >= 0 && weight <= 1 ? signalBar(weight, name) : formatNumber(weight, 3)]),
+          [
+            ["Signal", ""],
+            ["Weight", "signal-cell"],
+          ],
+          weights.map(([name, weight]) => [
+            words(name),
+            typeof weight === "number" && weight >= 0 && weight <= 1
+              ? signalBar(weight, name)
+              : formatNumber(weight, 3),
+          ]),
           `Weights for ${topic.topic_key}`,
         ),
       );
     } else {
-      block.append(el("p", "subtle", "The default weights are used until there are enough labels of both kinds: readings, verdicts, example papers and abstract ratings all count."));
+      block.append(
+        el(
+          "p",
+          "subtle",
+          "The default weights are used until there are enough labels of both kinds: readings, verdicts, example papers and abstract ratings all count.",
+        ),
+      );
     }
     panel.append(block);
   }

@@ -3,7 +3,16 @@
 import { getJson, query } from "../api.js";
 import { columnChart } from "../charts.js";
 import { el, emptyState, h, renderIfChanged, section, statusBadge, table } from "../dom.js";
-import { formatCompact, formatCount, formatDate, formatDayTime, formatMoney, formatSeconds, plural, words } from "../format.js";
+import {
+  formatCompact,
+  formatCount,
+  formatDate,
+  formatDayTime,
+  formatMoney,
+  formatSeconds,
+  plural,
+  words,
+} from "../format.js";
 import { spendMeters } from "./spend.js";
 
 const DAY_CHOICES = [
@@ -57,19 +66,37 @@ export function createModelsView() {
 
 function renderState(answer) {
   const panel = section("Models and spend", "panel");
-  if (!answer.models.length) panel.append(emptyState("No model is configured.", "Run `paperwatch doctor` to see what is missing."));
+  if (!answer.models.length)
+    panel.append(emptyState("No model is configured.", "Run `paperwatch doctor` to see what is missing."));
   const rows = answer.models.map((model) => {
     const [kind, word] = MODEL_STATES[model.state] || ["warning", words(model.state)];
     return [
       model.name,
       `${model.backend}${model.hosted ? " (hosted)" : ""}`,
       model.model,
-      statusBadge(kind, model.state === "paused" && model.paused_until ? `paused until ${formatDayTime(model.paused_until)}` : word),
+      statusBadge(
+        kind,
+        model.state === "paused" && model.paused_until ? `paused until ${formatDayTime(model.paused_until)}` : word,
+      ),
       (model.roles || []).map(words).join(", "),
       model.last_error || "",
     ];
   });
-  if (rows.length) panel.append(table([["Name", "ident"], ["Backend", "ident"], ["Model", "ident-long"], ["State", ""], ["Roles", ""], ["Last error", ""]], rows, "Models"));
+  if (rows.length)
+    panel.append(
+      table(
+        [
+          ["Name", "ident"],
+          ["Backend", "ident"],
+          ["Model", "ident-long"],
+          ["State", ""],
+          ["Roles", ""],
+          ["Last error", ""],
+        ],
+        rows,
+        "Models",
+      ),
+    );
   const spend = answer.spend || {};
   if (spend.hosted_models_enabled || spend.this_month_usd > 0 || spend.daily_limit_usd > 0) {
     panel.append(el("h3", "", "Hosted spend"));
@@ -90,8 +117,20 @@ function renderState(answer) {
     if ((batch.open_batches || []).length) {
       panel.append(
         table(
-          [["Model", "ident"], ["Batch", "ident-long"], ["Status", ""], ["Requests", "num"], ["Sent", "nowrap"]],
-          batch.open_batches.map((open) => [open.model, open.batch_id, words(open.status), formatCount(open.requests), formatDayTime(open.submitted_at)]),
+          [
+            ["Model", "ident"],
+            ["Batch", "ident-long"],
+            ["Status", ""],
+            ["Requests", "num"],
+            ["Sent", "nowrap"],
+          ],
+          batch.open_batches.map((open) => [
+            open.model,
+            open.batch_id,
+            words(open.status),
+            formatCount(open.requests),
+            formatDayTime(open.submitted_at),
+          ]),
           "Open batches",
         ),
       );
@@ -128,15 +167,27 @@ function renderCharts(answer) {
   const callsFigure = h("figure", "chart", [el("figcaption", "", "Calls")]);
   callsFigure.append(
     columnChart(
-      days.map((day) => ({ label: label(day), value: totals[day].calls, title: `${formatDate(day)}: ${plural(totals[day].calls, "call")}` })),
+      days.map((day) => ({
+        label: label(day),
+        value: totals[day].calls,
+        title: `${formatDate(day)}: ${plural(totals[day].calls, "call")}`,
+      })),
       { label: "Model calls per day", format: formatCount, emptyText: "no calls in this period" },
     ),
   );
   const tokensFigure = h("figure", "chart", [el("figcaption", "", "Tokens (input and output)")]);
   tokensFigure.append(
     columnChart(
-      days.map((day) => ({ label: label(day), value: totals[day].tokens, title: `${formatDate(day)}: ${formatCount(totals[day].tokens)} tokens` })),
-      { label: "Tokens per day", format: formatCompact, emptyText: "no tokens counted (the local model may not report them)" },
+      days.map((day) => ({
+        label: label(day),
+        value: totals[day].tokens,
+        title: `${formatDate(day)}: ${formatCount(totals[day].tokens)} tokens`,
+      })),
+      {
+        label: "Tokens per day",
+        format: formatCompact,
+        emptyText: "no tokens counted (the local model may not report them)",
+      },
     ),
   );
   charts.append(callsFigure, tokensFigure);
@@ -144,7 +195,11 @@ function renderCharts(answer) {
     const costFigure = h("figure", "chart", [el("figcaption", "", "Cost")]);
     costFigure.append(
       columnChart(
-        days.map((day) => ({ label: label(day), value: totals[day].cost, title: `${formatDate(day)}: ${formatMoney(totals[day].cost)}` })),
+        days.map((day) => ({
+          label: label(day),
+          value: totals[day].cost,
+          title: `${formatDate(day)}: ${formatMoney(totals[day].cost)}`,
+        })),
         { label: "Hosted cost per day", format: formatMoney },
       ),
     );
@@ -159,7 +214,17 @@ function renderTables(answer) {
   const byRole = {};
   for (const row of answer.by_day) {
     const key = `${row.model_name}\u0000${row.role_name}`;
-    const total = byRole[key] || { model: row.model_name, role: row.role_name, calls: 0, input: 0, output: 0, cache: 0, cost: 0, fallback: 0, seconds: 0 };
+    const total = byRole[key] || {
+      model: row.model_name,
+      role: row.role_name,
+      calls: 0,
+      input: 0,
+      output: 0,
+      cache: 0,
+      cost: 0,
+      fallback: 0,
+      seconds: 0,
+    };
     total.calls += row.calls;
     total.input += row.input_tokens || 0;
     total.output += row.output_tokens || 0;
@@ -184,7 +249,17 @@ function renderTables(answer) {
   usage.append(
     usageRows.length
       ? table(
-          [["Model", "ident"], ["Role", "ident"], ["Calls", "num"], ["Input tokens", "num"], ["Output tokens", "num"], ["Cache tokens", "num"], ["Cost", "num"], ["Fallbacks", "num"], ["Model time", "num"]],
+          [
+            ["Model", "ident"],
+            ["Role", "ident"],
+            ["Calls", "num"],
+            ["Input tokens", "num"],
+            ["Output tokens", "num"],
+            ["Cache tokens", "num"],
+            ["Cost", "num"],
+            ["Fallbacks", "num"],
+            ["Model time", "num"],
+          ],
           usageRows,
           "Use per model and role",
         )
@@ -195,8 +270,18 @@ function renderTables(answer) {
   outcomes.append(
     answer.outcomes.length
       ? table(
-          [["Model", "ident"], ["Role", "ident"], ["Outcome", "ident"], ["Calls", "num"]],
-          answer.outcomes.map((row) => [row.model_name, words(row.role_name), OUTCOME_WORDS[row.outcome] || words(row.outcome), formatCount(row.calls)]),
+          [
+            ["Model", "ident"],
+            ["Role", "ident"],
+            ["Outcome", "ident"],
+            ["Calls", "num"],
+          ],
+          answer.outcomes.map((row) => [
+            row.model_name,
+            words(row.role_name),
+            OUTCOME_WORDS[row.outcome] || words(row.outcome),
+            formatCount(row.calls),
+          ]),
           "Outcomes",
         )
       : emptyState("No outcomes in this period.", null),
@@ -205,7 +290,15 @@ function renderTables(answer) {
   durations.append(
     answer.durations.length
       ? table(
-          [["Model", "ident"], ["Role", "ident"], ["Calls", "num"], ["Median", "num"], ["90%", "num"], ["99%", "num"], ["Longest", "num"]],
+          [
+            ["Model", "ident"],
+            ["Role", "ident"],
+            ["Calls", "num"],
+            ["Median", "num"],
+            ["90%", "num"],
+            ["99%", "num"],
+            ["Longest", "num"],
+          ],
           answer.durations.map((row) => [
             row.model_name,
             words(row.role_name),

@@ -55,7 +55,9 @@ export function createStatusView() {
 
   async function refresh() {
     const answer = await getJson("status");
-    renderIfChanged(partsRegion, [answer.parts, answer.next_events, answer.queue, answer.latest_report], () => renderParts(answer));
+    renderIfChanged(partsRegion, [answer.parts, answer.next_events, answer.queue, answer.latest_report], () =>
+      renderParts(answer),
+    );
     renderIfChanged(todayRegion, [answer.funnel, answer.triage, answer.local_date], () => renderToday(answer));
     renderIfChanged(healthRegion, [answer.models, answer.spend, answer.alerts], () => renderHealth(answer));
     return answer;
@@ -71,20 +73,38 @@ function renderParts(answer) {
   const latest = report.latest || null;
   const nodes = [
     facts([
-      ["Worker", h("span", "", [stateBadge(worker.state), ` ${plural(Number(worker.running_jobs) || 0, "job")} running`])],
+      [
+        "Worker",
+        h("span", "", [stateBadge(worker.state), ` ${plural(Number(worker.running_jobs) || 0, "job")} running`]),
+      ],
       ["Next job due", worker.next_due_at ? formatDayTime(worker.next_due_at) : null],
       ["Collector", stateBadge(collector.state)],
       ["Report", stateBadge(report.state)],
       ["Next report", report.next_report_date ? formatDate(report.next_report_date) : null],
-      ["Latest report", latest && latest.report_date ? `${formatDate(latest.report_date)} (${words(String(latest.status || ""))})` : null],
+      [
+        "Latest report",
+        latest && latest.report_date
+          ? `${formatDate(latest.report_date)} (${words(String(latest.status || ""))})`
+          : null,
+      ],
     ]),
   ];
   const queue = Array.isArray(answer.queue) ? answer.queue : [];
   if (queue.length) {
     nodes.push(
       table(
-        [["Job", ""], ["State", ""], ["Count", "num"], ["Earliest due", ""]],
-        queue.map((open) => [words(String(open.kind || "")), words(String(open.status || "")), formatCount(open.job_count), open.earliest_due_at ? formatDayTime(open.earliest_due_at) : ""]),
+        [
+          ["Job", ""],
+          ["State", ""],
+          ["Count", "num"],
+          ["Earliest due", ""],
+        ],
+        queue.map((open) => [
+          words(String(open.kind || "")),
+          words(String(open.status || "")),
+          formatCount(open.job_count),
+          open.earliest_due_at ? formatDayTime(open.earliest_due_at) : "",
+        ]),
         "Queue",
       ),
     );
@@ -96,7 +116,10 @@ function renderParts(answer) {
 
 function renderToday(answer) {
   const funnel = answer.funnel || {};
-  const pairs = FUNNEL_WORDS.filter(([name]) => Number.isFinite(funnel[name])).map(([name, label]) => [label, formatCount(funnel[name])]);
+  const pairs = FUNNEL_WORDS.filter(([name]) => Number.isFinite(funnel[name])).map(([name, label]) => [
+    label,
+    formatCount(funnel[name]),
+  ]);
   if (!pairs.length) return [el("p", "subtle", "Nothing counted yet today.")];
   return [facts(pairs)];
 }
@@ -107,8 +130,16 @@ function renderHealth(answer) {
   if (models.length) {
     nodes.push(
       table(
-        [["Model", "ident"], ["State", ""], ["Last success", ""]],
-        models.map((model) => [String(model.name || ""), stateBadge(model.state), model.last_success_at ? formatDayTime(model.last_success_at) : ""]),
+        [
+          ["Model", "ident"],
+          ["State", ""],
+          ["Last success", ""],
+        ],
+        models.map((model) => [
+          String(model.name || ""),
+          stateBadge(model.state),
+          model.last_success_at ? formatDayTime(model.last_success_at) : "",
+        ]),
         "Models",
       ),
     );
@@ -119,7 +150,12 @@ function renderHealth(answer) {
   if (alerts.length) {
     const list = el("ul", "alerts");
     for (const alert of alerts) {
-      list.append(h("li", "", [statusBadge(alert.severity === "error" ? "critical" : "warning", String(alert.subject || "")), ` ${alertText(alert)}`]));
+      list.append(
+        h("li", "", [
+          statusBadge(alert.severity === "error" ? "critical" : "warning", String(alert.subject || "")),
+          ` ${alertText(alert)}`,
+        ]),
+      );
     }
     nodes.push(list);
   } else {

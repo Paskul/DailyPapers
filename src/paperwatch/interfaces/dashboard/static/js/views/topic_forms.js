@@ -11,9 +11,15 @@ export const PHRASES_LEAVE = "These search phrases will be sent to the paper pro
 export function sendWithPhrasePreview(kind, payload, phrases, status, controls, onQueued) {
   if (!phrases.length) return submitRequest(kind, payload, status, controls, onQueued);
   return new Promise((resolve) => {
-    confirmOutbound(status, PHRASES_LEAVE, phrases, () => {
-      submitRequest(kind, payload, status, controls, onQueued).then(resolve);
-    }, controls);
+    confirmOutbound(
+      status,
+      PHRASES_LEAVE,
+      phrases,
+      () => {
+        submitRequest(kind, payload, status, controls, onQueued).then(resolve);
+      },
+      controls,
+    );
   });
 }
 
@@ -74,7 +80,12 @@ function topicFields(form, withKey) {
   fields.question.required = true;
   fields.categories = field(form, "arXiv categories", input("text", 400), CATEGORY_HELP);
   fields.phrases = field(form, "Search phrases", textarea(3, 2000), PHRASE_HELP);
-  fields.priority = field(form, "Priority", input("number"), "Above 0 and at most 100; a topic with priority 2 gets twice the reading slots of one with 1.");
+  fields.priority = field(
+    form,
+    "Priority",
+    input("number"),
+    "Above 0 and at most 100; a topic with priority 2 gets twice the reading slots of one with 1.",
+  );
   fields.priority.min = "0.1";
   fields.priority.max = "100";
   fields.priority.step = "any";
@@ -109,7 +120,9 @@ export function buildAddTopicForm() {
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     const payload = { topic_key: fields.key.value.trim(), ...readTopicFields(fields) };
-    sendWithPhrasePreview("topic_add", payload, payload.public_queries || [], status, [submit], () => clearFields(fields));
+    sendWithPhrasePreview("topic_add", payload, payload.public_queries || [], status, [submit], () =>
+      clearFields(fields),
+    );
   });
   return form;
 }
@@ -127,7 +140,8 @@ export function buildEditTopicForm(topicKey) {
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     const payload = { topic_key: topicKey };
-    if (question.value.trim() && question.value.trim() !== question.dataset.original) payload.question = question.value.trim();
+    if (question.value.trim() && question.value.trim() !== question.dataset.original)
+      payload.question = question.value.trim();
     const categoryList = listOf(categories.value, ",");
     if (categories.value.trim() !== (categories.dataset.original || "")) payload.arxiv_categories = categoryList;
     if (note.value.trim()) payload.change_note = note.value.trim();
@@ -144,7 +158,11 @@ export function buildEditTopicForm(topicKey) {
   });
   // Fill in the current values, unless the operator has started typing.
   function prefill(topic) {
-    if (typeof topic.question === "string" && document.activeElement !== question && question.value === (question.dataset.original || "")) {
+    if (
+      typeof topic.question === "string" &&
+      document.activeElement !== question &&
+      question.value === (question.dataset.original || "")
+    ) {
       question.value = topic.question;
       question.dataset.original = topic.question;
     }
@@ -175,7 +193,11 @@ export function buildReplaceTopicForm(topicKey) {
   const confirmBox = el("input");
   confirmBox.type = "checkbox";
   confirmBox.id = `replace-confirm-${topicKey}`;
-  const confirmLabel = el("label", "checkbox-label", `I understand that ${topicKey} is archived and its data is not carried over.`);
+  const confirmLabel = el(
+    "label",
+    "checkbox-label",
+    `I understand that ${topicKey} is archived and its data is not carried over.`,
+  );
   confirmLabel.htmlFor = confirmBox.id;
   form.append(h("div", "field checkbox", [confirmBox, confirmLabel]));
   const status = statusLine();
