@@ -21,8 +21,9 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
+from datetime import timedelta
 from enum import StrEnum
 
 from paperwatch.core.clock import parse_utc_timestamp
@@ -39,10 +40,79 @@ from paperwatch.storage.report_snapshots import (
     load_latest_reviews_for_report,
     load_previous_report_item,
 )
-from paperwatch.storage.reviews import TopicAssessment, load_latest_topic_assessments, load_review
+from paperwatch.storage.reviews import (
+    StoredReview,
+    TopicAssessment,
+    load_latest_topic_assessments,
+    load_review,
+    load_review_evidence_passages,
+)
 
 COVERAGE_ORDER = {"full_text": 3, "partial_text": 2, "abstract_only": 1}
 REFERENCE_PROMOTION_REASON = "reference"
+
+# A newer version's text is compared with the reported one in the reports of this many days after its reading. After
+# that the paper comes back only for a new verdict or priority, so a report never compares years of old versions.
+DAYS_A_CHANGED_TEXT_IS_NEWS = 14
+
+ReviewedTextReader = Callable[[str], str | None]
+"""Review id -> the text that review read, or None when it is not available any more (app/reviewed_texts.py)."""
+
+
+class VersionComparisons:
+    """What changed between two read versions of a paper, worked out once per pair.
+
+    Comparing two versions reads both texts, which takes tenths of a second: too long while the report holds the
+    database's write lock. The report therefore selects twice with one object: first without the lock, then inside its
+    transaction, where every answer is known already. Without a reader (a caller that only counts), an update that
+    rests on changed numbers or assumptions alone is not seen."""
+
+    def __init__(self, read_reviewed_text: ReviewedTextReader | None = None) -> None:
+        self._read_reviewed_text = read_reviewed_text
+        self._known_changes: dict[tuple[str, int | None, str, int | None], list[RevisionChange]] = {}
+
+    def changes_since_reported(
+        self,
+        connection: sqlite3.Connection,
+        reported: StoredReview,
+        reported_priority: int | None,
+        newer: LatestReviewForReport,
+        newer_priority: int | None,
+        cutoff_at: str,
+    ) -> list[RevisionChange]:
+        pair = (reported.review_id, reported_priority, newer.review_id, newer_priority)
+        if pair not in self._known_changes:
+            news_until = parse_utc_timestamp(newer.completed_at) + timedelta(days=DAYS_A_CHANGED_TEXT_IS_NEWS)
+            compare_texts = reported.edition_id != newer.edition_id and parse_utc_timestamp(cutoff_at) <= news_until
+            self._known_changes[pair] = describe_material_revision_changes(
+                self._reviewed_version(connection, reported, reported_priority, with_text=compare_texts),
+                self._reviewed_version(connection, newer, newer_priority, with_text=compare_texts),
+            )
+        return self._known_changes[pair]
+
+    def _reviewed_version(
+        self,
+        connection: sqlite3.Connection,
+        review: StoredReview | LatestReviewForReport,
+        reading_priority: int | None,
+        *,
+        with_text: bool,
+    ) -> ReviewedVersion:
+        version = ReviewedVersion(
+            json.loads(review.review_json),
+            text_fingerprint_of_review(review.source_text_sha256, review.review_input_key),
+            reading_priority,
+            edition_id=review.edition_id,
+            coverage=review.coverage,
+        )
+        if not with_text or self._read_reviewed_text is None:
+            return version
+        cited_passages = load_review_evidence_passages(connection, review.review_id)
+        return replace(
+            version,
+            text=self._read_reviewed_text(review.review_id),
+            cited_passages={passage_id: passage.passage_text for passage_id, passage in cited_passages.items()},
+        )
 
 
 class EntryLabel(StrEnum):
@@ -122,10 +192,12 @@ def select_report_entries(
     maximum_entries: int,
     excluded_paper_ids: frozenset[str],
     reportable_topic_ids: frozenset[str],
+    version_comparisons: VersionComparisons | None = None,
 ) -> ReportSelection:
     """`cutoff_at` is a stored UTC timestamp; `excluded_paper_ids` are the active seed-library papers. Only
     assessments for `reportable_topic_ids` (the active topics) count: a paused or archived topic's assessments stay
     stored, but they neither select a paper nor rank it."""
+    version_comparisons = version_comparisons or VersionComparisons()
     latest_reviews = load_latest_reviews_for_report(connection, cutoff_at)
 
     candidates: list[ReportEntry] = []
@@ -161,8 +233,13 @@ def select_report_entries(
             coverage=review_row.coverage,
         )
         if previous_item is not None:
-            revision_changes = _revision_changes_since_reported(
-                connection, previous_item, review_row, reading_priority, cutoff_at, reportable_topic_ids
+            revision_changes = version_comparisons.changes_since_reported(
+                connection,
+                load_review(connection, previous_item.review_id),
+                _reported_priority(connection, previous_item, cutoff_at, reportable_topic_ids),
+                review_row,
+                reading_priority,
+                cutoff_at,
             )
             if not revision_changes:
                 unranked_reasons[review_row.review_id] = UnrankedReason.ALREADY_RECOMMENDED
@@ -240,34 +317,16 @@ def _label_for_new_entry(review_row: LatestReviewForReport) -> str:
     }[release_class].value
 
 
-def _revision_changes_since_reported(
+def _reported_priority(
     connection: sqlite3.Connection,
     previous_item: PreviousReportItem,
-    newer_review_row: LatestReviewForReport,
-    newer_reading_priority: int | None,
     cutoff_at: str,
     reportable_topic_ids: frozenset[str],
-) -> list[RevisionChange]:
-    reported_review_row = load_review(connection, previous_item.review_id)
-    reported_priority = previous_item.reading_priority
-    if reported_priority is None:  # reported before scores were frozen: use its assessments as of now
-        reported_best = best_topic_assessment(
-            _reportable_assessments(connection, previous_item.review_id, cutoff_at, reportable_topic_ids)
-        )
-        reported_priority = None if reported_best is None else round(reported_best.priority_score_out_of_100)
-    return describe_material_revision_changes(
-        ReviewedVersion(
-            json.loads(reported_review_row.review_json),
-            text_fingerprint_of_review(reported_review_row.source_text_sha256, reported_review_row.review_input_key),
-            reported_priority,
-            edition_id=reported_review_row.edition_id,
-            coverage=reported_review_row.coverage,
-        ),
-        ReviewedVersion(
-            json.loads(newer_review_row.review_json),
-            text_fingerprint_of_review(newer_review_row.source_text_sha256, newer_review_row.review_input_key),
-            newer_reading_priority,
-            edition_id=newer_review_row.edition_id,
-            coverage=newer_review_row.coverage,
-        ),
+) -> int | None:
+    if previous_item.reading_priority is not None:
+        return previous_item.reading_priority
+    # Reported before scores were frozen: use its assessments as of now.
+    reported_best = best_topic_assessment(
+        _reportable_assessments(connection, previous_item.review_id, cutoff_at, reportable_topic_ids)
     )
+    return None if reported_best is None else round(reported_best.priority_score_out_of_100)

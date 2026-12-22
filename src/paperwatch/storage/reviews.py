@@ -241,6 +241,33 @@ def load_review(connection: sqlite3.Connection, review_id: str) -> StoredReview:
     return StoredReview(*review_row)
 
 
+@dataclass(frozen=True)
+class ReviewedTextSource:
+    """Which text a review read, and where it may still be found."""
+
+    edition_id: str
+    coverage: str
+    source_text_sha256: str  # the fingerprint of the text the review read
+    title: str
+    abstract: str | None
+    extracted_text_file_name: str | None  # the edition's extracted text now: check it against the fingerprint
+
+
+def load_reviewed_text_source(connection: sqlite3.Connection, review_id: str) -> ReviewedTextSource:
+    source_row = connection.execute(
+        """SELECT review.edition_id, review.coverage, review.source_text_sha256, edition.title, edition.abstract,
+                  source_text.extracted_text_file_name
+           FROM reviews AS review
+           JOIN paper_editions AS edition ON edition.edition_id = review.edition_id
+           LEFT JOIN edition_source_texts AS source_text ON source_text.edition_id = review.edition_id
+           WHERE review.review_id = ?""",
+        (review_id,),
+    ).fetchone()
+    if source_row is None:
+        raise LookupError(f"review {review_id} not found")
+    return ReviewedTextSource(*source_row)
+
+
 def load_compared_review_summary(connection: sqlite3.Connection, review_id: str) -> ComparedReviewSummary:
     review_row = connection.execute(
         """SELECT review.review_id, review.paper_id, review.coverage, paper.title, paper.first_published_date

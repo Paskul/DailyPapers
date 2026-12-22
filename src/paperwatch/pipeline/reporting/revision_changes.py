@@ -7,10 +7,14 @@ depends on what the newer review read:
 
   * a newer version of the paper (another edition): the paper itself may have changed, so the newer review is an
     UPDATE when at least one of these changed:
-        numeric_results     the set of numbers in the result claims, their conditions, and their quoted excerpts
-        assumptions         a supported assumption appears or disappears (word overlap, see ASSUMPTION_MATCH_OVERLAP)
+        numeric_results     a result states a number that the other version's text does not state
+        assumptions         a supported assumption appears or disappears (word overlap, see ASSUMPTION_MATCH_OVERLAP),
+                            and the other version's text does not hold the passages it rests on
         evidence_verdict    the reviewer's overall "insufficient evidence" verdict flipped
         reading_priority    the best topic score moved by at least READING_PRIORITY_CHANGE_FOR_UPDATE points
+    Two readings of one text pick other results and word their assumptions differently, so the first two compare each
+    reading with the TEXT of the other version, never the two readings with each other. Without both texts (a cached
+    text is gone, or one reading saw only the abstract) nothing is said about them.
   * the same version read from other text (usually the full text after the abstract): the paper did not change, and
     two independent readings almost never state the same set of numbers or word their assumptions alike, so those
     differences would announce changes the paper never made. Only a flipped evidence verdict or a reading priority
@@ -24,16 +28,34 @@ notes so the reader can check.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from functools import cached_property
+from itertools import pairwise
 from typing import Any
 
 from paperwatch.core.text_normalization import content_words
-from paperwatch.roles.evidence_checks import find_numbers_needing_evidence, number_value_text
+from paperwatch.roles.evidence_checks import (
+    find_numbers_backed_by_passage,
+    find_numbers_needing_evidence,
+    normalize_excerpt_for_matching,
+    normalize_for_matching,
+    number_is_backed,
+    number_value_text,
+)
 
 READING_PRIORITY_CHANGE_FOR_UPDATE = 10  # points on the 0-100 scale
 ASSUMPTION_MATCH_OVERLAP = 0.5  # shared words / words of the smaller statement, for "the same assumption"
 ASSUMPTION_MATCH_MINIMUM_SHARED_WORDS = 2
 MAXIMUM_LISTED_NUMBERS = 6
+# A sentence of the other version is the same statement, reworded, when it holds this share of a quotation's words and
+# at least this many of them.
+REWORDED_SENTENCE_WORD_SHARE = 0.6
+REWORDED_SENTENCE_MINIMUM_SHARED_WORDS = 3
+# A passage stands in the other version when at least this share of its sentences does.
+UNCHANGED_PASSAGE_SENTENCE_SHARE = 0.5
+SENTENCE_BREAK_PATTERN = re.compile(r"(?<=[.!?])\s+|\n\s*\n|\f")
 GENERATION_SUFFIX_MARKER = ":generation:"
 
 
@@ -64,6 +86,8 @@ class ReviewedVersion:
     best_reading_priority: int | None
     edition_id: str  # the version of the paper the review read
     coverage: str  # full_text | partial_text | abstract_only
+    text: str | None = None  # the text the review read; None: not available any more
+    cited_passages: Mapping[str, str] = field(default_factory=dict)  # passage id -> text, of the passages it cites
 
 
 def text_fingerprint_of_review(source_text_sha256: str | None, review_input_key: str) -> str:
@@ -77,33 +101,38 @@ def describe_material_revision_changes(reported: ReviewedVersion, newer: Reviewe
         return []
     if reported.edition_id == newer.edition_id:
         return _changes_of_the_same_version_read_again(reported, newer)
-    changes: list[RevisionChange] = []
+    changes = _text_changes_between_versions(reported, newer)
+    return changes + _verdict_and_priority_changes(reported, newer)
 
-    reported_numbers, newer_numbers = _result_numbers(reported.review_content), _result_numbers(newer.review_content)
-    if reported_numbers != newer_numbers:
-        added = sorted(newer_numbers - reported_numbers)[:MAXIMUM_LISTED_NUMBERS]
-        removed = sorted(reported_numbers - newer_numbers)[:MAXIMUM_LISTED_NUMBERS]
+
+def _text_changes_between_versions(reported: ReviewedVersion, newer: ReviewedVersion) -> list[RevisionChange]:
+    """What the results and assumptions say that the other version's text does not (see the module doc)."""
+    if reported.text is None or newer.text is None:
+        return []
+    if (reported.coverage == COVERAGE_ABSTRACT_ONLY) != (newer.coverage == COVERAGE_ABSTRACT_ONLY):
+        return []  # an abstract states few of a paper's numbers, so its silence means nothing
+    changes: list[RevisionChange] = []
+    reported_text, newer_text = _VersionText(reported.text), _VersionText(newer.text)
+    added = _result_numbers_missing_in(reported_text, newer.review_content)
+    removed = _result_numbers_missing_in(newer_text, reported.review_content)
+    if added or removed:
         changes.append(
             RevisionChange(
                 "numeric_results",
                 "numbers in the reported results changed"
-                + (f"; now also {', '.join(added)}" if added else "")
-                + (f"; no longer {', '.join(removed)}" if removed else ""),
+                + (f"; now also {', '.join(added[:MAXIMUM_LISTED_NUMBERS])}" if added else "")
+                + (f"; no longer {', '.join(removed[:MAXIMUM_LISTED_NUMBERS])}" if removed else ""),
             )
         )
-
-    reported_assumptions = _supported_assumption_word_sets(reported.review_content)
-    newer_assumptions = _supported_assumption_word_sets(newer.review_content)
-    appeared = sum(1 for words in newer_assumptions if not _has_matching_statement(words, reported_assumptions))
-    disappeared = sum(1 for words in reported_assumptions if not _has_matching_statement(words, newer_assumptions))
+    appeared = _count_assumptions_missing_in(reported_text, newer, reported)
+    disappeared = _count_assumptions_missing_in(newer_text, reported, newer)
     if appeared or disappeared:
         changes.append(
             RevisionChange(
                 "assumptions", f"supported assumptions changed: {appeared} new, {disappeared} no longer stated"
             )
         )
-
-    return changes + _verdict_and_priority_changes(reported, newer)
+    return changes
 
 
 def _changes_of_the_same_version_read_again(reported: ReviewedVersion, newer: ReviewedVersion) -> list[RevisionChange]:
@@ -146,21 +175,111 @@ def _verdict_and_priority_changes(reported: ReviewedVersion, newer: ReviewedVers
     return changes
 
 
-def _result_numbers(review_content: dict[str, Any]) -> set[str]:
-    """Numbers stated in the results: each finding's claim, conditions, and excerpt."""
-    result_texts: list[str] = []
+class _VersionText:
+    """One version's text, prepared for the question "does this version say that too?"."""
+
+    def __init__(self, text: str) -> None:
+        self._text = text
+
+    @cached_property
+    def _comparison_form(self) -> str:
+        return normalize_for_matching(self._text)
+
+    @cached_property
+    def _letters_and_digits(self) -> str:
+        return _letters_and_digits(self._text)
+
+    @cached_property
+    def _stated_numbers(self) -> set[str]:
+        return find_numbers_backed_by_passage(self._text)
+
+    @cached_property
+    def _windows(self) -> list[tuple[str, set[str]]]:
+        """Each sentence, and each pair of neighbours (a quotation may run over a sentence end), with its words."""
+        sentences = split_into_sentences(self._text)
+        windows = sentences + [f"{first} {second}" for first, second in pairwise(sentences)]
+        return [(window, content_words(window)) for window in windows]
+
+    def quotes(self, excerpt: str) -> bool:
+        return normalize_excerpt_for_matching(excerpt) in self._comparison_form
+
+    def states_number(self, number: str) -> bool:
+        return number_is_backed(number, self._stated_numbers)
+
+    def numbers_missing_from_the_reworded_quotation(self, excerpt: str) -> list[str]:
+        """The quotation's numbers that no sentence saying the same here states. When no sentence says the same,
+        those this text states nowhere."""
+        numbers = find_numbers_needing_evidence(excerpt)
+        if not numbers:
+            return []
+        excerpt_words = content_words(excerpt)
+        shared_words_needed = max(
+            REWORDED_SENTENCE_MINIMUM_SHARED_WORDS, REWORDED_SENTENCE_WORD_SHARE * len(excerpt_words)
+        )
+        same_statements = [
+            window for window, words in self._windows if len(excerpt_words & words) >= shared_words_needed
+        ]
+        if not same_statements:
+            return [number for number in numbers if not self.states_number(number)]
+        numbers_there = set().union(*map(find_numbers_backed_by_passage, same_statements))
+        return [number for number in numbers if not number_is_backed(number, numbers_there)]
+
+    def holds_passage(self, passage_text: str) -> bool:
+        sentences = [form for form in map(_letters_and_digits, split_into_sentences(passage_text)) if form]
+        found = sum(1 for sentence in sentences if sentence in self._letters_and_digits)
+        return bool(sentences) and found >= UNCHANGED_PASSAGE_SENTENCE_SHARE * len(sentences)
+
+
+def split_into_sentences(text: str) -> list[str]:
+    """Sentences as far as punctuation and paragraph or page breaks tell them; good enough to compare two versions."""
+    return [" ".join(sentence.split()) for sentence in SENTENCE_BREAK_PATTERN.split(text) if sentence.strip()]
+
+
+def _letters_and_digits(text: str) -> str:
+    return "".join(character for character in normalize_for_matching(text) if character.isalnum())
+
+
+def _result_numbers_missing_in(other_text: _VersionText, review_content: dict[str, Any]) -> list[str]:
+    """Numbers of the results that the other version does not state: in a quotation, compared with the same sentence
+    there; in a claim or its conditions, with the whole text (they may come from a table)."""
+    missing: set[str] = set()
     for finding in review_content.get("results", []):
-        if isinstance(finding, dict):
-            result_texts += [str(finding.get(name, "")) for name in ("claim", "conditions", "excerpt")]
-    # "92.4%" and "92.4" in two readings are the same reported number.
-    return {number_value_text(number) for text in result_texts for number in find_numbers_needing_evidence(text)}
+        if not isinstance(finding, dict):
+            continue
+        excerpt = str(finding.get("excerpt", ""))
+        if excerpt and not other_text.quotes(excerpt):
+            missing.update(other_text.numbers_missing_from_the_reworded_quotation(excerpt))
+        for field_name in ("claim", "conditions"):
+            missing.update(
+                number
+                for number in find_numbers_needing_evidence(str(finding.get(field_name, "")))
+                if not other_text.states_number(number)
+            )
+    return sorted({number_value_text(number) for number in missing})  # "92.4%" and "92.4" are one reported number
 
 
-def _supported_assumption_word_sets(review_content: dict[str, Any]) -> list[set[str]]:
+def _count_assumptions_missing_in(
+    other_text: _VersionText, version: ReviewedVersion, other_version: ReviewedVersion
+) -> int:
+    """How many supported assumptions of `version` the other review does not list and the other text does not hold."""
+    listed_there = [content_words(str(item["statement"])) for item in _supported_assumptions(other_version)]
+    return sum(
+        1
+        for assumption in _supported_assumptions(version)
+        if not _has_matching_statement(content_words(str(assumption["statement"])), listed_there)
+        and not any(
+            other_text.holds_passage(version.cited_passages[passage_id])
+            for passage_id in assumption.get("supporting_passage_ids", [])
+            if passage_id in version.cited_passages
+        )
+    )
+
+
+def _supported_assumptions(version: ReviewedVersion) -> list[dict[str, Any]]:
     return [
-        content_words(str(statement.get("statement", "")))
-        for statement in review_content.get("assumptions", [])
-        if isinstance(statement, dict) and statement.get("evidence_status") == "supported"
+        statement
+        for statement in version.review_content.get("assumptions", [])
+        if isinstance(statement, dict) and statement.get("evidence_status") == "supported" and "statement" in statement
     ]
 
 

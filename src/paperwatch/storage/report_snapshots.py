@@ -27,6 +27,7 @@ class LatestReviewForReport:
     source_text_sha256: str | None
     review_input_key: str
     edition_id: str  # the version of the paper the review read
+    completed_at: str
 
 
 @dataclass(frozen=True)
@@ -171,6 +172,7 @@ def load_latest_reviews_for_report(connection: sqlite3.Connection, cutoff_at: st
             source_text_sha256=row["source_text_sha256"],
             review_input_key=row["review_input_key"],
             edition_id=row["edition_id"],
+            completed_at=row["completed_at"],
         )
         for row in connection.execute(
             """SELECT review.*, paper.first_published_date, paper.discovered_at, promotion.promotion_reason

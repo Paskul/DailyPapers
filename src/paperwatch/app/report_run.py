@@ -27,7 +27,8 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from paperwatch.app.context import AppContext
+from paperwatch.app.context import AppContext, extracted_text_settings
+from paperwatch.app.reviewed_texts import reviewed_text_reader
 from paperwatch.config import ReportSettings
 from paperwatch.core.clock import format_utc_timestamp, utc_now_timestamp
 from paperwatch.core.errors import DatabaseError, UnsafeOutputPath
@@ -187,6 +188,7 @@ def publish_daily_report(app: AppContext, timing: ReportTiming) -> ReportRunResu
                     report_output_path,
                     active_seed_paper_ids=load_active_seed_library_paper_ids(app.connection, topics),
                     hosted_by_model_name={model.name: model.is_hosted for model in app.model_registry.models},
+                    read_reviewed_text=reviewed_text_reader(app.connection, extracted_text_settings(app.config)),
                 )
             report_state = _load_existing_report_state(app.connection, report_date)
         if report_state.status == REPORT_STATUS_WRITING:  # stages 2 and 3 (also after a crash in them)

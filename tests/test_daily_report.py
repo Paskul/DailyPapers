@@ -54,6 +54,7 @@ from paperwatch.roles.fake_answers import (
     FAKE_ANSWER_BUILDERS_BY_ROLE,
     build_fake_model_client,
     build_fake_report_synthesis,
+    build_fake_review,
     build_fake_topic_assessments,
 )
 from paperwatch.roles.healthcheck import HEALTHCHECK_ROLE
@@ -401,39 +402,178 @@ def test_a_revision_with_different_results_is_reported_again_as_an_update(app, t
     assert "numbers in the reported results" not in report_text
 
 
-def version(review_content: dict, text_fingerprint: str, priority: int, edition_id: str, coverage: str = "full_text"):
-    return ReviewedVersion(review_content, text_fingerprint, priority, edition_id=edition_id, coverage=coverage)
+RESULT_SENTENCE = "The monitor rejected 7 of the 9 joint plans that blocked an exit."
+TIMING_SENTENCE = "Checking one joint plan took 12 milliseconds on a single processor core."
+FIRST_VERSION_TEXT = (
+    "1 Introduction\nWe study joint robot plans in a warehouse with two exits.\n\n"
+    + PARAGRAPH_FILLER * 12
+    + f"\n\n2 Results\n{RESULT_SENTENCE}\n\n"
+    + PARAGRAPH_FILLER * 12
+    + f"\n\n3 Timing\n{TIMING_SENTENCE}\n"
+)
 
 
-def test_revision_rule_needs_different_text_and_a_material_change():
-    finding = {"claim": "c", "conditions": "", "excerpt": "rejected 7 of 9 plans", "passage_id": "P1"}
-    reported = version({"results": [finding], "assumptions": [], "insufficient_evidence": False}, "aaa", 70, "e_v1")
-    same_text = version({"results": [], "assumptions": [], "insufficient_evidence": True}, "aaa", 40, "e_v1")
+def test_a_new_version_is_an_update_only_when_its_text_says_something_else(tmp_path, test_clock):  # noqa: F811
+    corrected_result = RESULT_SENTENCE.replace("7 of", "8 of")
+    sentences_to_quote = iter([RESULT_SENTENCE, TIMING_SENTENCE, corrected_result])
+
+    def quote_another_result_each_time(request) -> str:
+        """What a real reviewer does: each reading of a paper picks other results."""
+        sentence = next(sentences_to_quote)
+        review = build_fake_review(request.role_input)
+        passage_id = next(p["passage_id"] for p in request.role_input["passages"] if sentence in p["text"])
+        review["results"] = [{"claim": sentence, "conditions": "", "passage_id": passage_id, "excerpt": sentence}]
+        return json.dumps(review)
+
+    app = open_app(
+        tmp_path,
+        model_client=build_fake_model_client(
+            {"topic_assessor": rate_strong_papers_high, "reviewer": quote_another_result_each_time}
+        ),
+    )
+
+    def read_version(version_label: str, extracted_text: str) -> str:
+        paper_id = record_collected_paper(
+            app.connection,
+            CollectedPaperRecord(
+                provider="arxiv",
+                provider_paper_id="2611.01001",
+                title="Strong runtime monitor study",
+                authors=("A. Author",),
+                abstract="We check joint robot plans against human exits.",
+                first_published_date="2026-11-15",
+                latest_revision_date=None,
+                source_version=version_label,
+                discovery_route="test:fixture",
+            ),
+        ).paper_id
+        install_extracted_text(app, paper_id, extracted_text)
+        if not promote_paper_directly_and_queue_review(app.connection, paper_id, max_attempts=3):
+            with write_transaction(app.connection):
+                enqueue_reading_if_needed(
+                    app.connection, paper_id, dispatch_order=dispatch_order_for_operator_request(), max_attempts=3
+                )
+        drain(app)
+        return paper_id
+
+    paper_id = read_version("v1", FIRST_VERSION_TEXT)
+    test_clock.advance(hours=HOURS_TO_PASS_THE_FIRST_CUTOFF)
+    publish(app, FIRST_REPORT_DATE)
+    assert reported_paper_ids(app, FIRST_REPORT_DATE) == [paper_id]
+
+    read_version("v2", FIRST_VERSION_TEXT.replace("We study", "In this paper we study"))
+    test_clock.advance(days=1)
+    publish(app, "2026-11-17")
+    assert reported_paper_ids(app, "2026-11-17") == [], "both versions state both results"
+
+    read_version("v3", FIRST_VERSION_TEXT.replace(RESULT_SENTENCE, corrected_result))
+    test_clock.advance(days=1)
+    report_text = publish(app, "2026-11-18")
+    assert reported_paper_ids(app, "2026-11-18") == [paper_id]
+    assert "numbers in the reported results changed; now also 8; no longer 7" in report_text
+    assert app.connection.execute("SELECT COUNT(*) FROM reviews").fetchone()[0] == 3
+    app.close()
+
+
+def version(
+    review_content: dict,
+    text_fingerprint: str,
+    priority: int,
+    edition_id: str,
+    coverage: str = "full_text",
+    text: str | None = None,
+    cited_passages: dict[str, str] | None = None,
+):
+    return ReviewedVersion(
+        review_content,
+        text_fingerprint,
+        priority,
+        edition_id=edition_id,
+        coverage=coverage,
+        text=text,
+        cited_passages=cited_passages or {},
+    )
+
+
+def result_of(sentence: str, claim: str | None = None) -> dict:
+    return {"claim": claim or sentence, "conditions": "", "excerpt": sentence, "passage_id": "P1"}
+
+
+def review_with(results: list[dict], assumptions: tuple[dict, ...] = (), *, insufficient: bool = False) -> dict:
+    return {"results": results, "assumptions": list(assumptions), "insufficient_evidence": insufficient}
+
+
+def supported_assumption(statement: str, passage_id: str) -> dict:
+    return {"statement": statement, "evidence_status": "supported", "supporting_passage_ids": [passage_id]}
+
+
+def change_kinds(reported, newer) -> list[str]:
+    return [change.change_kind for change in describe_material_revision_changes(reported, newer)]
+
+
+def test_the_same_text_is_never_an_update():
+    reported = version(review_with([result_of(RESULT_SENTENCE)]), "aaa", 70, "e_v1", text=FIRST_VERSION_TEXT)
+    same_text = version(review_with([], insufficient=True), "aaa", 40, "e_v1", text=FIRST_VERSION_TEXT)
     assert describe_material_revision_changes(reported, same_text) == []
-    reworded = version(
-        {"results": [dict(finding, claim="other words")], "assumptions": [], "insufficient_evidence": False},
+
+
+def test_two_readings_that_pick_other_results_of_the_same_statements_are_no_update():
+    newer_text = FIRST_VERSION_TEXT.replace("We study", "In this paper we study")
+    reported = version(
+        review_with([result_of(RESULT_SENTENCE)], (supported_assumption("Exits are known in advance", "P1"),)),
+        "aaa",
+        70,
+        "e_v1",
+        text=FIRST_VERSION_TEXT,
+        cited_passages={"P1": RESULT_SENTENCE},
+    )
+    newer = version(
+        review_with(
+            [result_of(TIMING_SENTENCE)], (supported_assumption("Every processor core is equally fast", "P9"),)
+        ),
         "bbb",
         75,
         "e_v2",
+        text=newer_text,
+        cited_passages={"P9": TIMING_SENTENCE},
     )
-    assert describe_material_revision_changes(reported, reworded) == []
-    assumption = {
-        "statement": "Robots know their exact positions",
-        "evidence_status": "supported",
-        "supporting_passage_ids": ["P2"],
-    }
+    assert describe_material_revision_changes(reported, newer) == []
+
+
+def test_a_changed_result_and_a_new_assumption_make_an_update():
+    corrected_result = RESULT_SENTENCE.replace("7 of", "8 of")
+    new_assumption = "Robots know their exact positions at all times."
+    # 7 and 8 stand elsewhere in both versions: the same sentence decides, not the whole text.
+    section_numbers = "\n\n7 Related work\nMany monitors exist.\n\n8 Conclusion\nWe presented a monitor.\n"
+    reported = version(
+        review_with([result_of(RESULT_SENTENCE)]), "aaa", 70, "e_v1", text=FIRST_VERSION_TEXT + section_numbers
+    )
     changed = version(
-        {
-            "results": [dict(finding, excerpt="rejected 8 of 9 plans")],
-            "assumptions": [assumption],
-            "insufficient_evidence": False,
-        },
+        review_with([result_of(corrected_result)], (supported_assumption(new_assumption, "P2"),)),
         "bbb",
         85,
         "e_v2",
+        text=FIRST_VERSION_TEXT.replace(RESULT_SENTENCE, corrected_result) + new_assumption + section_numbers,
+        cited_passages={"P2": new_assumption},
     )
-    kinds = [change.change_kind for change in describe_material_revision_changes(reported, changed)]
-    assert kinds == ["numeric_results", "assumptions", "reading_priority"]
+    changes = describe_material_revision_changes(reported, changed)
+    assert [change.change_kind for change in changes] == ["numeric_results", "assumptions", "reading_priority"]
+    assert changes[0].description == "numbers in the reported results changed; now also 8; no longer 7"
+    assert changes[1].description == "supported assumptions changed: 1 new, 0 no longer stated"
+
+
+def test_without_both_full_texts_nothing_is_said_about_numbers_or_assumptions():
+    corrected_result = RESULT_SENTENCE.replace("7 of", "8 of")
+    reported = version(review_with([result_of(RESULT_SENTENCE)]), "aaa", 70, "e_v1", text=FIRST_VERSION_TEXT)
+    without_text = version(review_with([result_of(corrected_result)]), "bbb", 70, "e_v2")
+    assert change_kinds(reported, without_text) == []
+    from_the_abstract = version(
+        review_with([result_of(RESULT_SENTENCE)]), "ccc", 70, "e_v2", "abstract_only", text="A study of monitors."
+    )
+    assert change_kinds(reported, from_the_abstract) == []
+    assert change_kinds(
+        reported, version(review_with([result_of(corrected_result)], insufficient=True), "bbb", 85, "e_v2")
+    ) == ["evidence_verdict", "reading_priority"]
 
 
 def test_the_same_version_read_from_more_text_is_an_update_only_for_a_new_verdict_or_priority():

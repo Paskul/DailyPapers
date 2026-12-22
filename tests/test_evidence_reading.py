@@ -111,7 +111,7 @@ def add_paper(app, identifier: str, title: str, *, extracted_text: str | None = 
 def install_extracted_text(app, paper_id: str, extracted_text: str) -> str:
     """What the collector's source-text stage records after a successful sandboxed extraction."""
     edition_id = app.connection.execute(
-        "SELECT edition_id FROM paper_editions WHERE paper_id = ?", (paper_id,)
+        "SELECT edition_id FROM paper_editions WHERE paper_id = ? ORDER BY version_number DESC", (paper_id,)
     ).fetchone()[0]
     source_sha256 = "ab" * 32
     text_path = store_extracted_text(app.config.source_cache_dir, edition_id, source_sha256, extracted_text)

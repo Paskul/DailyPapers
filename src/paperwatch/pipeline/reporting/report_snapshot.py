@@ -18,6 +18,7 @@ import json
 import sqlite3
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +32,8 @@ from paperwatch.pipeline.reporting.report_also_read import AlsoReadEntry, AlsoRe
 from paperwatch.pipeline.reporting.report_schedule import ReportTiming
 from paperwatch.pipeline.reporting.report_selection import (
     ReportEntry,
+    ReviewedTextReader,
+    VersionComparisons,
     reportable_reading_priority,
     select_report_entries,
 )
@@ -167,21 +170,27 @@ def freeze_report_snapshot(
     *,
     active_seed_paper_ids: frozenset[str],
     hosted_by_model_name: Mapping[str, bool] | None = None,
+    read_reviewed_text: ReviewedTextReader | None = None,
 ) -> ReportSnapshot:
     """Read and save the snapshot in one transaction; the report row becomes `writing`. `hosted_by_model_name`
-    tells, per configured model, whether it is hosted, so an outage names it rightly."""
+    tells, per configured model, whether it is hosted, so an outage names it rightly. `read_reviewed_text` serves the
+    comparison of two versions of a paper, which is done before the transaction (VersionComparisons)."""
     cutoff_at = format_utc_timestamp(timing.cutoff_at)
     reportable_topic_ids = frozenset(topic.topic_id for topic in topics)
+    select_entries = partial(
+        select_report_entries,
+        connection,
+        report_date=timing.report_date,
+        cutoff_at=cutoff_at,
+        minimum_reading_priority=report_settings.minimum_reading_priority,
+        maximum_entries=report_settings.max_papers_per_report,
+        excluded_paper_ids=active_seed_paper_ids,
+        reportable_topic_ids=reportable_topic_ids,
+        version_comparisons=VersionComparisons(read_reviewed_text),
+    )
+    select_entries()  # does the slow comparisons of paper versions while nobody waits for the write lock
     with write_transaction(connection):
-        selection = select_report_entries(
-            connection,
-            report_date=timing.report_date,
-            cutoff_at=cutoff_at,
-            minimum_reading_priority=report_settings.minimum_reading_priority,
-            maximum_entries=report_settings.max_papers_per_report,
-            excluded_paper_ids=active_seed_paper_ids,
-            reportable_topic_ids=frozenset(topic.topic_id for topic in topics),
-        )
+        selection = select_entries()
         snapshot = ReportSnapshot(
             report_date=timing.report_date,
             timezone_name=report_settings.timezone,
