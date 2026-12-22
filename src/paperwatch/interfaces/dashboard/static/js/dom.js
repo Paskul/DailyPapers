@@ -99,7 +99,8 @@ export function code(text) {
   return el("code", "", text);
 }
 
-// The page's own sentences with commands in `backticks`: the commands become <code> elements, as text.
+// The page's own sentences, and what an alert says to do next, with commands in `backticks`: the commands become <code>
+// elements, as text.
 export function withCode(text) {
   return String(text)
     .split("`")

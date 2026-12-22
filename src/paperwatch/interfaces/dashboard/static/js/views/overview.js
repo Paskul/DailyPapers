@@ -16,6 +16,7 @@ import {
   replaceRegion,
   section,
   statusBadge,
+  withCode,
 } from "../dom.js";
 import {
   alertText,
@@ -550,13 +551,13 @@ function alertList(alerts) {
   for (const alert of alerts) {
     const item = el("li", `alert alert-${alert.severity}`);
     const topic = alert.topic_key ? `topic ${alert.topic_key}: ` : "";
-    const nextStep = alert.next_step && !isWallMode() ? `: ${alert.next_step}` : "";
+    const nextStep = alert.next_step && !isWallMode() ? h("span", "", [": "].concat(withCode(alert.next_step))) : null;
     item.append(
       statusBadge(
         alert.severity === "error" ? "critical" : "warning",
         alert.severity === "error" ? "Error" : "Warning",
       ),
-      el("span", "alert-message", `${topic}${alertText(alert)}${nextStep}`),
+      h("span", "alert-message", [`${topic}${alertText(alert)}`, nextStep]),
     );
     list.append(item);
   }

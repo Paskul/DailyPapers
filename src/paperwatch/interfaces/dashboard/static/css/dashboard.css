@@ -958,6 +958,9 @@ td.actions-cell {
   font-weight: 600;
   margin: 0.1rem 0 0.2rem;
 }
+.card-state .status {
+  white-space: normal;
+}
 .card-line {
   font-size: 0.85rem;
   color: var(--text-secondary);

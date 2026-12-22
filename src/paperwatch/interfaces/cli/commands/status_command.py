@@ -255,7 +255,7 @@ def _print_report_section(app: AppContext, topics: tuple[ActiveTopic, ...], topi
     )
     is_writer_alive = functools.partial(is_process_token_alive, app.config.process_run_dir)
     for unfinished_report in load_unfinished_reports(app.connection, is_writer_alive):
-        print(f"Unfinished: {describe_unfinished_report(unfinished_report)}")
+        print(f"Unfinished: {'; '.join(describe_unfinished_report(unfinished_report))}")
 
 
 _SECTION_PRINTERS: dict[str, Callable[[AppContext, tuple[ActiveTopic, ...], dict[str, str]], None]] = {

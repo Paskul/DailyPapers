@@ -28,15 +28,16 @@ def is_set_aside(report: UnfinishedReport) -> bool:
     return report.catch_up_tries >= CATCH_UP_TRIES
 
 
-def describe_unfinished_report(report: UnfinishedReport) -> str:
-    """One line for the operator: which report it is, and what happens with it."""
+def describe_unfinished_report(report: UnfinishedReport) -> tuple[str, str]:
+    """For the operator: which report it is, and how it gets finished (the command in `backticks`)."""
     description = _describe_start(report)
-    if is_set_aside(report):
-        return (
-            f"{description}; {count_noun(report.catch_up_tries, 'more try')} failed, so later reports go on without it "
-            f"and may list its papers; `paperwatch report --date {report.report_date}` tries it again"
-        )
-    return f"{description}; the next `paperwatch report` finishes it first"
+    if not is_set_aside(report):
+        return description, "the next `paperwatch report` finishes it first"
+    description += (
+        f"; {count_noun(report.catch_up_tries, 'more try')} failed, so later reports go on without it and may list its "
+        "papers"
+    )
+    return description, f"`paperwatch report --date {report.report_date}` tries it again"
 
 
 def load_report_dates_to_finish(
@@ -58,7 +59,7 @@ def finish_older_reports(app: AppContext, report_date: str, say: Callable[[str],
         if report.report_date >= report_date:
             continue
         if is_set_aside(report):
-            say(describe_unfinished_report(report))
+            say("; ".join(describe_unfinished_report(report)))
             continue
         say(f"{_describe_start(report)}; finishing it first (try {report.catch_up_tries + 1} of {CATCH_UP_TRIES})")
         timing = resolve_report_timing(app.config.report, utc_now(), report.report_date, publish_early=False)

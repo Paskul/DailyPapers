@@ -259,8 +259,8 @@ short plain-text refusal with the headers above, the connection is closed, and t
   the limits on top of `today_usd`/`this_month_usd` but is not spent yet. Show the parts apart.
 - `alerts`: what needs the operator, the same list as `paperwatch status` prints (`app/operator_alerts.py`), errors
   first. Every alert has `kind`, `severity` (`warning` or `error`), `subject` and `message`; `next_step` (what to do,
-  with commands in backticks), `count`, `paused_until`, `last_error` (stored error text) and `topic_key` stand in the
-  alerts that have them. A time in a message is the stored UTC time: the page shows it in the report's zone. The kinds:
+  with commands in backticks; one that several alerts share stands in the first of them only), `count`,
+  `paused_until`, `last_error` (stored error text) and `topic_key` stand in the alerts that have them. A time in a message is the stored UTC time: the page shows it in the report's zone. The kinds:
   - `run_gone` (`error`, `last_error` when it failed): `paperwatch run` kept the schedule and ended without being
     stopped.
   - `collect_overdue`, `report_overdue`, `readings_waiting` (all `error`): a scheduled collection has not followed two

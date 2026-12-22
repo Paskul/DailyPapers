@@ -93,7 +93,8 @@ class OperatorAlert:
 
 
 def find_operator_alerts(connection: sqlite3.Connection, app_config: AppConfig, now: datetime) -> list[OperatorAlert]:
-    """Everything that needs the operator at `now`, errors before warnings."""
+    """Everything that needs the operator at `now`, errors before warnings. A next step that several alerts share stands
+    in the first of them only."""
     is_alive = functools.partial(is_process_token_alive, app_config.process_run_dir)
     alerts = [
         *_missed_schedule(connection, app_config, now, is_alive),
@@ -108,7 +109,15 @@ def find_operator_alerts(connection: sqlite3.Connection, app_config: AppConfig, 
         *_topics(connection),
         *_missing_parts(app_config),
     ]
-    return sorted(alerts, key=lambda alert: alert.severity != AlertSeverity.ERROR)
+    return list(_name_each_step_once(sorted(alerts, key=lambda alert: alert.severity != AlertSeverity.ERROR)))
+
+
+def _name_each_step_once(alerts: list[OperatorAlert]) -> Iterator[OperatorAlert]:
+    """A schedule that nothing keeps any more causes up to four alerts, and starting it again ends them all."""
+    named_steps: set[str | None] = set()
+    for alert in alerts:
+        yield replace(alert, next_step=None) if alert.next_step in named_steps else alert
+        named_steps.add(alert.next_step)
 
 
 def is_embedding_model_missing(app_config: AppConfig) -> bool:
@@ -218,11 +227,13 @@ def _how_to_go_on(keeping: ScheduleKeeping, command: str, service_name: str) -> 
 
 def _unfinished_reports(connection: sqlite3.Connection, is_alive: ProcessCheck) -> Iterator[OperatorAlert]:
     for report in load_unfinished_reports(connection, is_alive):
+        message, next_step = describe_unfinished_report(report)
         yield OperatorAlert(
             "report_unfinished",
             AlertSeverity.ERROR,
             "report",
-            describe_unfinished_report(report),
+            message,
+            next_step=next_step,
             details={"report_date": report.report_date},
         )
 

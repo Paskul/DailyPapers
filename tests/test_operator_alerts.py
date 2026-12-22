@@ -141,11 +141,10 @@ def test_a_home_kept_by_run_is_told_what_is_missing_since_run_stopped(app, test_
     assert alerts["readings_waiting"].message == (
         "1 job waits and no worker runs; the last job ended at 2026-11-16T11:00:00Z"
     )
-    for kind in SCHEDULE_ALERTS:
-        assert alerts[kind].severity == "error"
-        assert (alerts[kind].next_step or "").startswith(
-            "start `paperwatch run` again (nothing keeps the schedule now)"
-        )
+    assert all(alerts[kind].severity == "error" for kind in SCHEDULE_ALERTS)
+    next_steps = [alert.next_step for kind, alert in alerts.items() if kind in SCHEDULE_ALERTS and alert.next_step]
+    assert len(next_steps) == 1, "one cure for all of them, said once"
+    assert next_steps[0].startswith("start `paperwatch run` again (nothing keeps the schedule now)")
 
 
 @pytest.mark.parametrize("last_use", ["never used", "by hand", "run --once", "run --once after run was stopped"])
