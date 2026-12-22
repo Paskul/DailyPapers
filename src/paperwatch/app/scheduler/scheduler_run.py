@@ -18,6 +18,7 @@ from paperwatch.app.scheduler.supervisor import (
     SupervisorSettings,
     SupervisorTiming,
 )
+from paperwatch.app.unfinished_reports import load_report_dates_to_finish
 from paperwatch.config.sections.paths import PROCESS_RUN_DIR_NAME
 from paperwatch.core.clock import parse_utc_timestamp, utc_now
 from paperwatch.storage.abstract_triage_store import load_slots_awaiting_ratings_since
@@ -42,10 +43,10 @@ def paperwatch_command_line(home_dir: Path, python_executable: str = sys.executa
 
 
 def read_run_history(connection: sqlite3.Connection, process_run_dir: Path | None = None) -> RunHistory:
-    """`process_run_dir` tells a running collect from one that crashed (paperwatch.storage.process_liveness)."""
-    collect_times = load_collect_run_times(
-        connection, functools.partial(is_process_token_alive, process_run_dir) if process_run_dir else None
-    )
+    """`process_run_dir` tells a running collect or report from one that crashed (paperwatch.storage.
+    process_liveness)."""
+    is_writer_alive = functools.partial(is_process_token_alive, process_run_dir) if process_run_dir else None
+    collect_times = load_collect_run_times(connection, is_writer_alive)
     return RunHistory(
         first_collect_started_at=collect_times.first_started_at,
         last_collect_started_at=collect_times.last_started_at,
@@ -54,6 +55,7 @@ def read_run_history(connection: sqlite3.Connection, process_run_dir: Path | Non
         slots_awaiting_ratings_since=parse_utc_timestamp(since)
         if (since := load_slots_awaiting_ratings_since(connection)) is not None
         else None,
+        unfinished_report_dates=load_report_dates_to_finish(connection, is_writer_alive),
     )
 
 

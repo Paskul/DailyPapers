@@ -7,6 +7,7 @@ A report row moves from `writing` to `pending` (exact bytes saved) to `published
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass
 
 
@@ -29,6 +30,16 @@ class RenderedReport:
     synthesis_status: str
     synthesis_json: str | None  # validated writer output, only for a model synthesis
     fallback_reason: str | None
+
+
+@dataclass(frozen=True)
+class UnfinishedReport:
+    """A report that was started (its papers are chosen) and never published."""
+
+    report_date: str
+    started_at: str
+    paper_count: int
+    catch_up_tries: int  # runs that tried to finish it while a later report waited (the activity log keeps 30 days)
 
 
 def load_report_publication_state(connection: sqlite3.Connection, report_date: str) -> ReportPublicationState | None:
@@ -106,4 +117,39 @@ def load_published_report_dates(connection: sqlite3.Connection) -> list[str]:
     return [
         str(row["report_date"])
         for row in connection.execute("SELECT report_date FROM reports WHERE status = 'published'")
+    ]
+
+
+def load_unfinished_reports(
+    connection: sqlite3.Connection, is_writer_alive: Callable[[str | None], bool] | None = None
+) -> list[UnfinishedReport]:
+    """The reports that were started and never published, oldest first. With `is_writer_alive`, which tells from a
+    process token whether its process lives (paperwatch.storage.process_liveness), a report that a live process is
+    writing now is left out."""
+    dates_being_written = {
+        run_row["report_date"]
+        for run_row in connection.execute(
+            """SELECT json_extract(detail_json, '$.report_date') AS report_date, process_token FROM activity_log
+               WHERE finished_at IS NULL AND component = 'report' AND step = 'run'"""
+        )
+        if is_writer_alive is not None and is_writer_alive(run_row["process_token"])
+    }
+    return [
+        UnfinishedReport(
+            report_date=row["report_date"],
+            started_at=row["created_at"],
+            paper_count=row["paper_count"],
+            catch_up_tries=row["catch_up_tries"],
+        )
+        for row in connection.execute(
+            """SELECT report.report_date, report.created_at,
+                      (SELECT COUNT(*) FROM report_items AS item WHERE item.report_date = report.report_date)
+                          AS paper_count,
+                      (SELECT COUNT(*) FROM activity_log AS run
+                       WHERE run.component = 'report' AND run.step = 'run' AND run.parent_activity_id IS NULL
+                         AND json_extract(run.detail_json, '$.catch_up') = 1
+                         AND json_extract(run.detail_json, '$.report_date') = report.report_date) AS catch_up_tries
+               FROM reports AS report WHERE report.status != 'published' ORDER BY report.report_date"""
+        )
+        if row["report_date"] not in dates_being_written
     ]

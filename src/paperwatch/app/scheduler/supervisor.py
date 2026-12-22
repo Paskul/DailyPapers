@@ -7,9 +7,10 @@ starts no program other than that Python.
 
   collect    at each collect time, and once at start if one was missed; never two at once
   work       all the time
-  report     at the publish time, and once at start if one was missed. When the report writer uses the same local
-             model as the worker, the worker is stopped first (its stop request: a running model call is aborted and
-             its job goes back to the queue without using an attempt) and started again when the report ends.
+  report     at the publish time, once at start if one was missed, and at once when an older one was left unfinished.
+             When the report writer uses the same local model as the worker, the worker is stopped first (its stop
+             request: a running model call is aborted and its job goes back to the queue without using an attempt) and
+             started again when the report ends.
   dashboard  the dashboard, all the time, when asked for
 
 Failures: a child that exits unexpectedly (or a collect or report that fails) is started again after a delay that
@@ -167,7 +168,7 @@ class Supervisor:
         self._collect_started_at: datetime | None = None  # the collect this supervisor started last, unless it failed
         self._collect_started_for_moment: datetime | None = None  # the scheduled collect time it belongs to
         self._collect_failures: tuple[datetime | None, int] = (None, 0)  # (scheduled collect time, failed attempts)
-        self._report_started_for_date: str | None = None
+        self._report_started_for_dates: frozenset[str] = frozenset()  # the due date, and older unfinished ones
         self._finished_report_dates: frozenset[str] = frozenset()
         self._once_mode = False
         self.once_outcome: OnceRunOutcome | None = None  # set by run_once
@@ -304,7 +305,8 @@ class Supervisor:
                 self._request_child_stop(work_state)
             self._worker_held_for_report = True
         elif report_may_start and due_runs is not None:
-            self._report_started_for_date = due_runs.report_date
+            due_dates = frozenset({due_runs.report_date} if due_runs.report_date else ())
+            self._report_started_for_dates = due_dates | due_runs.unfinished_report_dates
             self._worker_held_for_report = self.settings.pause_worker_for_report
             self._start_child(report_state, ())
         elif self._worker_held_for_report and not report_state.is_running:
@@ -349,6 +351,7 @@ class Supervisor:
             published_report_dates=stored_history.published_report_dates | self._finished_report_dates,
             last_triage_finished_at=stored_history.last_triage_finished_at,
             slots_awaiting_ratings_since=stored_history.slots_awaiting_ratings_since,
+            unfinished_report_dates=stored_history.unfinished_report_dates - self._finished_report_dates,
         )
         return find_due_runs(self.settings.schedule, self.settings.report, self.hooks.now(), history)
 
@@ -422,8 +425,8 @@ class Supervisor:
             return
         if state.command not in CONTINUOUS_COMMANDS and exit_status == 0:
             self.hooks.emit(f"{state.command} finished")
-            if state.command == ChildCommand.REPORT and self._report_started_for_date:
-                self._finished_report_dates |= {self._report_started_for_date}
+            if state.command == ChildCommand.REPORT:
+                self._finished_report_dates |= self._report_started_for_dates
             if state.command == ChildCommand.COLLECT:
                 self._collect_failures = (None, 0)
             state.consecutive_failures, state.reported_failing = 0, False

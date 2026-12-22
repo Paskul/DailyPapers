@@ -2,7 +2,8 @@
 
 The schedule is the one the systemd units follow ([setup] daily_schedule = true), every day in report.timezone:
   * `collect` at each [schedule] collect_times;
-  * `report` at [report] publish_time plus REPORT_START_DELAY (the latest due report);
+  * `report` at [report] publish_time plus REPORT_START_DELAY (the latest due report), and at once for an older report
+    that was started and never published (the same command finishes it first, paperwatch.app.unfinished_reports);
   * `work` all the time (the supervisor keeps it running; nothing here decides about it);
   * with abstract triage, a follow-up `collect --skip-searches` that promotes from the ratings the scheduled collect
     asked for: when ratings finished after the last collect started, or, if that collect kept slots open for them,
@@ -58,6 +59,8 @@ class RunHistory:
     last_triage_finished_at: datetime | None = None  # the last abstract-triage job that finished
     # When the last promotion run that kept slots open for a follow-up pass ran (None: the last run kept none).
     slots_awaiting_ratings_since: datetime | None = None
+    # Reports that were started, never published, and not set aside after too many tries (YYYY-MM-DD).
+    unfinished_report_dates: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -72,6 +75,7 @@ class DueRuns:
     # The scheduled collect time the due collect belongs to (None before the first one): the supervisor counts the
     # failed attempts of one scheduled collect against it.
     latest_collect_moment: datetime | None = None
+    unfinished_report_dates: frozenset[str] = frozenset()  # older reports that the due `report` run finishes first
 
 
 def find_due_runs(
@@ -88,7 +92,10 @@ def find_due_runs(
 
     due_report_date = latest_due_report_date(now - REPORT_START_DELAY, report_settings)
     due_report_cutoff = scheduled_cutoff_for_report_date(due_report_date, report_settings)
-    report_due = (
+    older_unfinished_dates = frozenset(
+        report_date for report_date in history.unfinished_report_dates if report_date < due_report_date.isoformat()
+    )
+    report_due = bool(older_unfinished_dates) or (
         history.first_collect_started_at is not None
         and history.first_collect_started_at < due_report_cutoff
         and due_report_date.isoformat() not in history.published_report_dates
@@ -122,6 +129,7 @@ def find_due_runs(
         next_decision_at=next_decision_at,
         follow_up_collect_due=follow_up_collect_due,
         latest_collect_moment=latest_collect_moment,
+        unfinished_report_dates=older_unfinished_dates,
     )
 
 

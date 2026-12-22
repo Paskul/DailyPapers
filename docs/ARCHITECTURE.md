@@ -209,7 +209,8 @@ provider records with its checkpoint), `admission_filter` (work types and langua
 ### `app`
 
 `context` builds what a command needs, including the model registry (it gives the fake backend its answer builders
-from `roles`). `collect_run` orders the collector's stages; `report_run` runs the stages of one report's publication.
+from `roles`). `collect_run` orders the collector's stages; `report_run` runs the stages of one report's publication,
+and `unfinished_reports` first finishes an older one that was started and never published.
 `worker/` holds the job handlers, one per job kind, with their registry (`job_handlers`), which job kinds may be
 claimed now (`job_admission`: every model a kind uses has a free slot and is not paused), one cycle of claim, handle,
 and commit or settle (`work_cycle`), the loop with its job threads and stop handling (`loop`), lease renewal

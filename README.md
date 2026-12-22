@@ -378,6 +378,9 @@ in that run, and keeps the files that wait; nothing is marked failed.
 - `collect` at each `[schedule] collect_times`, `work` all the time, and `report` at `[report] publish_time`, all in
   `[report] timezone` (`paperwatch init` writes the machine's zone there). A collection or report missed while the
   machine was off runs once when `run` starts.
+- A report that was started and never published (a crash, a full disk, a power cut) is finished before the next one,
+  with the papers it had chosen. If that fails 3 times, the later reports go on without it and may list its papers;
+  `paperwatch status report` names it, and `paperwatch report --date D` tries it again.
 - Each command runs as its own child process with its own network policy: only `collect` may reach paper providers.
   `run` itself opens no connection.
 - With a local model, the worker is stopped while the report is written and started again afterwards.
