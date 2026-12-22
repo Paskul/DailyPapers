@@ -3,16 +3,17 @@
 Two kinds of text are read:
   * the abstract (abstract-only reading): one passage per sentence, ids A1, A2, ...; a title-only record gets one
     passage T1 holding the title, so the reviewer can say "insufficient evidence" while citing what it saw;
-  * the text the sandboxed extractor produced (state/cache/sources/<edition>/<hash>.txt): pdftotext separates PDF
-    pages with form feeds (\\f), so passages carry page numbers, and pdf_layout.py undoes what the page layout does
-    to headings and page numbers; the XML dumper marks headings with "## ".
-    Body passages are ids P1, P2, ... in document order.
+  * the paper's extracted text (state/cache/sources/<edition>/<hash>.txt). pdftotext separates PDF pages with form
+    feeds (\\f), so passages carry page numbers, and pdf_layout.py undoes what the page layout does to headings and
+    page numbers. The text of an XML file or of arXiv's HTML version has no pages; its headings are marked with "## "
+    (a section) and, from HTML, "### " (a subsection) and so on, and nothing else in it is a heading.
+    Body passages are ids P1, P2, ... in document order. A table row (cells between " | ") keeps its own line.
 Ids depend only on the text and on PASSAGE_SEGMENTATION_VERSION, so the same saved edition always yields the same
 passages: a review's evidence pointers stay valid, and validation can rebuild them from the cached file.
 
-Section names come from heading lines (numbered "3.2 Monitor design", or known names such as "Results"); a section
-number that a PDF prints alone above its heading is joined to it. Each section gets a kind (method, results,
-references, ...) that decides whether it is substantive (reading_plan.py).
+In a PDF's text, section names come from heading lines (numbered "3.2 Monitor design", or known names such as
+"Results"); a section number that a PDF prints alone above its heading is joined to it. Each section gets a kind
+(method, results, references, ...) that decides whether it is substantive (reading_plan.py).
 Passages are untrusted text: they are data for the model and are escaped before they reach Markdown.
 """
 
@@ -31,7 +32,8 @@ ABSTRACT_SECTION_TITLE = "Abstract"
 TITLE_SECTION_TITLE = "Title"
 MAXIMUM_HEADING_CHARACTERS = 90
 MAXIMUM_HEADING_WORDS = 12
-XML_HEADING_PREFIX = "## "
+MARKED_HEADING_PATTERN = re.compile(r"(#{2,6}) (.+)")  # "## 3 Method", "### 3.2 Monitor design"
+TABLE_CELL_SEPARATOR = " | "
 
 
 class SectionKind(StrEnum):
@@ -165,13 +167,14 @@ LONE_SECTION_NUMBER_PATTERN = re.compile(r"[1-9]\d?(?:\.[1-9]\d?){0,3}\.?")
 MINIMUM_CHARACTERS_OF_TEXT_LINE = 30  # a line of running text, also in a paper with two columns
 SENTENCE_END_CHARACTERS = tuple(".!?:")
 SENTENCE_BOUNDARY_PATTERN = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9(\"“])")
+SENTENCE_OR_ROW_BOUNDARY_PATTERN = re.compile(rf"({SENTENCE_BOUNDARY_PATTERN.pattern}|\n)")
 HYPHENATED_LINE_END_PATTERN = re.compile(r"[A-Za-z]-$")
 
 
 @dataclass(frozen=True)
 class Passage:
     passage_id: str  # A1.. (abstract), T1 (title-only record), P1.. (extracted text)
-    page_number: int | None  # 1-based PDF page; None for an abstract or XML text
+    page_number: int | None  # 1-based PDF page; None for an abstract and for XML or HTML text
     section_title: str
     section_kind: SectionKind
     text: str
@@ -229,8 +232,8 @@ def segment_extracted_text(
     has_page_marks = FORM_FEED in extracted_text
     raw_paragraphs: list[tuple[int | None, _OpenSection, str]] = []
     open_section = _OpenSection(FRONT_MATTER_SECTION_TITLE, SectionKind.FRONT_MATTER, SectionKind.FRONT_MATTER)
-    has_marked_headings = not has_page_marks and f"\n{XML_HEADING_PREFIX}" in f"\n{extracted_text}"
-    if has_marked_headings:  # XML text: nothing of a page's layout to undo
+    has_marked_headings = not has_page_marks and "\n## " in f"\n{extracted_text}"
+    if has_marked_headings:  # XML or HTML text: nothing of a page's layout to undo
         pages = [blocks_of(extracted_text)]
     else:
         pages = [
@@ -241,12 +244,21 @@ def segment_extracted_text(
         for block_lines in page:
             # A heading is the first line of a block (pdftotext sometimes runs it into the paragraph that follows).
             while block_lines:
-                heading = recognize_heading_line(block_lines[0], is_whole_block=len(block_lines) == 1)
+                heading = (
+                    _read_marked_heading(block_lines[0])
+                    if has_marked_headings
+                    else recognize_heading_line(block_lines[0], is_whole_block=len(block_lines) == 1)
+                )
                 if heading is None:
                     break
                 open_section = _open_section_for_heading(heading, open_section)
                 block_lines.pop(0)
-            paragraph_text = clean_passage_text(join_extracted_lines(block_lines))
+            if has_marked_headings:
+                paragraph_text = ""
+                for line in block_lines:
+                    paragraph_text = _join_paragraphs(paragraph_text, clean_passage_text(line))
+            else:
+                paragraph_text = clean_passage_text(join_extracted_lines(block_lines))
             if paragraph_text:
                 raw_paragraphs.append((page_number, open_section, paragraph_text))
 
@@ -260,16 +272,13 @@ def segment_extracted_text(
 @dataclass(frozen=True)
 class RecognizedHeading:
     title: str  # as printed, e.g. "3.2 Monitor design"
-    numbering_depth: int  # 1 for "3", 2 for "3.2"; 0 when unnumbered
+    numbering_depth: int  # 1 for "3" or "## ", 2 for "3.2" or "### "; 0 when a PDF gives no number
     is_appendix_lettered: bool  # "A. Proofs", "B.1 Extra results"
 
 
 def recognize_heading_line(line: str, *, is_whole_block: bool = True) -> RecognizedHeading | None:
     """A heading line, or None. Deliberately conservative: a missed heading only coarsens the section names, while
     a false one would split a paragraph. `is_whole_block` is False when more lines of the same block follow."""
-    if line.startswith(XML_HEADING_PREFIX):
-        heading_title = clean_passage_text(line[len(XML_HEADING_PREFIX) :])
-        return RecognizedHeading(heading_title, 0, False) if heading_title else None
     candidate = clean_passage_text(line)
     if not candidate or len(candidate) > MAXIMUM_HEADING_CHARACTERS or len(candidate.split()) > MAXIMUM_HEADING_WORDS:
         return None
@@ -288,6 +297,14 @@ def recognize_heading_line(line: str, *, is_whole_block: bool = True) -> Recogni
     number_text = numbered_match.group("number").rstrip(".")
     is_appendix_lettered = bool(APPENDIX_LETTER_PATTERN.match(numbered_match.group("number")))
     return RecognizedHeading(candidate, number_text.count(".") + 1, is_appendix_lettered)
+
+
+def _read_marked_heading(line: str) -> RecognizedHeading | None:
+    marked_match = MARKED_HEADING_PATTERN.fullmatch(line)
+    title = clean_passage_text(marked_match[2]) if marked_match is not None else ""
+    if marked_match is None or not title:
+        return None
+    return RecognizedHeading(title, len(marked_match[1]) - 1, APPENDIX_LETTER_PATTERN.match(title) is not None)
 
 
 def _is_unnumbered_heading_name(line: str) -> bool:
@@ -342,6 +359,8 @@ def _open_section_for_heading(heading: RecognizedHeading, previous_section: _Ope
     ):
         named_kind = SectionKind.APPENDIX  # lettered sections after the references are appendices
     if heading.numbering_depth >= 2:  # a subsection: its own keyword, else its parent's kind
+        if previous_section.top_level_kind == SectionKind.APPENDIX:
+            named_kind = SectionKind.APPENDIX  # "### Further results" in an appendix belongs to it
         section_kind = named_kind or previous_section.top_level_kind
         return _OpenSection(heading.title, section_kind, previous_section.top_level_kind)
     section_kind = named_kind or SectionKind.OTHER
@@ -364,7 +383,7 @@ def _merge_and_split_paragraphs(
                 and len(previous_text) < passage_min_characters
                 and len(previous_text) + 1 + len(paragraph_text) <= passage_max_characters
             ):
-                merged[-1] = (page_number, section, f"{previous_text} {paragraph_text}")
+                merged[-1] = (page_number, section, _join_paragraphs(previous_text, paragraph_text))
                 continue
         merged.append((page_number, section, paragraph_text))
     bounded: list[tuple[int | None, _OpenSection, str]] = []
@@ -375,14 +394,25 @@ def _merge_and_split_paragraphs(
     return bounded
 
 
+def _join_paragraphs(text: str, next_text: str) -> str:
+    """One text of both, with a line end beside a table row and a space otherwise."""
+    if not text or not next_text:
+        return text or next_text
+    meets_a_table_row = any(
+        TABLE_CELL_SEPARATOR in f" {line} " for line in (text.rpartition("\n")[2], next_text.partition("\n")[0])
+    )
+    return f"{text}\n{next_text}" if meets_a_table_row else f"{text} {next_text}"
+
+
 def split_text_at_sentences(text: str, maximum_characters: int) -> list[str]:
-    """Pieces of at most `maximum_characters`, cut at sentence ends where possible (a very long sentence is cut at a
-    word boundary)."""
+    """Pieces of at most `maximum_characters`, cut at sentence and row ends where possible (a very long sentence is
+    cut at a word boundary)."""
     if len(text) <= maximum_characters:
         return [text]
     pieces: list[str] = []
     current_piece = ""
-    for sentence in SENTENCE_BOUNDARY_PATTERN.split(text):
+    first_sentence, *parts = SENTENCE_OR_ROW_BOUNDARY_PATTERN.split(text)
+    for boundary, sentence in [("", first_sentence), *zip(parts[::2], parts[1::2], strict=True)]:
         while len(sentence) > maximum_characters:
             cut_index = sentence.rfind(" ", 0, maximum_characters)
             cut_index = cut_index if cut_index > maximum_characters // 2 else maximum_characters
@@ -395,7 +425,7 @@ def split_text_at_sentences(text: str, maximum_characters: int) -> list[str]:
             pieces.append(current_piece)
             current_piece = sentence
         else:
-            current_piece = f"{current_piece} {sentence}".strip()
+            current_piece = f"{current_piece}{boundary}{sentence}" if current_piece else sentence
     if current_piece:
         pieces.append(current_piece)
     return pieces

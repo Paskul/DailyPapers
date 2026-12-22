@@ -258,9 +258,11 @@ has tests; the main ones:
    (tests/test_markdown_inertness.py), `test_a_note_path_is_never_built_from_a_value_that_is_not_an_internal_id`
    (tests/test_output_paths.py), `test_no_script_turns_text_into_markup_or_code_or_names_another_address`
    (tests/test_dashboard_page.py).
-5. **PDFs are parsed only inside the extractor sandbox.**
-   `test_extractor_command_has_no_network_a_read_only_root_and_one_read_only_input` and
-   `test_both_runtimes_get_the_same_isolation_and_docker_never_runs_as_root` (tests/test_sandbox_and_egress.py).
+5. **PDFs and XML are parsed only inside the extractor sandbox; arXiv's HTML pages only by a parser written in
+   Python, within limits.** `test_extractor_command_has_no_network_a_read_only_root_and_one_read_only_input` and
+   `test_both_runtimes_get_the_same_isolation_and_docker_never_runs_as_root` (tests/test_sandbox_and_egress.py),
+   `test_limits_on_size_tags_nesting_and_output`, `test_a_hostile_page_costs_little` and
+   `test_no_address_of_the_page_is_kept` (tests/test_arxiv_html_text.py).
 6. **Nothing is sent to a hosted model unless the operator enabled it, and the dashboard cannot change the main
    database directly.** `test_the_dashboard_process_opens_the_main_database_read_only` and
    `test_a_signed_in_operator_request_waits_in_the_inbox_and_the_pipeline_applies_it` (tests/test_dashboard_writes.py).
