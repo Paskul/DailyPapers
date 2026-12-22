@@ -281,6 +281,8 @@ def initialized_home(tmp_path: Path) -> PaperwatchHome:
     paperwatch_home = PaperwatchHome(tmp_path / "paperwatch-home")
     init_result = paperwatch_home.run_cli("init")
     assert init_result.exit_code == 0, init_result.stderr
+    # `collect --skip-searches` fetches full texts, and a child process has no fake providers to ask.
+    paperwatch_home.replace_in_config("daily_source_text_budget = 30", "daily_source_text_budget = 0")
     return paperwatch_home
 
 
