@@ -185,7 +185,7 @@ def test_query_catalog_has_stable_ids_per_provider_and_no_private_text(app):
 
 
 # --------------------------------------------------------------------------------------------------------------------
-# get_work(provider_id) and get_text(known_edition_id): ids are rechecked against source records at dispatch
+# get_work(provider_id), get_html and get_text(known_edition_id): ids are rechecked against source records at dispatch
 # --------------------------------------------------------------------------------------------------------------------
 
 
@@ -219,6 +219,30 @@ def test_get_text_fetches_the_exact_versioned_edition_into_the_cache(app):
             gateway.get_text(refused_edition_id)
 
 
+def test_get_html_fetches_the_page_of_the_exact_version_and_saves_nothing(app):
+    page = b"<html>synthetic</html>"
+    gateway, transport, _ = make_gateway(
+        app, lambda request: streamed_response(200, headers={"content-type": "text/html; charset=utf-8"}, content=page)
+    )
+    edition_id = record_collected_paper(app.connection, ARXIV_RECORD).edition_id
+
+    assert gateway.get_html(edition_id).body_bytes == page
+    assert str(transport.sent_requests[0].url) == "https://export.arxiv.org/html/2411.05555v1"
+    assert not (app.config.source_cache_dir / "sources").exists(), "the extractor's folder never holds a page"
+    for refused_edition_id in ("../../etc/passwd", "e_ffffffffffffffff"):
+        with pytest.raises(SourceAccessDenied):
+            gateway.get_html(refused_edition_id)
+    assert len(transport.sent_requests) == 1
+
+
+def test_get_html_accepts_only_an_html_page(app):
+    gateway, _, _ = make_gateway(
+        app, lambda request: streamed_response(200, headers={"content-type": "application/pdf"}, content=b"%PDF-1.4")
+    )
+    with pytest.raises(SourceResponseRejected):
+        gateway.get_html(record_collected_paper(app.connection, ARXIV_RECORD).edition_id)
+
+
 def test_get_text_refuses_editions_without_a_permitted_text_route(app):
     gateway, transport, _ = make_gateway(app)
     fixture_edition_id = record_collected_paper(
@@ -237,6 +261,8 @@ def test_get_text_refuses_editions_without_a_permitted_text_route(app):
     ).edition_id
     with pytest.raises(SourceAccessDenied, match="no permitted text route"):
         gateway.get_text(fixture_edition_id)
+    with pytest.raises(SourceAccessDenied, match="no permitted HTML route"):
+        gateway.get_html(fixture_edition_id)
     assert transport.sent_requests == []
 
 

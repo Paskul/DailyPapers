@@ -47,6 +47,7 @@ GATEWAY_OPERATIONS = (
     "poll_category_feed",
     "get_work",
     "get_works",
+    "get_html",
     "get_text",
     "list_seed_items",
     "citing_works",

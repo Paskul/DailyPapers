@@ -7,7 +7,8 @@ It offers a handful of FIXED operations; callers never supply a URL, host, or fr
     get_work(provider_id)                   metadata of a work already known from a source record
     get_works(openalex_provider_ids)        metadata of up to 100 cited works, each a stored citation edge
     reference_lists(openalex_provider_ids)  the reference lists (ids only) of up to 100 catalogued works
-    get_text(known_edition_id)              the text of one catalogued edition, saved to the source cache
+    get_html(known_edition_id)              arXiv's HTML version of one catalogued arXiv edition
+    get_text(known_edition_id)              the PDF of one catalogued edition, saved to the source cache
     list_seed_items(collection_key, start)  items of an approved Zotero collection
     citing_works(openalex_id, window)       one page of the works citing a known OpenAlex work, newest first
     semantic_search(topic_query_id)         OpenAlex's 50 nearest works to an approved phrase, best match first
@@ -91,6 +92,7 @@ from paperwatch.providers.provider_requests import (
     SearchResultOrder,
     build_category_feed_request,
     build_citing_works_request,
+    build_get_html_request,
     build_get_text_request,
     build_get_work_request,
     build_get_works_request,
@@ -333,21 +335,28 @@ class ProviderGateway:
             self._credentials.get(provider_name, CREDENTIAL_SECRET_FIELD) is not None
         )
 
+    def get_html(self, known_edition_id: str) -> ProviderResponse:
+        """arXiv's HTML version of one catalogued arXiv edition. The page is returned and not saved: only files the
+        extractor may open go to the source cache."""
+        return self._execute(build_get_html_request(self._identifier_of_known_edition(known_edition_id)))
+
     def get_text(self, known_edition_id: str) -> CachedSourceFile:
-        if not isinstance(known_edition_id, str) or not INTERNAL_ID_PATTERN.match(known_edition_id):
-            raise SourceAccessDenied(f"'{known_edition_id}' is not an internal edition id")
-        try:
-            edition = load_edition(self._connection, known_edition_id)
-        except LookupError:
-            raise SourceAccessDenied(f"edition {known_edition_id} is not in the catalog") from None
-        edition_identifier = self._identifier_of_catalogued_edition(edition)
-        provider_response = self._execute(build_get_text_request(edition_identifier))
+        provider_response = self._execute(build_get_text_request(self._identifier_of_known_edition(known_edition_id)))
         return store_source_bytes(
             self._settings.source_cache_dir,
             known_edition_id,
             provider_response.body_bytes,
             provider_response.content_type,
         )
+
+    def _identifier_of_known_edition(self, edition_id: str) -> NormalizedIdentifier:
+        if not isinstance(edition_id, str) or not INTERNAL_ID_PATTERN.match(edition_id):
+            raise SourceAccessDenied(f"'{edition_id}' is not an internal edition id")
+        try:
+            edition = load_edition(self._connection, edition_id)
+        except LookupError:
+            raise SourceAccessDenied(f"edition {edition_id} is not in the catalog") from None
+        return self._identifier_of_catalogued_edition(edition)
 
     def list_seed_items(
         self, collection_key: str, start: int = 0, *, if_modified_since_library_version: int | None = None
