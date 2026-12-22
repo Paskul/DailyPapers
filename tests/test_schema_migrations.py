@@ -12,7 +12,12 @@ import pytest
 from conftest import open_test_database
 
 from paperwatch.core.errors import DatabaseError
-from paperwatch.storage.database import connect_database, initialize_database, read_schema_version
+from paperwatch.storage.database import (
+    MAXIMUM_DIFFERENCES_SHOWN,
+    connect_database,
+    initialize_database,
+    read_schema_version,
+)
 from paperwatch.storage.schema import APPLICATION_ID, SCHEMA_VERSION, jobs
 from paperwatch.storage.schema import migrations as migrations_module
 from paperwatch.storage.schema.migrations import SCHEMA_MIGRATIONS, SchemaMigration, apply_schema_migrations
@@ -157,6 +162,45 @@ def test_a_migrated_version_1_database_is_structured_like_a_new_one_and_keeps_it
         assert names_of_tables_and_indexes(migrated) == names_of_tables_and_indexes(new)
         assert read_schema_version(migrated) == SCHEMA_VERSION
     assert rows_of_version_1(migrated_path) == rows_before
+
+
+@pytest.mark.parametrize("schema_version", [1, SCHEMA_VERSION])
+def test_init_names_what_a_database_lacks_of_its_version_and_leaves_it_unchanged(tmp_path, schema_version):
+    """As a development state would leave it: `init` called such a database current, and a command failed later."""
+    database_path = tmp_path / "paperwatch.sqlite3"
+    create_version_1_database(database_path)
+    if schema_version == SCHEMA_VERSION:
+        initialize_database(database_path)
+    with closing(sqlite3.connect(database_path)) as connection:
+        connection.execute("ALTER TABLE jobs DROP COLUMN new_release_fresh_until")
+        connection.execute("DROP INDEX papers_by_discovery_time")
+        connection.commit()
+        contents_before = contents(connection)
+
+    with pytest.raises(
+        DatabaseError, match=f"says that it has schema version {schema_version}.* in 2 points"
+    ) as refusal:
+        initialize_database(database_path)
+
+    assert refusal.value.detail_lines == (
+        "jobs: column new_release_fresh_until is missing",
+        "papers: index papers_by_discovery_time is missing",
+    )
+    assert "move the `state` directory" in (refusal.value.operator_hint or "")
+    with closing(sqlite3.connect(database_path)) as connection:
+        assert contents(connection) == contents_before and read_schema_version(connection) == schema_version
+
+
+def test_a_refusal_of_another_structure_lists_the_first_differences_only(tmp_path):
+    database_path = tmp_path / "paperwatch.sqlite3"
+    with closing(sqlite3.connect(database_path)) as connection:
+        connection.execute("CREATE TABLE papers (paper_id TEXT PRIMARY KEY)")
+        connection.execute(f"PRAGMA application_id = {APPLICATION_ID}")
+        connection.execute("PRAGMA user_version = 1")
+    with pytest.raises(DatabaseError) as refusal:
+        initialize_database(database_path)
+    assert len(refusal.value.detail_lines) == MAXIMUM_DIFFERENCES_SHOWN + 1
+    assert refusal.value.detail_lines[-1].endswith(" more")
 
 
 NOTES_SCHEMA = """

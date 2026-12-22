@@ -8,24 +8,33 @@ Rules used throughout the code base:
 
 The schema lives in `paperwatch.storage.schema`. `PRAGMA application_id` marks a paperwatch database and
 `PRAGMA user_version` holds its schema version. A file that holds tables but is not a paperwatch database of a
-supported version is refused and never modified.
+supported version is refused and never modified. `initialize_database` also refuses a file whose tables are not those
+of the version it names; the other commands trust the version.
 """
 
 from __future__ import annotations
 
 import sqlite3
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
 from paperwatch.core.errors import DatabaseError, UnrecognizedDatabaseFile
+from paperwatch.core.plurals import count_noun
 from paperwatch.storage.database_failures import database_failure
+from paperwatch.storage.database_snapshot import open_database_read_only
 from paperwatch.storage.schema import APPLICATION_ID, SCHEMA_STATEMENTS, SCHEMA_VERSION
 from paperwatch.storage.schema.migrations import apply_schema_migrations
+from paperwatch.storage.schema.structure import (
+    describe_structure_differences,
+    read_structure,
+    structure_of_version,
+)
 
 BUSY_TIMEOUT_MILLISECONDS = 10_000
+MAXIMUM_DIFFERENCES_SHOWN = 10
 
 
 class DatabaseFileState(StrEnum):
@@ -146,6 +155,30 @@ def _refuse_newer_database(database_path: Path, schema_version: int) -> Database
     )
 
 
+def _refuse_other_structure(database_path: Path, schema_version: int) -> None:
+    """Raise `DatabaseError` when the tables, columns, keys or indexes of the file are not those of the version it
+    names: a command would fail later, in the middle of its work. Never changes the file."""
+    try:
+        with closing(open_database_read_only(database_path)) as connection:
+            found = read_structure(connection)
+    except sqlite3.Error as sqlite_error:
+        raise database_failure(database_path, "read", sqlite_error) from sqlite_error
+    differences = describe_structure_differences(found, structure_of_version(schema_version))
+    if not differences:
+        return
+    refusal = DatabaseError(
+        f"database {database_path} says that it has schema version {schema_version}, but it differs from that "
+        f"version in {count_noun(len(differences), 'point')}:",
+        operator_hint="a development state of paperwatch made this database, or somebody changed its tables; "
+        "paperwatch cannot use or migrate it. Restore a backup, or move the `state` directory out of the paperwatch "
+        "home (keep it if you need its data) and run `paperwatch init` to create a new database",
+    )
+    refusal.detail_lines = tuple(differences[:MAXIMUM_DIFFERENCES_SHOWN])
+    if len(differences) > MAXIMUM_DIFFERENCES_SHOWN:
+        refusal.detail_lines += (f"and {len(differences) - MAXIMUM_DIFFERENCES_SHOWN} more",)
+    raise refusal
+
+
 def _create_schema(connection: sqlite3.Connection) -> bool:
     """Create every table in one transaction, unless another process created tables first. Returns whether it did."""
     with write_transaction(connection):
@@ -161,13 +194,15 @@ def _create_schema(connection: sqlite3.Connection) -> bool:
 def initialize_database(database_path: Path) -> DatabaseInitialization:
     """Create the schema in an empty file, or migrate an older paperwatch database to the current version.
 
-    Refuses, without modifying the file, a database from a newer paperwatch and any file that holds tables but is not
-    a paperwatch database (`UnrecognizedDatabaseFile`)."""
+    Refuses, without modifying the file, a database from a newer paperwatch, any file that holds tables but is not a
+    paperwatch database (`UnrecognizedDatabaseFile`), and a database whose structure is not that of its version."""
     inspection = inspect_database_file(database_path)
     if inspection.state is DatabaseFileState.UNRECOGNIZED:
         raise unrecognized_database_error(database_path, inspection)
     if inspection.state is DatabaseFileState.NEWER:
         raise _refuse_newer_database(database_path, inspection.schema_version)
+    if inspection.state is not DatabaseFileState.EMPTY:
+        _refuse_other_structure(database_path, inspection.schema_version)
     if inspection.state is DatabaseFileState.CURRENT:
         return DatabaseInitialization(inspection.schema_version, inspection.schema_version)
     connection = connect_database(database_path)
