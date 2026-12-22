@@ -7,9 +7,7 @@ from pathlib import Path
 
 from paperwatch.core.errors import DatabaseError
 
-DISK_FULL_HINT = (
-    "free some space on the disk that holds the paperwatch home, then try again; what was saved before is still there"
-)
+DISK_FULL_HINT = "free some space on the disk, then try again; what was saved before is still there"
 
 
 def is_disk_full_error(error: BaseException) -> bool:

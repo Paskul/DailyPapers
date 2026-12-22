@@ -75,7 +75,7 @@ def copy_database_snapshot(source_path: Path, snapshot_path: Path) -> None:
             application_id = snapshot_connection.execute("PRAGMA application_id").fetchone()[0]
             schema_version = snapshot_connection.execute("PRAGMA user_version").fetchone()[0]
     except sqlite3.Error as sqlite_error:
-        raise database_failure(source_path, "copy", sqlite_error) from sqlite_error
+        raise database_failure(source_path, f"write {snapshot_path}, a copy of", sqlite_error) from sqlite_error
     if application_id != APPLICATION_ID or schema_version < 1:
         raise DatabaseError(f"the copy of {source_path} is not a paperwatch database: it has no paperwatch schema")
 

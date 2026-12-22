@@ -8,7 +8,7 @@ import shutil
 import sqlite3
 
 import pytest
-from conftest import build_in_process_app
+from conftest import build_in_process_app, open_test_database
 
 from paperwatch.app.backup import MANIFEST_FILE_NAME, check_restored_home, create_backup
 from paperwatch.core.clock import utc_now
@@ -35,6 +35,13 @@ def test_a_copy_without_the_paperwatch_schema_is_a_failure(tmp_path):
     (tmp_path / "empty.sqlite3").touch()
     with pytest.raises(DatabaseError, match="no paperwatch schema"):
         copy_database_snapshot(tmp_path / "empty.sqlite3", tmp_path / "copy.sqlite3")
+
+
+def test_a_copy_that_cannot_be_written_is_a_failure_that_names_both_files(tmp_path):
+    open_test_database(tmp_path / "paperwatch.sqlite3").close()
+    (tmp_path / "copy.sqlite3").mkdir()  # SQLite cannot open it
+    with pytest.raises(DatabaseError, match=r"cannot write .*copy.sqlite3, a copy of database .*paperwatch.sqlite3: "):
+        copy_database_snapshot(tmp_path / "paperwatch.sqlite3", tmp_path / "copy.sqlite3")
 
 
 def test_the_restore_check_refuses_an_empty_database_that_agrees_with_its_manifest(tmp_path):
