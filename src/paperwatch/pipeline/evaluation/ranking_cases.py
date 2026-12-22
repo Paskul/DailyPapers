@@ -1,4 +1,5 @@
-"""The three sources of ground truth for the ranking benchmark, each turned into RankingCases.
+"""Three sources of ground truth for the ranking benchmark, each turned into RankingCases (the fourth, a person's own
+grades, is operator_grades.py).
 
     graded corpus     papers with an intended grade per topic (paperwatch.core.graded_corpus), in a database that
                       holds the corpus

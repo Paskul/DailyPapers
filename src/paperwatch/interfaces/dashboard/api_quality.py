@@ -18,7 +18,7 @@ from paperwatch.storage.ranking_store import load_fusion_fits
 from paperwatch.storage.topic_store import load_topics
 
 QUALITY_TABLES = ("ranking_evaluation_runs", "ranking_evaluation_scores", "topic_fusion_fits", "paper_feedback")
-LABEL_SOURCES = ("graded_corpus", "held_out_seeds", "assessor_ratings")
+LABEL_SOURCES = ("graded_corpus", "held_out_seeds", "assessor_ratings", "operator_grades")
 
 
 def build_quality(request: ApiRequest) -> dict[str, Any]:

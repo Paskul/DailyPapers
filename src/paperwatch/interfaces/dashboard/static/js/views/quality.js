@@ -10,6 +10,7 @@ const LABEL_SOURCES = [
   ["graded_corpus", "graded corpus"],
   ["held_out_seeds", "held-out example papers"],
   ["assessor_ratings", "assessor ratings"],
+  ["operator_grades", "your own grades"],
 ];
 
 export function createQualityView() {

@@ -31,7 +31,7 @@ def add_evaluate_arguments(evaluate_parser: argparse.ArgumentParser) -> None:
     targets = evaluate_parser.add_subparsers(dest="evaluate_target", required=True, metavar="WHAT")
     ranking_parser = targets.add_parser(
         EVALUATE_TARGET_RANKING,
-        help="score the ranker against labels: a graded corpus (default), or the held-out seeds of this database",
+        help="score the ranker against labels: a graded corpus (default), your own grades, or held-out seeds",
     )
     labels = ranking_parser.add_mutually_exclusive_group()
     labels.add_argument(
@@ -40,6 +40,14 @@ def add_evaluate_arguments(evaluate_parser: argparse.ArgumentParser) -> None:
         type=Path,
         metavar="FILE",
         help="a graded corpus file (default: the corpus that ships with paperwatch)",
+    )
+    labels.add_argument(
+        "--labels",
+        dest="labels_path",
+        type=Path,
+        metavar="FILE.csv",
+        help="your own yes/no grades: the sheet of `paperwatch label-sample` with would_read filled in. They only "
+        "measure the ranking, they never train it",
     )
     labels.add_argument(
         "--held-out-seeds",

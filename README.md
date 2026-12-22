@@ -573,8 +573,8 @@ else the current directory) and `-v` for progress details.
 | `dashboard [token \| sign-out-everywhere \| token-off]` | Serve the dashboard; print a new operator token; end every session; turn token sign-in off. `--json` prints one snapshot. (`monitor` is an old name for it.) |
 | `requests list` / `requests apply` | List or apply the changes made from the dashboard. |
 | `capacity` | Measured model time per role and per reading, and how many readings fit in a day. |
-| `evaluate ranking` | Measure the ranker against graded papers (offline, no model; [docs/RANKING.md](docs/RANKING.md)). |
-| `label-sample OUT.csv` | Write a shuffled sample of candidates without scores, for grading by hand. |
+| `evaluate ranking [--labels FILE.csv]` | Measure the ranker against graded papers (offline, no model; [docs/RANKING.md](docs/RANKING.md)). `--labels`: against your own grades, the filled-in sheet of `label-sample`. |
+| `label-sample OUT.csv` | Write a shuffled sample of candidates without scores, for grading by hand (yes or no in `would_read`). |
 | `screening-calibration` | How a floor on the raw screening score would have changed which papers were read, and the floor it recommends. |
 | `backup DIR` / `backup --check-restore DIR` | Write a consistent snapshot (no credentials, no raw PDFs, no links followed) / check that a copy restores. |
 | `access-check --component collector\|worker` | Verify the hardened deployment from a service account (Linux). |
@@ -763,7 +763,8 @@ What was not run by anyone:
 - operation over weeks.
 
 The ranking measurements in [docs/RANKING.md](docs/RANKING.md) were graded by a second language model, not by
-people, on three topics.
+people, on three topics. To measure the ranking of your own database by your own judgement, grade a sample:
+`paperwatch label-sample labels.csv`, fill in `would_read`, then `paperwatch evaluate ranking --labels labels.csv`.
 
 ## Project layout
 

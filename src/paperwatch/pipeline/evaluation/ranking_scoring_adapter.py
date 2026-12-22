@@ -130,10 +130,16 @@ def stored_signal_pools(
     paper_ids_by_topic_id: Mapping[str, set[str]],
     *,
     moment: datetime,
+    with_labels: bool = False,
+    with_triage_labels: bool = False,
 ) -> dict[str, RankablePool]:
     """{topic id: pool} of the given papers per topic, from their STORED text signals (no screening runs), with the
-    pool-dependent signals computed among them. No labels are gathered: the learned fusion falls back to the
-    weighted one, so papers that are themselves labels (rated papers) never rank by a fit made on their labels."""
+    pool-dependent signals computed among them. Reads the database, never writes.
+
+    By default no labels are gathered: the learned fusion falls back to the weighted one, so papers that are
+    themselves labels (rated papers) never rank by a fit made on their labels. `with_labels` gathers the labels
+    promotion gathers (`with_triage_labels`: with abstract triage on) and reuses the stored fits, so the learned
+    fusion ranks as promotion would."""
     wanted_pairs = {
         (paper_id, topic_id) for topic_id, paper_ids in paper_ids_by_topic_id.items() for paper_id in paper_ids
     }
@@ -155,7 +161,8 @@ def stored_signal_pools(
         outcome,
         active_topic_ids=tuple(paper_ids_by_topic_id),
         moment=moment,
-        with_labels=False,
+        with_labels=with_labels,
+        with_triage_labels=with_triage_labels,
     )
     texts = {
         record.paper_id: build_screening_document_text(record.title, record.abstract)

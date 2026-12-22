@@ -11,7 +11,7 @@ what screening chose, what it nearly chose, and what it left out:
 The CSV shows title, authors, year, a link built from trusted identifiers, and the abstract, and NO score, rank,
 or band; the rows are shuffled, so their order reveals nothing either. Fill in `would_read` (yes/no) and `reason`.
 The draw is deterministic for a given --seed, so the same sample can be rebuilt. Scores are compared only later,
-from the database, by paper id.
+from the database, by paper id (label_sheet.py reads the filled-in sheet, operator_grades.py compares it).
 """
 
 from __future__ import annotations

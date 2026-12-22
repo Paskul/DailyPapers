@@ -15,7 +15,7 @@ from dataclasses import dataclass
 class EvaluationRunSummary:
     run_id: str
     run_at: str
-    label_source: str  # graded_corpus | held_out_seeds | assessor_ratings
+    label_source: str  # graded_corpus | held_out_seeds | assessor_ratings | operator_grades
     label_source_detail: str
     embedder_identity: str
     settings_fingerprint: str

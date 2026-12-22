@@ -199,7 +199,7 @@ whether it waits for a batch. A changed prompt or schema bumps the role's `promp
 | `reading` | worker | plans a reading that fits the model's context, runs the section reader, reviewer and topic assessor, re-assesses readings when a topic changes |
 | `comparisons` | worker | compares two reviews that address the same question; `comparison_queue` queues one only for a review whose best topic score reaches `report.minimum_reading_priority` |
 | `reporting` | report | freezes the day's reviews, asks the writer role for the overview, renders the report; `report_also_read` lists the readings the report does not rank |
-| `evaluation` | any | the ranking benchmark, label samples, screening calibration, model capacity |
+| `evaluation` | any | the ranking benchmark, label samples and a person's grades on them, screening calibration, model capacity |
 
 Modules directly in `pipeline/` are shared by every stage and import none: `collection_context` (what one collect run
 shares), `candidate_budget` (the per-run safety limit on new candidates), `page_ingestion` (catalog one page of

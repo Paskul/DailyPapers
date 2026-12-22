@@ -14,7 +14,8 @@ degradation. On the real pools, the papers near the top of several rankings (abo
 only the question and the paper. That grader gave the same grade 32 times and a grade one step apart 4 times when 36
 papers were graded again in fresh sessions; it agreed within one grade with a developer's own title-only grades on
 98 to 99 % of the papers of two pools. **No number on this page was measured with people as independent judges**, and
-three topics say little about yours.
+three topics say little about yours. You can grade a sample of your own candidates and measure the ranker against
+that ("Your own grades" below).
 
 ## How a candidate is scored
 
@@ -93,6 +94,7 @@ touches that code (a test checks this). It needs no model server and no network 
 ```
 paperwatch evaluate ranking                          # the graded corpus that ships with paperwatch
 paperwatch evaluate ranking --corpus FILE            # a graded corpus of your own
+paperwatch evaluate ranking --labels FILE.csv        # your own yes/no grades of this database's candidates
 paperwatch evaluate ranking --held-out-seeds         # this database's own seeds and the assessor's ratings
         [--fusion NAME ...] [--k 10 --k 30] [--folds 4] [--json] [--no-record]
 ```
@@ -130,6 +132,9 @@ so a topic with few relevant papers counts as much as one with many.
 | `MRR` | the mean of 1 / (rank of the first relevant paper): 1.0 means a relevant paper is always first |
 | `nDCG@k` | how close the top k is to the best possible order, where a paper's grade is its gain and lower ranks count less |
 
+With your own grades, `pairs in order` comes first: of every paper you would read and every paper you would not (same
+topic), how often the first stands above the second. It is a count, so the topics are added up.
+
 `--json` also has `precision@k`, `map` (mean average precision) and `first_relevant_rank`. Ties between papers with the
 same score are broken by a hash of the paper's stable name, never by the order they were stored in, so a ranker that
 cannot tell papers apart is not rewarded for the corpus's file order.
@@ -137,7 +142,7 @@ cannot tell papers apart is not rewarded for the corpus's file order.
 Below the table the command prints the metrics per topic for the configured ranker and nDCG@k per topic and
 configuration. A topic without a relevant paper is left out and named under the table.
 
-### The three kinds of ground truth
+### The four kinds of ground truth
 
 1. **The graded corpus** (`src/paperwatch/demo/corpus.json`): 72 invented papers on three topics, each with an intended
    relevance from 0 to 4 per topic, four seed papers per topic and citations between papers. It is loaded into a scratch
@@ -158,8 +163,44 @@ configuration. A topic without a relevant paper is left out and named under the 
    the order inside the shortlist agrees with the assessor, not whether screening finds the good papers. A topic needs
    ten rated papers. The learned fusion is not fitted here (its labels would be these very ratings), so its row
    equals the weighted one.
+4. **Your own grades** (`--labels FILE.csv`): the only ground truth here that is your judgement; see below.
 
-The held-out and rating runs work on an in-memory copy of your database: nothing is written to it except the stored run.
+The held-out and rating runs work on an in-memory copy of your database, and the grades are only compared with it:
+nothing is written to it except the stored run.
+
+### Your own grades
+
+```
+paperwatch label-sample labels.csv                   # a shuffled sample without scores (at least 40 papers)
+paperwatch evaluate ranking --labels labels.csv      # after you filled in would_read
+```
+
+Write yes or no in `would_read` (y/n, 1/0 and true/false count too, in any case) and leave it empty for a paper you
+did not grade; `reason` is for you. Any spreadsheet program may save the sheet: commas, semicolons or tabs, more
+columns, empty rows. A wrong answer stops the command and is named by its row; a topic or paper this database does
+not know is counted and named, and the rest is measured. The sheet holds your private topic questions; the output
+names topics by key only.
+
+The papers are ranked inside the whole pool of their topic (every paper screened for it, from the stored signals, with
+the learned fusion fitted as promotion fits it), then only the graded ones are compared: a paper you did not grade
+says nothing. The output shows
+
+* the model's abstract rating beside your grades: how many of your yes and of your no papers it rated 4, 3, 2, 1 and
+  0, and in how many pairs it rated your yes above your no;
+* `pairs in order` for every configuration, over all topics and per topic, with the number an order by chance would
+  reach;
+* recall, MRR and nDCG at k only for a topic with more than k graded papers. With fewer you get the counts alone.
+
+What it can tell: whether the order, or the rating, separates what you would read from what you would not, and whether
+a change of the settings helps by your judgement. What it cannot tell: the sample is drawn from three bands of each
+topic (promoted, just below, the rest), so the numbers are not the share of promoted papers you would read, and say
+nothing about good papers nobody collected. Forty grades over several topics are few: a difference of a few pairs is
+chance.
+
+**Your grades only measure; they never train the ranking.** They are not written to the database (a stored run keeps
+the counts and a hash of the grades, so the next run prints its change only against the same grades). The Relevant /
+Not relevant verdicts (`paperwatch feedback`) do train it. A graded paper that also has a verdict for the topic, or
+is an example paper, is therefore left out of the measurement, and the output says how many were.
 
 ## Results on the graded corpus, and how the defaults were chosen
 
