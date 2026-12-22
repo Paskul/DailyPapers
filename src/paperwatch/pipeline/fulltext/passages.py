@@ -4,13 +4,15 @@ Two kinds of text are read:
   * the abstract (abstract-only reading): one passage per sentence, ids A1, A2, ...; a title-only record gets one
     passage T1 holding the title, so the reviewer can say "insufficient evidence" while citing what it saw;
   * the text the sandboxed extractor produced (state/cache/sources/<edition>/<hash>.txt): pdftotext separates PDF
-    pages with form feeds (\\f), so passages carry page numbers; the XML dumper marks headings with "## ".
+    pages with form feeds (\\f), so passages carry page numbers, and pdf_layout.py undoes what the page layout does
+    to headings; the XML dumper marks headings with "## ".
     Body passages are ids P1, P2, ... in document order.
 Ids depend only on the text and on PASSAGE_SEGMENTATION_VERSION, so the same saved edition always yields the same
 passages: a review's evidence pointers stay valid, and validation can rebuild them from the cached file.
 
-Section names come from heading lines (numbered "3.2 Monitor design", or known names such as "Results"). Each
-section gets a kind (method, results, references, ...) that decides whether it is substantive (reading_plan.py).
+Section names come from heading lines (numbered "3.2 Monitor design", or known names such as "Results"); a section
+number that a PDF prints alone above its heading is joined to it. Each section gets a kind (method, results,
+references, ...) that decides whether it is substantive (reading_plan.py).
 Passages are untrusted text: they are data for the model and are escaped before they reach Markdown.
 """
 
@@ -21,14 +23,15 @@ import unicodedata
 from dataclasses import dataclass
 from enum import StrEnum
 
-PASSAGE_SEGMENTATION_VERSION = "passages-v2"  # bump when ids, boundaries or text could change for the same input
+from paperwatch.pipeline.fulltext.pdf_layout import FORM_FEED, Page, blocks_of, read_pdf_pages
+
+PASSAGE_SEGMENTATION_VERSION = "passages-v3"  # bump when ids, boundaries or text could change for the same input
 FRONT_MATTER_SECTION_TITLE = "Front matter"
 ABSTRACT_SECTION_TITLE = "Abstract"
 TITLE_SECTION_TITLE = "Title"
 MAXIMUM_HEADING_CHARACTERS = 90
 MAXIMUM_HEADING_WORDS = 12
 XML_HEADING_PREFIX = "## "
-FORM_FEED = "\f"
 
 
 class SectionKind(StrEnum):
@@ -143,6 +146,8 @@ UNNUMBERED_HEADING_NAMES = frozenset(
         "summary",
     }
 )
+HEADING_WORDS = frozenset(word for heading_name in UNNUMBERED_HEADING_NAMES for word in heading_name.split())
+LETTERED_APPENDIX_NAME_PATTERN = re.compile(r"appendix [a-h]")  # "APPENDIX B" above the appendix's title (IEEE)
 # "3", "3.2", "3.2.1.", "IV.", or an appendix letter WITH a dot ("A.", "B.1"), then a capitalized name. A bare
 # "A " is not a number: "A Monte Carlo run ..." is the first line of a paragraph.
 NUMBERED_HEADING_PATTERN = re.compile(
@@ -153,6 +158,11 @@ APPENDIX_LETTER_PATTERN = re.compile(r"^[A-H]\.")
 # A numbered heading run into its paragraph (not a block of its own) must be this short and comma-free; otherwise
 # it is more likely the first wrapped line of a paragraph that starts with a number.
 MAXIMUM_WORDS_OF_HEADING_INSIDE_BLOCK = 6
+# A section number in a block of its own (or ending the block before) belongs to the heading that follows, if both
+# stand between lines of running text: the ticks and the label of an axis, or the cells of a table, do not.
+LONE_SECTION_NUMBER_PATTERN = re.compile(r"[1-9]\d?(?:\.[1-9]\d?){0,3}\.?")
+MINIMUM_CHARACTERS_OF_TEXT_LINE = 30  # a line of running text, also in a paper with two columns
+SENTENCE_END_CHARACTERS = tuple(".!?:")
 SENTENCE_BOUNDARY_PATTERN = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9(\"“])")
 PAGE_NUMBER_ONLY_PATTERN = re.compile(r"^(?:page\s+)?\d{1,4}(?:\s*(?:/|of)\s*\d{1,4})?$", re.IGNORECASE)
 HYPHENATED_LINE_END_PATTERN = re.compile(r"[A-Za-z]-$")
@@ -219,10 +229,16 @@ def segment_extracted_text(
     has_page_marks = FORM_FEED in extracted_text
     raw_paragraphs: list[tuple[int | None, _OpenSection, str]] = []
     open_section = _OpenSection(FRONT_MATTER_SECTION_TITLE, SectionKind.FRONT_MATTER, SectionKind.FRONT_MATTER)
-    for page_index, page_text in enumerate(extracted_text.split(FORM_FEED)):
+    has_marked_headings = not has_page_marks and f"\n{XML_HEADING_PREFIX}" in f"\n{extracted_text}"
+    if has_marked_headings:  # XML text: nothing of a page's layout to undo
+        pages = [blocks_of(extracted_text)]
+    else:
+        pages = [
+            _join_lone_section_numbers(page) for page in read_pdf_pages(extracted_text, heading_words=HEADING_WORDS)
+        ]
+    for page_index, page in enumerate(pages):
         page_number = page_index + 1 if has_page_marks else None
-        for block_text in re.split(r"\n\s*\n", page_text):
-            block_lines = [line.strip() for line in block_text.splitlines() if line.strip()]
+        for block_lines in page:
             # A heading is the first line of a block (pdftotext sometimes runs it into the paragraph that follows).
             while block_lines:
                 heading = recognize_heading_line(block_lines[0], is_whole_block=len(block_lines) == 1)
@@ -258,7 +274,7 @@ def recognize_heading_line(line: str, *, is_whole_block: bool = True) -> Recogni
     candidate = clean_passage_text(line)
     if not candidate or len(candidate) > MAXIMUM_HEADING_CHARACTERS or len(candidate.split()) > MAXIMUM_HEADING_WORDS:
         return None
-    if candidate.rstrip(":").casefold() in UNNUMBERED_HEADING_NAMES:
+    if _is_unnumbered_heading_name(candidate):
         return RecognizedHeading(candidate.rstrip(":"), 0, False)
     numbered_match = NUMBERED_HEADING_PATTERN.match(candidate)
     if numbered_match is None or candidate.endswith((".", ",", ";")):
@@ -271,6 +287,41 @@ def recognize_heading_line(line: str, *, is_whole_block: bool = True) -> Recogni
     number_text = numbered_match.group("number").rstrip(".")
     is_appendix_lettered = bool(APPENDIX_LETTER_PATTERN.match(numbered_match.group("number")))
     return RecognizedHeading(candidate, number_text.count(".") + 1, is_appendix_lettered)
+
+
+def _is_unnumbered_heading_name(line: str) -> bool:
+    name = line.rstrip(":").casefold()
+    return name in UNNUMBERED_HEADING_NAMES or LETTERED_APPENDIX_NAME_PATTERN.fullmatch(name) is not None
+
+
+def _join_lone_section_numbers(page: Page) -> Page:
+    """The page with each lone section number put before the heading below it: "3" and then "Monitoring Joint Plans"."""
+    blocks = [list(block) for block in page]
+    line_above: str | None = None  # None at the top of the page
+    joined_heading: str | None = None
+    for block, next_block, block_below in zip(blocks, blocks[1:], [*blocks[2:], [""]], strict=False):
+        line_above = block[-2] if len(block) > 1 else line_above
+        number, name = block[-1], next_block[0]
+        line_below = next_block[1] if len(next_block) > 1 else block_below[0]
+        stands_in_text = (line_above in (None, joined_heading) or _is_running_text(line_above)) and (
+            _is_running_text(line_below) or line_below.rstrip(".") == f"{number.rstrip('.')}.1"
+        )
+        heading = f"{number} {name}"
+        if (
+            LONE_SECTION_NUMBER_PATTERN.fullmatch(number)
+            and not NUMBERED_HEADING_PATTERN.match(name)
+            and (stands_in_text or _is_unnumbered_heading_name(name))
+            and recognize_heading_line(heading, is_whole_block=len(next_block) == 1)
+        ):
+            block.pop()
+            next_block[0] = joined_heading = heading
+        else:
+            line_above = number
+    return [block for block in blocks if block]
+
+
+def _is_running_text(line: str) -> bool:
+    return len(line) >= MINIMUM_CHARACTERS_OF_TEXT_LINE or line.endswith(SENTENCE_END_CHARACTERS)
 
 
 def classify_section_heading(heading_title: str) -> SectionKind | None:
