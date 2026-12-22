@@ -52,6 +52,8 @@ CREATE TABLE candidate_topic_scores (                       -- screening score o
     # The dashboard's funnel of a day: candidates scored, and candidates in a ranked pool, between two moments.
     "CREATE INDEX candidate_topic_scores_by_scoring_time ON candidate_topic_scores(scored_at)",
     "CREATE INDEX candidate_topic_scores_by_ranking_time ON candidate_topic_scores(ranked_at)",
+    # Expiry deletes editions (storage.candidate_retention), and SQLite then looks for the rows that refer to each.
+    "CREATE INDEX candidate_topic_scores_by_edition ON candidate_topic_scores(edition_id)",
     # 'direct' is a promotion by an operator tool or a test; 'reference' is a cited work the research role chose.
     # Neither counts against screening's daily promotion limit.
     """

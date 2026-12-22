@@ -30,6 +30,8 @@ CREATE TABLE reviews (                                      -- immutable once wr
 )""",
     "CREATE INDEX reviews_by_completion ON reviews(completed_at)",
     "CREATE INDEX reviews_by_paper_and_text ON reviews(paper_id, source_text_sha256)",
+    # Expiry deletes editions (storage.candidate_retention), and SQLite then looks for the reviews of each.
+    "CREATE INDEX reviews_by_edition ON reviews(edition_id)",
     # One validated result per step of a reading (each section, then the synthesis), so a reading interrupted by a
     # timeout resumes instead of restarting a long paper. Results of different reading plans are never mixed.
     """

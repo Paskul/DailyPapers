@@ -132,9 +132,10 @@ and `dashboard_defaults` (the dashboard's default port and the addresses it may 
 - `database` opens connections and provides `write_transaction`. Every write runs inside one; no transaction is held
   around a network or model call.
 - `schema/` holds the schema, one module per area, as ordered `CREATE` statements. `PRAGMA application_id` marks a
-  paperwatch database and `PRAGMA user_version` its schema version (1). A released schema changes only through an
-  entry in `schema/migrations.py` (none yet). A file from a newer paperwatch, a database of an earlier layout and a
-  file that is not a paperwatch database are refused without being modified.
+  paperwatch database and `PRAGMA user_version` its schema version. The schema changes only through an entry in
+  `schema/migrations.py`; `schema/version_1.sql` keeps the first version, and `schema/structure.py` compares two
+  databases by their structure. A file from a newer paperwatch, a database of an earlier layout and a file that is not
+  a paperwatch database are refused without being modified.
 - One store module per area: `catalog` (paper identity), `jobs` (the job life cycle), `reviews`, `topic_store`,
   `screening_scores`, `ranking_store`, `promotions`, `promotion_exclusions` (the one place that says which papers are
   kept out of ranking, and why), `candidate_retention` (the one place that says what may be deleted),

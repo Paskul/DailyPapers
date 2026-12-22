@@ -1,9 +1,10 @@
-"""Migrations that take a released database from one schema version to the next.
+"""Migrations that take an existing database from one schema version to the next.
 
-A released schema changes only by appending a migration here. `SCHEMA_MIGRATIONS[n - 1]` takes a database from
+The schema changes only by appending a migration here. `SCHEMA_MIGRATIONS[n - 1]` takes a database from
 version `n` to version `n + 1`, so `SCHEMA_VERSION == len(SCHEMA_MIGRATIONS) + 1` always holds. The same change goes
-into the area modules, which describe the current schema that a new database is created with. Never edit a migration
-that has been released.
+into the area modules, which describe the current schema that a new database is created with;
+`tests/test_schema_migrations.py` names every difference between the two. Never edit a migration that is on the main
+branch: somebody may have a database that it made.
 
 `apply_schema_migrations` runs each pending migration in its own transaction, together with its version bump, so a
 database is never left between two versions. It follows the procedure SQLite documents for a change that `ALTER TABLE`
@@ -30,7 +31,19 @@ class SchemaMigration:
     statements: tuple[str, ...]
 
 
-SCHEMA_MIGRATIONS: tuple[SchemaMigration, ...] = ()
+SCHEMA_MIGRATIONS: tuple[SchemaMigration, ...] = (
+    SchemaMigration(
+        "indexes for the expiry of candidates and for the dashboard",
+        (
+            "CREATE INDEX candidate_topic_scores_by_edition ON candidate_topic_scores(edition_id)",
+            "CREATE INDEX reviews_by_edition ON reviews(edition_id)",
+            "CREATE INDEX bibliography_identifiers_by_confirmed_paper ON bibliography_identifiers(confirmed_paper_id)",
+            "CREATE INDEX reference_selection_runs_by_parent_paper ON reference_selection_runs(parent_paper_id)",
+            "CREATE INDEX reference_selections_by_parent_paper ON reference_selections(parent_paper_id)",
+            "CREATE INDEX model_calls_by_job ON model_calls(job_id)",
+        ),
+    ),
+)
 
 
 def apply_schema_migrations(connection: sqlite3.Connection, version_before: int) -> int:

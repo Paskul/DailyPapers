@@ -117,6 +117,9 @@ CREATE TABLE bibliography_identifiers (                     -- identifiers in a 
 )""",
     """CREATE INDEX bibliography_identifiers_by_identifier
     ON bibliography_identifiers(identifier_scheme, identifier_value)""",
+    # Expiry deletes papers (storage.candidate_retention), and SQLite then looks for the rows that refer to each. The
+    # same holds for the two indexes by parent paper below.
+    "CREATE INDEX bibliography_identifiers_by_confirmed_paper ON bibliography_identifiers(confirmed_paper_id)",
     """
 CREATE TABLE reference_fetches (                            -- outgoing references of one reviewed paper, fetched once
     citing_paper_id               TEXT NOT NULL PRIMARY KEY REFERENCES papers(paper_id),
@@ -178,6 +181,7 @@ CREATE TABLE reference_selection_runs (                     -- one research-role
     backend_build             TEXT,
     completed_at             TEXT NOT NULL
 )""",
+    "CREATE INDEX reference_selection_runs_by_parent_paper ON reference_selection_runs(parent_paper_id)",
     """
 CREATE TABLE reference_selections (                         -- a cited work the research role chose to read
     parent_review_id   TEXT NOT NULL REFERENCES reviews(review_id),
@@ -195,6 +199,7 @@ CREATE TABLE reference_selections (                         -- a cited work the 
 )""",
     "CREATE INDEX reference_selections_by_admission ON reference_selections(admission_status, admitted_at)",
     "CREATE INDEX reference_selections_by_cited_paper ON reference_selections(cited_paper_id)",
+    "CREATE INDEX reference_selections_by_parent_paper ON reference_selections(parent_paper_id)",
     # An approved search (query + year window) the research role chose to fill a gap it saw in a review.
     """
 CREATE TABLE research_branches (                            -- a gap search chosen by the research role

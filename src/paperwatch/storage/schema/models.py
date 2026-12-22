@@ -43,6 +43,8 @@ CREATE TABLE model_calls (                                  -- one row per infer
     "CREATE INDEX model_calls_by_start ON model_calls(started_at)",
     # Hosted spend per day and month (storage.model_calls.sum_hosted_cost_usd).
     "CREATE INDEX model_calls_hosted_by_start ON model_calls(hosted, started_at)",
+    # The model time of one reading (storage.dashboard_plan_queries).
+    "CREATE INDEX model_calls_by_job ON model_calls(job_id)",
     # A hosted call is recorded here at its worst-case cost, in the same write transaction that checked the [spend]
     # limits, before its request is sent (paperwatch.storage.hosted_call_reservations). An answered call or a failure
     # that certainly cost nothing removes its row; a call whose outcome is unknown keeps it, so it is counted.
