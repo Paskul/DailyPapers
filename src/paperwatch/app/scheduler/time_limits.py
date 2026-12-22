@@ -1,5 +1,5 @@
-"""How long a scheduled command may run. The systemd units stop a `collect` or `report` that runs longer, and a run that
-should have ended this long ago counts as overdue (paperwatch.app.scheduler.due_runs)."""
+"""How long a scheduled command may run. `paperwatch run` and the systemd units stop a `collect` or `report` that runs
+longer, and a run that should have ended this long ago counts as overdue (paperwatch.app.scheduler.due_runs)."""
 
 from __future__ import annotations
 

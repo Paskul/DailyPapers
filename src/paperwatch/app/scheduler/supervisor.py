@@ -20,6 +20,9 @@ once and waits for the next collect time. A collect stopped by a signal from out
 and is not retried before the next collect time. When a child fails FAILING_CHILD_THRESHOLD times in a row the
 supervisor says so in the activity log, and keeps everything else running.
 
+Time limits: a collect or report that runs longer than its limit (paperwatch.app.scheduler.time_limits, the limits of
+the systemd units) is stopped like a child at the end, and that counts as a failure, so the usual retry follows.
+
 Stopping: the first SIGINT or SIGTERM stops the children one after another (collect, report, work, then the
 dashboard), each with SIGTERM and, if it has not exited within its grace period, SIGKILL. A second signal kills the
 remaining children at once and exits. Children run in their own session, so a Ctrl+C in the terminal reaches only the
@@ -47,13 +50,14 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from paperwatch.app.scheduler.child_logs import RotatingRedactedLog, copy_stream_into_log
 from paperwatch.app.scheduler.due_runs import DueRuns, RunHistory, find_due_runs
+from paperwatch.app.scheduler.time_limits import COLLECT_TIME_LIMIT, report_time_limit
 from paperwatch.config import ReportSettings, ScheduleSettings
 from paperwatch.core.clock import utc_now
 from paperwatch.core.errors import SchedulerAlreadyRunning
@@ -154,6 +158,8 @@ class _ChildState:
     process: subprocess.Popen[bytes] | None = None
     output_thread: threading.Thread | None = None
     started_at: float = 0.0
+    time_limit: timedelta | None = None  # of the process that runs now; None: it may run for ever
+    is_out_of_time: bool = False  # it was asked to stop because of that limit
     stop_requested_at: float | None = None
     consecutive_failures: int = 0
     not_before: float = 0.0
@@ -237,7 +243,9 @@ class Supervisor:
         with self._single_instance_lock(), self.hooks.recorded_run(STEP_RUN_ONCE) as run_record:
             try:
                 self.hooks.emit("Collecting papers")
-                outcome.collect_status = self._run_to_completion(ChildCommand.COLLECT, AWAIT_RATINGS_ARGUMENTS)
+                outcome.collect_status = self._run_to_completion(
+                    ChildCommand.COLLECT, AWAIT_RATINGS_ARGUMENTS, COLLECT_TIME_LIMIT
+                )
                 if self._stop_requests:
                     outcome.interrupted = True
                     return 130
@@ -256,7 +264,7 @@ class Supervisor:
                 )
                 if follow_up_owed and not self._stop_requests:
                     self.hooks.emit("Promoting from the ratings")
-                    self._run_to_completion(ChildCommand.COLLECT, ("--skip-searches",))
+                    self._run_to_completion(ChildCommand.COLLECT, ("--skip-searches",), COLLECT_TIME_LIMIT)
                 consecutive_work_failures = 0
                 if (jobs_due := self.hooks.count_jobs_due_now()) > 0 and not self._stop_requests:
                     self.hooks.emit(f"Reading: {count_noun(jobs_due, 'job')} due now (more may follow from them)")
@@ -274,7 +282,10 @@ class Supervisor:
                     outcome.interrupted = True
                     return 130
                 self.hooks.emit("Publishing today's report")
-                outcome.report_status = self._run_to_completion(ChildCommand.REPORT, ("--now",))
+                report_count = 1 + len(self.hooks.read_run_history().unfinished_report_dates)
+                outcome.report_status = self._run_to_completion(
+                    ChildCommand.REPORT, ("--now",), report_time_limit(self.settings.report, report_count)
+                )
                 if self._stop_requests:
                     outcome.interrupted = True
                     return 130
@@ -297,6 +308,9 @@ class Supervisor:
     def _supervise_once(self) -> None:
         self.hooks.apply_operator_requests()
         self._reap_exited_children()
+        for running_state in self._children.values():
+            self._stop_when_out_of_time(running_state)
+            self._kill_after_grace(running_state)
         due_runs = self._decide_due_runs()
         work_state = self._children[ChildCommand.WORK]
         report_state = self._children[ChildCommand.REPORT]
@@ -321,13 +335,12 @@ class Supervisor:
             due_dates = frozenset({due_runs.report_date} if due_runs.report_date else ())
             self._report_started_for_dates = due_dates | due_runs.unfinished_report_dates
             self._worker_held_for_report = self.settings.pause_worker_for_report
-            self._start_child(report_state, ())
+            time_limit = report_time_limit(self.settings.report, len(self._report_started_for_dates))
+            self._start_child(report_state, (), time_limit)
         elif self._worker_held_for_report and not report_state.is_running:
             self._worker_held_for_report = False  # the report ended, or waits for its retry: work goes on meanwhile
 
-        if work_state.is_running:
-            self._kill_after_grace(work_state)
-        elif not self._worker_held_for_report:
+        if not self._worker_held_for_report:
             self._start_if_allowed(ChildCommand.WORK, ())
         if self.settings.dashboard_arguments is not None:
             self._start_if_allowed(ChildCommand.DASHBOARD, self.settings.dashboard_arguments)
@@ -339,7 +352,7 @@ class Supervisor:
     def _start_collect(self, scheduled_moment: datetime | None, arguments: tuple[str, ...]) -> None:
         self._collect_started_at = self.hooks.now()
         self._collect_started_for_moment = scheduled_moment
-        self._start_child(self._children[ChildCommand.COLLECT], arguments)
+        self._start_child(self._children[ChildCommand.COLLECT], arguments, COLLECT_TIME_LIMIT)
 
     def _decide_due_runs(self) -> DueRuns | None:
         try:
@@ -383,7 +396,7 @@ class Supervisor:
 
     # ---- children --------------------------------------------------------------------------------------------------
 
-    def _start_child(self, state: _ChildState, arguments: tuple[str, ...]) -> None:
+    def _start_child(self, state: _ChildState, arguments: tuple[str, ...], time_limit: timedelta | None = None) -> None:
         command_line = self.hooks.command_line(state.command, arguments)
         try:
             process = subprocess.Popen(  # noqa: S603  # paperwatch's own Python with fixed arguments, no shell
@@ -410,6 +423,7 @@ class Supervisor:
         output_thread.start()
         state.process, state.output_thread = process, output_thread
         state.started_at, state.stop_requested_at = self.hooks.monotonic(), None
+        state.time_limit, state.is_out_of_time = time_limit, False
         self._process_event(state.command, f"started {state.command} (process {process.pid})")
 
     def _reap_exited_children(self) -> None:
@@ -425,6 +439,13 @@ class Supervisor:
         was_asked_to_stop = state.stop_requested_at is not None
         self._forget_process(state)
         exit_description = _describe_exit(exit_status)
+        if state.is_out_of_time and not self._stop_requests:
+            # However it exited, what it had to do may not be done: a second run that finds it done costs little.
+            if state.command == ChildCommand.COLLECT:
+                self._record_collect_failure(state, "was stopped at its time limit")
+            else:
+                self._record_failure(state, "was stopped at its time limit")
+            return
         if was_asked_to_stop:
             self.hooks.emit(f"{state.command} stopped ({exit_description})")
             return
@@ -499,6 +520,17 @@ class Supervisor:
         except ProcessLookupError:
             pass
 
+    def _stop_when_out_of_time(self, state: _ChildState) -> None:
+        if state.process is None or state.time_limit is None or state.stop_requested_at is not None:
+            return
+        if self.hooks.monotonic() - state.started_at >= state.time_limit.total_seconds():
+            limit_minutes = state.time_limit.total_seconds() / 60
+            self._process_event(
+                state.command, f"{state.command} runs longer than {limit_minutes:g} minutes; stopping it", failure=True
+            )
+            state.is_out_of_time = True
+            self._request_child_stop(state)
+
     def _kill_after_grace(self, state: _ChildState) -> None:
         if (
             state.process is not None
@@ -533,10 +565,13 @@ class Supervisor:
                     state.process.wait()
                     self._forget_process(state)
 
-    def _run_to_completion(self, command: ChildCommand, arguments: tuple[str, ...]) -> int:
-        """`run --once`: start one child and wait for it; a stop request stops it as in the normal mode."""
+    def _run_to_completion(
+        self, command: ChildCommand, arguments: tuple[str, ...], time_limit: timedelta | None = None
+    ) -> int:
+        """`run --once`: start one child and wait for it; a stop request or its time limit stops it as in the normal
+        mode. Returns its exit status, which is never 0 for a child that was stopped."""
         state = self._children[command]
-        self._start_child(state, arguments)
+        self._start_child(state, arguments, time_limit)
         if state.process is None:
             return 1
         while state.process is not None:
@@ -544,10 +579,12 @@ class Supervisor:
             if exit_status is not None:
                 self._forget_process(state)
                 self._process_event(command, f"{command} {_describe_exit(exit_status)}", failure=exit_status != 0)
-                return exit_status
+                return exit_status or int(state.is_out_of_time)
             if self._stop_requests:
                 self._stop_all_children()
                 return 130
+            self._stop_when_out_of_time(state)
+            self._kill_after_grace(state)
             time.sleep(min(self.timing.tick_seconds, 0.1))
         return 1  # pragma: no cover
 
