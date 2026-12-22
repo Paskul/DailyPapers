@@ -200,7 +200,7 @@ An installation made from an earlier development version needs the steps in
   `setup.sh` to finish them first with `sudo systemctl start paperwatch-pilot-finish.service`.
 - The hardened deployment's checklist moved to [docs/HARDENED_CHECKLIST.md](docs/HARDENED_CHECKLIST.md).
 - A `Dockerfile` and `compose.yaml` for the local mode, and a macOS test job in CI. The Deployment workflow starts the
-  Docker setup and installs the hardened deployment on a fresh Ubuntu machine, for every pull request and every week.
+  Docker setup and installs the hardened deployment on a fresh Ubuntu machine, every week and when their files change.
 - The hardened deployment installs under a strict umask, does not fail its access check when no PDF extractor is set
   up, leaves a running worker alone when `./setup.sh` runs twice before you log in again, and stops before it changes
   anything when `sudo`, `systemctl` or `nft` is missing.
