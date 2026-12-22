@@ -38,7 +38,11 @@ jobs:
           path: ~/.cache/pre-commit
           key: pre-commit-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml') }}
       - name: Run every pre-commit check on every file
-        run: uv run --locked pre-commit run --all-files --show-diff-on-failure
+        run: uv run --locked pre-commit run --all-files --show-diff-on-failure 2>&1 | tee "$RUNNER_TEMP/checks.log"
+        shell: bash  # with pipefail
+      - name: Show what failed without a sign-in
+        if: failure()
+        run: python3 .github/scripts/annotate_log_end.py "$RUNNER_TEMP/checks.log" "pre-commit"
 
   tests:
     name: Tests (Python ${{ matrix.python-version }})

@@ -310,6 +310,9 @@ jobs:
       - name: Show the services' logs and the firewall rules
         if: failure()
         run: |
+          if [[ -f "$RUNNER_TEMP/setup.log" ]]; then
+            python3 .github/scripts/annotate_log_end.py "$RUNNER_TEMP/setup.log" "setup.sh"
+          fi
           systemctl list-units --all --no-pager 'paperwatch-*' || true
           sudo journalctl --no-pager --lines 200 --unit 'paperwatch-*' || true
           journalctl --user --no-pager --lines 100 --unit paperwatch-monitor.service || true
