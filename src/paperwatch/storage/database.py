@@ -21,10 +21,11 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
+from paperwatch.core.clock import utc_now
 from paperwatch.core.errors import DatabaseError, UnrecognizedDatabaseFile
 from paperwatch.core.plurals import count_noun
 from paperwatch.storage.database_failures import database_failure
-from paperwatch.storage.database_snapshot import open_database_read_only
+from paperwatch.storage.database_snapshot import back_up_before_migration, open_database_read_only
 from paperwatch.storage.schema import APPLICATION_ID, SCHEMA_STATEMENTS, SCHEMA_VERSION
 from paperwatch.storage.schema.migrations import apply_schema_migrations
 from paperwatch.storage.schema.structure import (
@@ -68,10 +69,12 @@ def unrecognized_database_error(database_path: Path, inspection: DatabaseFileIns
 
 @dataclass(frozen=True)
 class DatabaseInitialization:
-    """What `initialize_database` did: `version_before` is 0 when it created the schema."""
+    """What `initialize_database` did: `version_before` is 0 when it created the schema. `backup_path` is the copy it
+    made before a migration."""
 
     version_before: int
     version_after: int
+    backup_path: Path | None = None
 
     @property
     def created_schema(self) -> bool:
@@ -192,7 +195,8 @@ def _create_schema(connection: sqlite3.Connection) -> bool:
 
 
 def initialize_database(database_path: Path) -> DatabaseInitialization:
-    """Create the schema in an empty file, or migrate an older paperwatch database to the current version.
+    """Create the schema in an empty file, or migrate an older paperwatch database to the current version after a copy
+    of it was written (`storage.database_snapshot.back_up_before_migration`).
 
     Refuses, without modifying the file, a database from a newer paperwatch, any file that holds tables but is not a
     paperwatch database (`UnrecognizedDatabaseFile`), and a database whose structure is not that of its version."""
@@ -205,18 +209,30 @@ def initialize_database(database_path: Path) -> DatabaseInitialization:
         _refuse_other_structure(database_path, inspection.schema_version)
     if inspection.state is DatabaseFileState.CURRENT:
         return DatabaseInitialization(inspection.schema_version, inspection.schema_version)
+    if inspection.state is DatabaseFileState.OLDER:
+        return _back_up_and_migrate(database_path, inspection.schema_version)
     connection = connect_database(database_path)
     try:
-        if inspection.state is DatabaseFileState.EMPTY:
-            if _create_schema(connection):
-                return DatabaseInitialization(0, SCHEMA_VERSION)
-            connection.close()
-            return initialize_database(database_path)  # another process initialized it meanwhile
-        return DatabaseInitialization(
-            inspection.schema_version, apply_schema_migrations(connection, inspection.schema_version)
-        )
+        if _create_schema(connection):
+            return DatabaseInitialization(0, SCHEMA_VERSION)
     finally:
         connection.close()
+    return initialize_database(database_path)  # another process initialized it meanwhile
+
+
+def _back_up_and_migrate(database_path: Path, schema_version: int) -> DatabaseInitialization:
+    backup_path = back_up_before_migration(database_path, schema_version, moment=utc_now())
+    connection = connect_database(database_path)
+    try:
+        version_after = apply_schema_migrations(connection, schema_version)
+    except DatabaseError as failure:
+        failure.operator_hint = (
+            f"the failed migration changed nothing, and a copy of the database from before is {backup_path}"
+        )
+        raise
+    finally:
+        connection.close()
+    return DatabaseInitialization(schema_version, version_after, backup_path)
 
 
 def open_initialized_database(database_path: Path) -> sqlite3.Connection:

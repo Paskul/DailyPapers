@@ -136,7 +136,8 @@ and `dashboard_defaults` (the dashboard's default port and the addresses it may 
   `schema/migrations.py`; `schema/version_1.sql` keeps the first version, and `schema/structure.py` compares two
   databases by their structure. A file from a newer paperwatch, a database of an earlier layout and a file that is not
   a paperwatch database are refused without being modified. `paperwatch init` also refuses a database whose tables,
-  columns, keys or indexes are not those of the version it names.
+  columns, keys or indexes are not those of the version it names. Before a migration it writes a copy of the database
+  to `backups/` beside it (`database_snapshot`), and it does not migrate when that fails.
 - One store module per area: `catalog` (paper identity), `jobs` (the job life cycle), `reviews`, `topic_store`,
   `screening_scores`, `ranking_store`, `promotions`, `promotion_exclusions` (the one place that says which papers are
   kept out of ranking, and why), `candidate_retention` (the one place that says what may be deleted),

@@ -556,7 +556,7 @@ else the current directory) and `-v` for progress details.
 
 | Command | What it does |
 | --- | --- |
-| `init` | Create the home: `config.toml`, `topics.toml`, directories and the database. Never overwrites a file. |
+| `init` | Create the home: `config.toml`, `topics.toml`, directories and the database. Never overwrites a file. After an update, bring the database to the new version; a copy from before goes to `state/backups/`. |
 | `doctor [--live]` | Check the settings, database, screening model, extractor, dashboard and every model (PASS / WARN / FAIL with a hint). `--live` also sends a billed test request to hosted models. |
 | `demo` | Run the whole pipeline on invented papers, offline, then serve the dashboard (`--keep`, `--no-dashboard`, `--home DIR`). |
 | `run [--once] [--dashboard]` | Keep the daily schedule running (collect, work, report, the dashboard), or `--once`: one collect, the readings that are due, today's report. |

@@ -1,20 +1,28 @@
-"""A consistent copy of the whole database, and a description of a database file to compare copies by.
+"""A consistent copy of the whole database, the copy `paperwatch init` keeps from before a migration, and a description
+of a database file to compare copies by.
 
-Both work on database files through their own connections: the copy uses SQLite's online backup API, so other
-processes may keep writing while it runs.
+All work on database files through their own connections: the copy uses SQLite's online backup API, so other processes
+may keep writing while it runs.
 """
 
 from __future__ import annotations
 
+import shutil
 import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from paperwatch.core.errors import DatabaseError
+from paperwatch.core.private_file_creation import create_private_directory, create_private_empty_file
 from paperwatch.storage.database_failures import database_failure
 from paperwatch.storage.schema import APPLICATION_ID
+
+MIGRATION_BACKUP_DIRECTORY_NAME = "backups"  # beside the database
+MIGRATION_BACKUPS_KEPT = 3
+BYTES_PER_MEGABYTE = 1_000_000
 
 # Tables whose row counts describe a database: what the user would miss if it were lost.
 COUNTED_TABLES = (
@@ -70,6 +78,42 @@ def copy_database_snapshot(source_path: Path, snapshot_path: Path) -> None:
         raise database_failure(source_path, "copy", sqlite_error) from sqlite_error
     if application_id != APPLICATION_ID or schema_version < 1:
         raise DatabaseError(f"the copy of {source_path} is not a paperwatch database: it has no paperwatch schema")
+
+
+def back_up_before_migration(database_path: Path, schema_version: int, *, moment: datetime) -> Path:
+    """Copy the database into `backups/` beside it, readable by its owner only, and return the path of the copy.
+    Afterwards the oldest copies go, so that MIGRATION_BACKUPS_KEPT remain.
+
+    Raises `DatabaseError` when the disk has too little room for the copy and the migration (which may write each table
+    once more), or when the copy fails. Then no copy is left behind and the older ones stay."""
+    backup_dir = database_path.parent / MIGRATION_BACKUP_DIRECTORY_NAME
+    backup_path = backup_dir / f"{database_path.stem}-{moment:%Y%m%dT%H%M%SZ}-v{schema_version}.sqlite3"
+    partial_path = backup_path.with_suffix(".partial")
+    try:
+        create_private_directory(backup_dir)
+        write_ahead_log_path = database_path.with_name(f"{database_path.name}-wal")
+        database_bytes = sum(path.stat().st_size for path in (database_path, write_ahead_log_path) if path.exists())
+        free_bytes = shutil.disk_usage(backup_dir).free
+        if free_bytes < 2 * database_bytes:
+            raise DatabaseError(
+                f"the copy and the migration need {2 * database_bytes / BYTES_PER_MEGABYTE:,.0f} MB, and the disk has "
+                f"{free_bytes / BYTES_PER_MEGABYTE:,.0f} MB free",
+                operator_hint="free some space on the disk, then run `paperwatch init` again",
+            )
+        create_private_empty_file(partial_path)
+        copy_database_snapshot(database_path, partial_path)
+        partial_path.rename(backup_path)
+        for old_backup_path in sorted(backup_dir.glob(f"{database_path.stem}-*-v*.sqlite3"))[:-MIGRATION_BACKUPS_KEPT]:
+            old_backup_path.unlink()
+        for leftover_path in backup_dir.glob(f"{database_path.stem}-*-v*.partial"):  # of a copy that was killed
+            leftover_path.unlink()
+    except (DatabaseError, OSError) as failure:
+        partial_path.unlink(missing_ok=True)
+        raise DatabaseError(
+            f"database {database_path} was not migrated, because the backup before it failed: {failure}",
+            operator_hint=failure.operator_hint if isinstance(failure, DatabaseError) else None,
+        ) from failure
+    return backup_path
 
 
 def describe_database(database_path: Path) -> DatabaseDescription:

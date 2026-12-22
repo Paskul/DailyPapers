@@ -189,8 +189,10 @@ def test_a_migration_runs_in_one_transaction_with_its_version_bump(tmp_path, mon
         monkeypatch.setattr(module, "SCHEMA_VERSION", SCHEMA_VERSION + 2, raising=False)
     monkeypatch.setattr(migrations_module, "SCHEMA_MIGRATIONS", (*SCHEMA_MIGRATIONS, adds_a_table, fails_halfway))
 
-    with pytest.raises(DatabaseError, match="fails halfway"):
+    with pytest.raises(DatabaseError, match="fails halfway") as failure:
         initialize_database(database_path)
+    (backup_path,) = (tmp_path / "backups").iterdir()
+    assert str(backup_path) in (failure.value.operator_hint or "")
     connection = sqlite3.connect(database_path)
     table_names = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert "added_later" in table_names and "half_done" not in table_names

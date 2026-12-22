@@ -1,23 +1,29 @@
 """Migrations between schema versions: a migrated database is structured like a new one and keeps its rows. A migration
 may rebuild a table that other rows refer to, never leaves a row that refers to nothing, and leaves the database as it
-was when it fails."""
+was when it fails. `paperwatch init` first checks that the database is what its version says, and copies it."""
 
 from __future__ import annotations
 
+import shutil
 import sqlite3
 from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from conftest import open_test_database
 
 from paperwatch.core.errors import DatabaseError
+from paperwatch.interfaces.cli.commands.init_command import run_init_command
+from paperwatch.storage import database_snapshot
 from paperwatch.storage.database import (
     MAXIMUM_DIFFERENCES_SHOWN,
     connect_database,
     initialize_database,
+    inspect_database_file,
     read_schema_version,
 )
+from paperwatch.storage.database_failures import database_failure
 from paperwatch.storage.schema import APPLICATION_ID, SCHEMA_VERSION, jobs
 from paperwatch.storage.schema import migrations as migrations_module
 from paperwatch.storage.schema.migrations import SCHEMA_MIGRATIONS, SchemaMigration, apply_schema_migrations
@@ -201,6 +207,64 @@ def test_a_refusal_of_another_structure_lists_the_first_differences_only(tmp_pat
         initialize_database(database_path)
     assert len(refusal.value.detail_lines) == MAXIMUM_DIFFERENCES_SHOWN + 1
     assert refusal.value.detail_lines[-1].endswith(" more")
+
+
+def test_init_copies_the_database_before_it_migrates_it_and_says_where(tmp_path, capsys):
+    database_path = tmp_path / "home" / "state" / "paperwatch.sqlite3"
+    database_path.parent.mkdir(parents=True)
+    create_version_1_database(database_path)
+    rows_before = rows_of_version_1(database_path)
+
+    run_init_command(tmp_path / "home")
+
+    (backup_path,) = (database_path.parent / "backups").iterdir()
+    assert f"backup   {backup_path} (the database as it was" in capsys.readouterr().out
+    assert inspect_database_file(backup_path).schema_version == 1 and rows_of_version_1(backup_path) == rows_before
+    assert inspect_database_file(database_path).schema_version == SCHEMA_VERSION
+    assert backup_path.stat().st_mode & 0o777 == 0o600 and backup_path.parent.stat().st_mode & 0o777 == 0o700
+    run_init_command(tmp_path / "home")
+    assert list(backup_path.parent.iterdir()) == [backup_path]  # nothing to migrate, so no other copy
+
+
+def test_only_the_newest_copies_are_kept(tmp_path):
+    database_path = tmp_path / "paperwatch.sqlite3"
+    create_version_1_database(database_path)
+    backup_dir = tmp_path / "backups"
+    backup_dir.mkdir()
+    older_names = [f"paperwatch-2026010{day}T080000Z-v1.sqlite3" for day in (1, 2, 3)]
+    for name in (*older_names, "paperwatch-20260104T080000Z-v1.partial", "my own notes.txt"):
+        (backup_dir / name).touch()
+
+    backup_path = initialize_database(database_path).backup_path
+
+    assert backup_path is not None
+    assert {path.name for path in backup_dir.iterdir()} == {*older_names[1:], backup_path.name, "my own notes.txt"}
+
+
+def test_a_database_is_not_migrated_without_room_for_its_copy(tmp_path, monkeypatch):
+    database_path = tmp_path / "paperwatch.sqlite3"
+    create_version_1_database(database_path)
+    monkeypatch.setattr(shutil, "disk_usage", lambda path: SimpleNamespace(free=database_path.stat().st_size))
+
+    with pytest.raises(DatabaseError, match=r"was not migrated.*the disk has \d+ MB free") as refusal:
+        initialize_database(database_path)
+
+    assert "free some space" in (refusal.value.operator_hint or "")
+    assert inspect_database_file(database_path).schema_version == 1 and not list((tmp_path / "backups").iterdir())
+
+
+def test_a_database_is_not_migrated_when_its_copy_fails(tmp_path, monkeypatch):
+    database_path = tmp_path / "paperwatch.sqlite3"
+    create_version_1_database(database_path)
+
+    def write_half_a_copy(source_path: Path, snapshot_path: Path) -> None:
+        snapshot_path.write_bytes(source_path.read_bytes()[:4096])
+        raise database_failure(source_path, "copy", sqlite3.OperationalError("disk I/O error"))
+
+    monkeypatch.setattr(database_snapshot, "copy_database_snapshot", write_half_a_copy)
+    with pytest.raises(DatabaseError, match=r"was not migrated, because the backup before it failed: .*disk I/O error"):
+        initialize_database(database_path)
+    assert inspect_database_file(database_path).schema_version == 1 and not list((tmp_path / "backups").iterdir())
 
 
 NOTES_SCHEMA = """
