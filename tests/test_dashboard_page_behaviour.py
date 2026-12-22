@@ -29,6 +29,29 @@ def run_module(tmp_path: Path, code: str) -> object:
     return json.loads(finished.stdout)
 
 
+def test_a_refresh_reads_every_loaded_paper_again_when_new_ones_arrived(tmp_path):
+    answer = run_module(
+        tmp_path,
+        """
+import { reloadPages } from "./js/views/papers.js";
+// the catalog, newest first: 7 papers arrived since the reader had loaded 450
+const catalog = Array.from({ length: 1000 }, (_, index) => 1000 - index);
+const requests = [];
+async function loadPage(cursor, limit) {
+  requests.push(limit);
+  const start = cursor === null ? 0 : catalog.indexOf(cursor) + 1;
+  const items = catalog.slice(start, start + limit);
+  return { items, next_cursor: items[items.length - 1] };
+}
+reloadPages(loadPage, () => 450).then(({ items, next_cursor }) => {
+  const contiguous = items.every((value, index) => value === 1000 - index);
+  report({ count: items.length, contiguous, requests, next_cursor });
+});
+""",
+    )
+    assert answer == {"count": 450, "contiguous": True, "requests": [200, 200, 50], "next_cursor": 551}
+
+
 def test_the_paper_page_shows_the_rating_that_counted(tmp_path):
     answer = run_module(
         tmp_path,
