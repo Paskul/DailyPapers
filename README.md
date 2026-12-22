@@ -223,7 +223,8 @@ deployment: see [Setup script](#setup-script-and-the-hardened-linux-deployment).
    reach the threshold.
 5. **Report** (`paperwatch report`) freezes the reviews finished before the daily cutoff (07:00 by default), has the
    model write an overview whose every claim is checked against the cited passages, and publishes
-   `output/daily/<date>.md`. A published report never changes. After the ranked papers, the report lists under "Also
+   `output/daily/<date>.md`. A published report never changes. Each ranked paper comes with its main result and one
+   limitation from the reading, each cited to its passages. After the ranked papers, the report lists under "Also
    read" every other paper read since the previous report: its reading priority, a link to its reading note, its
    topic and its paper id, and why it was not ranked when the reason is not simply a score below
    `report.minimum_reading_priority` (at most 30 lines; a last line counts the rest). If one deserved better,

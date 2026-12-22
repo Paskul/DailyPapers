@@ -40,6 +40,9 @@ class ReportItemRecord:
     revision_changes_json: str
     one_sentence_summary: str | None
     coverage: str  # full_text | partial_text | abstract_only
+    review_json: str  # the reported reading (untrusted model text)
+    arxiv_id: str | None
+    doi: str | None
 
 
 REPORT_SUMMARY_SELECT = """SELECT report.report_date, report.status, report.published_early,
@@ -103,9 +106,16 @@ def load_report_items(connection: sqlite3.Connection, report_date: str) -> list[
             revision_changes_json=row["revision_changes_json"],
             one_sentence_summary=row["one_sentence_summary"],
             coverage=row["coverage"],
+            review_json=row["review_json"],
+            arxiv_id=row["arxiv_id"],
+            doi=row["doi"],
         )
         for row in connection.execute(
-            """SELECT item.*, paper.title, topic.topic_key, review.coverage,
+            """SELECT item.*, paper.title, topic.topic_key, review.coverage, review.review_json,
+                      (SELECT alias.provider_paper_id FROM paper_aliases AS alias
+                        WHERE alias.paper_id = paper.paper_id AND alias.provider = 'arxiv' LIMIT 1) AS arxiv_id,
+                      (SELECT alias.provider_paper_id FROM paper_aliases AS alias
+                        WHERE alias.paper_id = paper.paper_id AND alias.provider = 'doi' LIMIT 1) AS doi,
                       json_extract(review.review_json, '$.one_sentence_summary') AS one_sentence_summary
                FROM report_items AS item
                JOIN papers AS paper ON paper.paper_id = item.paper_id

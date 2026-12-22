@@ -32,9 +32,22 @@ const SORTS = [
 ];
 const FILTER_NAMES = ["q", "topic", "status", "triage", "route", "from", "until", "sort"];
 const PAGE_SIZE = 50;
+const MAXIMUM_PAGE_SIZE = 200; // the server's largest page
 
 export function statusWord(status) {
   return STATUS_WORDS[status] || words(status);
+}
+
+// The first `wanted()` rows again (at least one page), read page after page so that no row is skipped or repeated
+// when papers arrived in between. `wanted` is asked again after each page: the list may have grown meanwhile.
+export async function reloadPages(loadPage, wanted) {
+  let answer = await loadPage(null, Math.min(MAXIMUM_PAGE_SIZE, Math.max(PAGE_SIZE, wanted())));
+  let items = answer.items;
+  while (answer.next_cursor && items.length < wanted()) {
+    answer = await loadPage(answer.next_cursor, Math.min(MAXIMUM_PAGE_SIZE, wanted() - items.length));
+    items = items.concat(answer.items);
+  }
+  return { ...answer, items };
 }
 
 export function createPapersView(route) {
@@ -138,8 +151,8 @@ export function createPapersView(route) {
     updateSortChoices();
   }
 
-  async function loadPage(cursor, limit) {
-    const parameters = { ...filters, limit, cursor };
+  async function loadPage(cursor, limit, chosen) {
+    const parameters = { ...(chosen || filters), limit, cursor };
     return getJson(`papers${query(parameters)}`);
   }
 
@@ -150,7 +163,12 @@ export function createPapersView(route) {
       loaded.topicKeys = Object.fromEntries(topics.items.map((topic) => [topic.topic_id, topic.topic_key]));
     }
     fillSelect(fields.topic, loaded.topics, "any topic");
-    const answer = await loadPage(null, Math.min(200, Math.max(PAGE_SIZE, loaded.items.length)));
+    const asked = filters;
+    const answer = await reloadPages(
+      (cursor, limit) => loadPage(cursor, limit, asked),
+      () => loaded.items.length,
+    );
+    if (asked !== filters) return; // the filter changed meanwhile: the next refresh asks for the new one
     loaded.items = answer.items;
     loaded.nextCursor = answer.next_cursor;
     fillSelect(fields.route, answer.routes || [], "any route", (route) => routeLabel(route, loaded.topicKeys));
@@ -159,7 +177,9 @@ export function createPapersView(route) {
   }
 
   async function loadMore() {
-    const answer = await loadPage(loaded.nextCursor, PAGE_SIZE);
+    const cursor = loaded.nextCursor;
+    const answer = await loadPage(cursor, PAGE_SIZE);
+    if (cursor !== loaded.nextCursor) return; // the list was reloaded or filtered meanwhile: these rows do not fit
     loaded.items = loaded.items.concat(answer.items);
     loaded.nextCursor = answer.next_cursor;
     render();

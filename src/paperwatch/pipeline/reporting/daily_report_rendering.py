@@ -6,7 +6,8 @@
 | What matters today          | the writer's overview, two or three connected findings, and what to read first,      |
 |                             | each with review + passage citations; or the fallback / quiet-day / outage note      |
 | Ranked papers               | title, label (new release / older / reference / update), score and coverage, authors, |
-|                             | date, summary, a specific reason to read it, the cited sections, note and source     |
+|                             | date, summary, the main result and one limitation (from the reading, cited), a       |
+|                             | specific reason to read it, note and source                                          |
 | Relevant by title, not read | per topic, papers noted instead of read (no abstract or open text): title, year,      |
 |                             | type, link, why they ranked (report_title_only_notes.py); only when there are any    |
 | Also read                   | the window's readings not ranked: priority, note link, year, topic, paper id, why     |
@@ -28,6 +29,7 @@ from zoneinfo import ZoneInfo
 
 from paperwatch.core.clock import parse_utc_timestamp
 from paperwatch.core.plurals import choose_by_count, count_noun
+from paperwatch.pipeline.reporting.reading_highlights import limitation, main_result
 from paperwatch.pipeline.reporting.report_also_read import render_also_read
 from paperwatch.pipeline.reporting.report_comparisons import ComparisonSummary
 from paperwatch.pipeline.reporting.report_selection import ENTRY_LABEL_TEXT, EntryLabel, ReportEntry
@@ -61,7 +63,6 @@ COMPARABILITY_TEXT = {
     "incompatible": "incompatible conditions",
 }
 HOURS_BEFORE_A_GAP_IS_DISCLOSED = 36
-FALLBACK_CITED_RESULTS = 2
 
 
 class _ReportContext:
@@ -336,6 +337,7 @@ def _render_ranked_papers(context: _ReportContext, selected_reviews: list[Select
             "",
             f"**Summary.** {escape_untrusted_inline_text(selected_review.review_content.get('one_sentence_summary'))}",
             "",
+            *_render_highlights(context, selected_review),
         ]
         writer_reason = reason_by_review_id.get(review_id)
         if writer_reason is not None:
@@ -344,7 +346,6 @@ def _render_ranked_papers(context: _ReportContext, selected_reviews: list[Select
                 + context.render_citations(writer_reason["evidence"]),
                 "",
             ]
-            cited_passage_ids = [item["passage_id"] for item in writer_reason["evidence"]]
         else:
             rationale = next(
                 (
@@ -361,20 +362,40 @@ def _render_ranked_papers(context: _ReportContext, selected_reviews: list[Select
                 ),
                 "",
             ]
-            cited_passage_ids = [
-                finding["passage_id"]
-                for finding in selected_review.review_content.get("results", [])
-                if isinstance(finding, dict)
-            ][:FALLBACK_CITED_RESULTS]
         if entry.is_update:
             entry_lines += _render_update_lines(context, entry)
-        entry_lines += [
-            f"[Reading note](<{context.note_link(review_id)}>) · Source: "
-            f"{render_source_links(selected_review.paper_aliases)}"
-            + _render_cited_sections(selected_review, cited_passage_ids),
+        source_links = render_source_links(selected_review.paper_aliases)
+        entry_lines += [f"[Reading note](<{context.note_link(review_id)}>) · Source: {source_links}", ""]
+    return entry_lines
+
+
+def _render_highlights(context: _ReportContext, selected_review: SelectedReview) -> list[str]:
+    """The reading's main result and one limitation, each with its citations; a missing one is left out."""
+    review_id = selected_review.review.review_id
+
+    def cite(passage_ids: tuple[str, ...]) -> str:
+        return context.render_citations([{"review_id": review_id, "passage_id": item} for item in passage_ids])
+
+    highlight_lines: list[str] = []
+    result = main_result(selected_review.review_content)
+    if result is not None:
+        text = escape_untrusted_inline_text(result.claim)
+        if result.conditions:
+            conditions = escape_untrusted_inline_text(result.conditions)
+            text += f"{sentence_terminator(result.claim)} Conditions: {conditions}"
+        highlight_lines += [f"**Main result.** {text}{cite(result.passage_ids)}", ""]
+    found = limitation(selected_review.review_content)
+    if found is not None:
+        heading = (
+            "**Limitation** (inferred by the reviewer, not stated by the authors)."
+            if found.inferred_by_reviewer
+            else "**Limitation.**"
+        )
+        highlight_lines += [
+            f"{heading} {escape_untrusted_inline_text(found.statement)}{cite(found.passage_ids)}",
             "",
         ]
-    return entry_lines
+    return highlight_lines
 
 
 def _render_update_lines(context: _ReportContext, entry: ReportEntry) -> list[str]:
@@ -391,15 +412,6 @@ def _render_update_lines(context: _ReportContext, entry: ReportEntry) -> list[st
         ),
         "",
     ]
-
-
-def _render_cited_sections(selected_review: SelectedReview, passage_ids: list[str]) -> str:
-    cited = []
-    for passage_id in dict.fromkeys(passage_ids):
-        passage = selected_review.evidence_passages.get(passage_id)
-        if passage is not None:
-            cited.append(f"{render_code_span(passage_id)} ({escape_untrusted_inline_text(passage.location_label)})")
-    return (" · Cited: " + ", ".join(cited)) if cited else ""
 
 
 # --------------------------------------------------------------------------------------------------------------------

@@ -1123,6 +1123,21 @@ td.actions-cell {
   color: var(--text-secondary);
   font-size: 0.9rem;
 }
+.item-result,
+.item-limitation {
+  margin: 0.15rem 0;
+  font-size: 0.9rem;
+}
+.item-links {
+  margin: 0;
+  font-size: 0.8rem;
+}
+.item-feedback {
+  margin: 0.3rem 0 0;
+}
+.item-feedback p {
+  margin: 0.15rem 0;
+}
 .item-meta {
   margin: 0;
   font-size: 0.8rem;
