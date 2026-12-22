@@ -177,6 +177,12 @@ def test_lone_numbers_that_are_not_section_numbers_make_no_heading():
     assert "Robots 12 Episodes 200" in whole_text(text)
 
 
+def test_the_sum_sign_of_an_equation_is_no_heading():
+    equation = "L =\n\n1 X\nl(xi ) + r\nN i=1"  # (1/N) times a sum, as pdftotext prints it
+    text = f"2 Method\n\n{PARAGRAPH}\n\n{equation}\n\n{PARAGRAPH}"
+    assert {passage.section_title for passage in segment(text)} == {"2 Method"}
+
+
 def test_table_cells_stay_and_only_page_numbers_go():
     table = "Table 1: Episodes\n\nRobots\n\n3\n\nEpisodes\n\n200\n\nRuns\n\n5"
     pages = [f"{PARAGRAPH}\n\n{table}\n\n{PARAGRAPH}\n\n{number}\n\n(4)\n" for number in range(1, 5)]

@@ -155,6 +155,7 @@ NUMBERED_HEADING_PATTERN = re.compile(
     r"(?P<name>[A-Z][^\n]*)$"
 )
 APPENDIX_LETTER_PATTERN = re.compile(r"^[A-H]\.")
+WORD_OF_A_HEADING_PATTERN = re.compile(r"[^\W\d_]{3}")
 # A numbered heading run into its paragraph (not a block of its own) must be this short and comma-free; otherwise
 # it is more likely the first wrapped line of a paragraph that starts with a number.
 MAXIMUM_WORDS_OF_HEADING_INSIDE_BLOCK = 6
@@ -280,6 +281,8 @@ def recognize_heading_line(line: str, *, is_whole_block: bool = True) -> Recogni
     heading_name = numbered_match.group("name")
     if sum(character.isdigit() for character in heading_name) > 3 or "=" in heading_name:
         return None  # "3 Robots in 12 rooms", equations, or table rows
+    if not WORD_OF_A_HEADING_PATTERN.search(heading_name):
+        return None  # "1 X": the sum sign of an equation, which pdftotext prints as an X
     if not is_whole_block and (len(candidate.split()) > MAXIMUM_WORDS_OF_HEADING_INSIDE_BLOCK or "," in heading_name):
         return None
     number_text = numbered_match.group("number").rstrip(".")
