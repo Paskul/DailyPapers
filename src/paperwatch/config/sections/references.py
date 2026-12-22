@@ -25,14 +25,14 @@ class ReferenceSettings:
     follow_references: bool = True
     max_citation_hops: int = 2  # a reference of a reference is hop 2; references of hop-2 papers are not followed
     references_per_paper: int = 3  # readings the research role may choose per parent paper (at most 3)
-    daily_reference_readings: int = 20  # newly admitted reference readings per UTC day, on top of screening's limit
+    daily_reference_readings: int = 20  # newly admitted reference readings per day, on top of screening's limit
     minimum_parent_question_fit: int = 2  # follow a review's references only if it rated question_fit >= this
     reference_fetches_per_run: int = 10  # reviewed papers whose references one `collect` run fetches
     max_references_fetched_per_paper: int = 200  # OpenAlex ids looked up per paper (100 per request)
     bibliography_lookups_per_paper: int = 10  # identifiers from the paper's own bibliography confirmed per paper
     candidates_offered_per_selection: int = 30  # cited works shown to the research role, best screening score first
     reference_reading_hold_minutes: int = 360  # a chosen reference waits this long for `collect` to fetch its text
-    research_branches_per_day: int = 3  # gap searches (unused approved query + year window) per UTC day
+    research_branches_per_day: int = 3  # gap searches (unused approved query + year window) per day
     branches_offered_per_selection: int = 12  # unused branches shown to the research role
 
 

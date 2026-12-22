@@ -604,7 +604,7 @@ reports every problem in one run.
 | `[spend]` | hosted spending per day and month (0 = none) |
 | `[roles.<name>]` | per role: output limit, timeout, reasoning effort, `model`, `batch` |
 | `[worker]` | attempts, retry delay, leases, `concurrency` |
-| `[report]` | `timezone`, `publish_time` (the cutoff), papers per report, the minimum reading priority |
+| `[report]` | `timezone` (also the day that every daily limit counts), `publish_time` (the cutoff), papers per report, the minimum reading priority |
 | `[schedule]` | `collect_times` |
 | `[collector]` | credentials file, user agent, `allow_lookup_by_seed_identifier`, OpenAlex cost limit |
 | `[collection]` | per-run safety limit, retention, work types and languages, the historical search, full-text downloads |

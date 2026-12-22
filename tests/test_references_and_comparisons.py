@@ -289,6 +289,7 @@ def test_a_choice_over_the_daily_limit_waits_and_is_admitted_the_next_day(tmp_pa
             max_attempts_per_job=app.config.worker.max_attempts_per_job,
             active_seed_paper_ids=frozenset(),
             moment=utc_now(),
+            report_timezone=app.config.report_timezone,
         ) == (0, 1, 0)
         assert admit_waiting_reference_selections(
             app.connection,
@@ -296,6 +297,7 @@ def test_a_choice_over_the_daily_limit_waits_and_is_admitted_the_next_day(tmp_pa
             max_attempts_per_job=app.config.worker.max_attempts_per_job,
             active_seed_paper_ids=frozenset(),
             moment=utc_now() + timedelta(days=1),
+            report_timezone=app.config.report_timezone,
         ) == (1, 0, 0)
 
 

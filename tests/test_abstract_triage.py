@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -308,7 +309,7 @@ def test_the_short_list_holds_the_top_the_new_releases_near_it_and_a_daily_explo
 
     ranked = [f"p{rank:03d}" for rank in range(1, 201)]
     settings = TriageSettings()
-    shortlist = mark_topic_shortlist("t", ranked, frozenset({"p050", "p100"}), 10, settings, "2026-12-01")
+    shortlist = mark_topic_shortlist("t", ranked, frozenset({"p050", "p100"}), 10, settings, date(2026, 12, 1))
     by_inclusion = {
         inclusion: [entry.paper_id for entry in shortlist.entries if entry.inclusion == inclusion]
         for inclusion in ShortlistInclusion
@@ -318,8 +319,8 @@ def test_the_short_list_holds_the_top_the_new_releases_near_it_and_a_daily_explo
     exploration = by_inclusion[ShortlistInclusion.EXPLORATION]
     assert len(exploration) == 5 and all(31 <= int(paper_id[1:]) <= 120 for paper_id in exploration)
     assert "p050" not in exploration
-    same_day = mark_topic_shortlist("t", ranked, frozenset({"p050", "p100"}), 10, settings, "2026-12-01")
-    next_day = mark_topic_shortlist("t", ranked, frozenset({"p050", "p100"}), 10, settings, "2026-12-02")
+    same_day = mark_topic_shortlist("t", ranked, frozenset({"p050", "p100"}), 10, settings, date(2026, 12, 1))
+    next_day = mark_topic_shortlist("t", ranked, frozenset({"p050", "p100"}), 10, settings, date(2026, 12, 2))
     assert same_day.entries == shortlist.entries  # a second run that day asks for no new ratings
     assert next_day.entries != shortlist.entries  # another sample the next day
 

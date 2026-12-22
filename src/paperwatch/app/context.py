@@ -172,6 +172,7 @@ def comparison_queue_settings(app_config: AppConfig, topics: tuple[ActiveTopic, 
         embedder_identity=configured_embedder_identity(app_config.screening),
         max_attempts_per_job=app_config.worker.max_attempts_per_job,
         minimum_reading_priority=app_config.report.minimum_reading_priority,
+        report_timezone=app_config.report_timezone,
     )
 
 

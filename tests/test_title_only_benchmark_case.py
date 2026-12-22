@@ -6,6 +6,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from conftest import open_test_database
 
@@ -67,6 +68,7 @@ def promote(connection, admission_filter: AdmissionFilter | None = None):
         embedding_model_dir=Path("/nonexistent-model-dir"),
         max_attempts_per_job=3,
         active_seed_paper_ids=load_active_seed_library_paper_ids(connection, topics),
+        report_timezone=ZoneInfo("UTC"),
         moment=MOMENT,
         build_embedder=HashingTestEmbedder,
         admission_filter=admission_filter or ADMIT_EVERYTHING,
@@ -127,6 +129,7 @@ def test_the_notes_of_a_day_stay_out_of_the_next_days_pool(tmp_path):
         embedding_model_dir=Path("/nonexistent-model-dir"),
         max_attempts_per_job=3,
         active_seed_paper_ids=load_active_seed_library_paper_ids(connection, topics),
+        report_timezone=ZoneInfo("UTC"),
         moment=MOMENT + timedelta(days=1),
         build_embedder=HashingTestEmbedder,
     )

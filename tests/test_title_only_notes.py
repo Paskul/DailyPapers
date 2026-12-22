@@ -102,6 +102,7 @@ def screen(app, moment=RANKING_MOMENT, **options):
         embedding_model_dir=app.config.embedding_model_dir,
         max_attempts_per_job=app.config.worker.max_attempts_per_job,
         active_seed_paper_ids=load_active_seed_library_paper_ids(app.connection, topics),
+        report_timezone=app.config.report_timezone,
         moment=moment,
         **options,
     )
@@ -440,8 +441,8 @@ def test_the_report_collects_the_notes_of_its_window_status_counts_them_and_expl
     connection.execute("UPDATE title_only_notes SET noted_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')")
     connection.commit()
     capsys.readouterr()
-    print_title_only_notes_today(connection)
-    assert "Noted, not read today (UTC): 1 paper" in capsys.readouterr().out
+    print_title_only_notes_today(connection, app.config.report_timezone)
+    assert "Noted, not read today: 1 paper" in capsys.readouterr().out
 
     assert run_explain_command(app, argparse.Namespace(paper_reference=title_only_id, topic_key=None)) == 0
     explained = capsys.readouterr().out

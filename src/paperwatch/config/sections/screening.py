@@ -54,7 +54,7 @@ class ScreeningSettings:
     seed_similarity_weight: float = 0.5
     phrase_match_weight: float = 0.0
     closest_seed_count: int = 3
-    daily_promotion_limit: int = 30  # readings promoted per UTC day, across all topics, near-cutoff picks included
+    daily_promotion_limit: int = 30  # readings promoted per day, across all topics, near-cutoff picks included
     near_cutoff_promotions: int = 3  # of those, the best candidates just below the cutoff (tests what it misses)
     minimum_screening_score: float = 0.0  # pool percentile, 0-1; 0 = rank only (calibrate from hand labels)
     # An absolute floor on the RAW score (the weighted mean of the raw signals, candidate_topic_scores.
@@ -63,7 +63,7 @@ class ScreeningSettings:
     # embedding model and on how each topic is worded, so recalibrate after changing either.
     minimum_unnormalized_score: float = 0.0
     # A candidate without an abstract and without a text to read is never read: when the selection reaches it, it is
-    # noted instead ("relevant by title, not read" in the report), at most this many per topic and UTC day, outside
+    # noted instead ("relevant by title, not read" in the report), at most this many per topic and day, outside
     # the daily promotion limit. 0 = off: such candidates are skipped and stay in the pool.
     title_only_notes_per_topic: int = 5
     # The signals beyond text similarity (paperwatch.pipeline.screening). Each weight 0 leaves the signal out, and

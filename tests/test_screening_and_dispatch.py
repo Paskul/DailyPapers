@@ -261,6 +261,7 @@ def screen(app: AppContext, embedder_factory, moment: datetime = SCREENING_MOMEN
         embedding_model_dir=app.config.embedding_model_dir,
         max_attempts_per_job=app.config.worker.max_attempts_per_job,
         active_seed_paper_ids=load_active_seed_library_paper_ids(app.connection, app.load_active_topics()),
+        report_timezone=app.config.report_timezone,
         moment=moment,
         build_embedder=embedder_factory,
     )
@@ -474,7 +475,7 @@ def test_five_hundred_candidates_get_known_nearest_seeds_and_thirty_fair_promoti
     assert embedder_factory.build_count == 1 and len(embedder.embedded_texts) == embedded_before
     assert "Promotion: 0 papers queued" in repeat_result.report_lines[1]
 
-    # The next UTC day: 30 more from the remaining pool, still without embedding anything.
+    # The next day: 30 more from the remaining pool, still without embedding anything.
     screen(app, embedder_factory, SCREENING_MOMENT + timedelta(days=1))
     assert embedder_factory.build_count == 1
     assert app.connection.execute("SELECT COUNT(*) FROM paper_promotions").fetchone()[0] == 60
@@ -750,7 +751,8 @@ def test_new_text_of_a_promoted_paper_is_queued_without_spending_a_slot(tmp_path
     promoted_id = record_collected_paper(app.connection, arxiv_version("2401.00001v1", "First text.")).paper_id
     waiting_id = record_collected_paper(app.connection, arxiv_version("2401.00002v1", "Other text.")).paper_id
     assert promote_paper_directly_and_queue_review(app.connection, promoted_id, max_attempts=3)
-    assert count_screening_promotions_today(app.connection, datetime.now(UTC))["regular_count"] == 0
+    today = count_screening_promotions_today(app.connection, datetime.now(UTC), app.config.report_timezone)
+    assert today["regular_count"] == 0
 
     page_result = ingest_records_with_checkpoints(
         app.connection,
@@ -794,7 +796,7 @@ def test_missing_embedding_model_fails_screening_visibly_and_keeps_candidates_wa
     assert re.search(
         r"Queue by class \(claimed in this order\): (1 new release|2 older paper) 1, oldest", status_output
     )
-    assert "promoted today (UTC): 1 of 30" in status_output
+    assert "promoted today: 1 of 30" in status_output
 
 
 def test_altered_model_file_is_refused(tmp_path):
@@ -854,6 +856,7 @@ def test_real_onnx_embedder_ranks_a_related_abstract_first(tmp_path):
         embedding_model_dir=app.config.embedding_model_dir,
         max_attempts_per_job=app.config.worker.max_attempts_per_job,
         active_seed_paper_ids=frozenset(),
+        report_timezone=app.config.report_timezone,
         moment=SCREENING_MOMENT,
     )
     ranked = app.connection.execute(

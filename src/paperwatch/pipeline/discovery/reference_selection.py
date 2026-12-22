@@ -9,7 +9,7 @@
 Admission rules for each choice (enforced here, never by the model):
   * hop depth = parent's depth + 1; above references.max_citation_hops it is skipped;
   * already reviewed, already queued or promoted, withdrawn, or an active seed: skipped (ends cycles, no rereads);
-  * at most references.daily_reference_readings admissions per UTC day, counted from the table, so the cap holds
+  * at most references.daily_reference_readings admissions per day, counted from the table, so the cap holds
     across restarts; a choice over the cap waits ('waiting_daily_cap') and is admitted on a later day, most important
     first;
   * an admitted choice records a 'reference' promotion and queues the reading in class 3, ordered by importance then
@@ -23,9 +23,10 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from paperwatch.config import CollectionSettings, ReferenceSettings
-from paperwatch.core.clock import format_utc_timestamp
+from paperwatch.core.clock import day_start_timestamp_at, format_utc_timestamp
 from paperwatch.core.plurals import count_noun
 from paperwatch.core.topic_records import ActiveTopic
 from paperwatch.pipeline.discovery.citation_hops import citation_hop_depth_of_paper, describe_followable_review
@@ -149,6 +150,7 @@ def prepare_reference_selection(
     citation_context_text: ExtractedTextSettings,
     active_seed_paper_ids: frozenset[str],
     moment: datetime,
+    report_timezone: ZoneInfo,
 ) -> PreparedReferenceSelection:
     """The research role's input: the parent review, the topics it addresses, the cited works with their citation
     contexts (read from the parent's extracted text), and the unused historical windows offered as gap searches."""
@@ -170,7 +172,7 @@ def prepare_reference_selection(
         citation_context_text=citation_context_text,
     )
     branches = offer_unused_branches(
-        connection, topics, collection_settings, reference_settings, addressed_topic_ids, moment
+        connection, topics, collection_settings, reference_settings, addressed_topic_ids, moment, report_timezone
     )
     review_content = json.loads(parent_review.review_json)
     role_input = {
@@ -223,6 +225,7 @@ def write_reference_selection_outcome(
     job_id: str,
     active_seed_paper_ids: frozenset[str],
     moment: datetime,
+    report_timezone: ZoneInfo,
 ) -> SelectionWriteSummary:
     """`role_result` is None when there was nothing to choose from (no model call was made)."""
     job_input = prepared.job_input
@@ -264,6 +267,7 @@ def write_reference_selection_outcome(
         max_attempts_per_job=max_attempts_per_job,
         active_seed_paper_ids=active_seed_paper_ids,
         moment=moment,
+        report_timezone=report_timezone,
         only_parent_review_id=job_input.parent_review_id,
     )
     summary.admitted, summary.waiting, summary.skipped = admission_counts
@@ -303,9 +307,10 @@ def only_offered_choices(
     return selections, gaps
 
 
-def count_reference_admissions_today(connection: sqlite3.Connection, moment: datetime) -> int:
-    day_start = format_utc_timestamp(moment.replace(hour=0, minute=0, second=0, microsecond=0))
-    return count_reference_admissions_since(connection, day_start)
+def count_reference_admissions_today(
+    connection: sqlite3.Connection, moment: datetime, report_timezone: ZoneInfo
+) -> int:
+    return count_reference_admissions_since(connection, day_start_timestamp_at(moment, report_timezone))
 
 
 def admit_waiting_reference_selections(
@@ -315,12 +320,13 @@ def admit_waiting_reference_selections(
     max_attempts_per_job: int,
     active_seed_paper_ids: frozenset[str],
     moment: datetime,
+    report_timezone: ZoneInfo,
     only_parent_review_id: str | None = None,
 ) -> tuple[int, int, int]:
     """Admit waiting choices within today's limit, most important first. Call inside a write transaction.
     Returns (admitted, still waiting, skipped) among the rows considered."""
     waiting_selections = list_waiting_reference_selections(connection, only_parent_review_id)
-    admitted_today = count_reference_admissions_today(connection, moment)
+    admitted_today = count_reference_admissions_today(connection, moment, report_timezone)
     admitted = waiting = skipped = 0
     for selection_row in waiting_selections:
         skip_reason = _reason_to_skip(connection, reference_settings, selection_row, active_seed_paper_ids)

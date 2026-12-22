@@ -9,7 +9,7 @@ the next best papers move up and the list works its way down the pool. The list:
   * new_release  new releases below those, down to rank `new_release_window` x the short list's size, at most
                  `new_release_cap_per_run`, best first;
   * exploration  `exploration_per_topic` papers from the ranks just below the top (EXPLORATION_BAND_MULTIPLE - 1 times
-                 its size), chosen by a hash of the topic, the paper and the UTC day: the same papers all day, other
+                 its size), chosen by a hash of the topic, the paper and the day: the same papers all day, other
                  papers the next day. The sample is drawn before the closed papers are left out, so a paper rated low
                  today is not replaced by another one today.
 The ratings of the exploration sample are the labels from below the cutoff that the learned fusion otherwise lacks,
@@ -26,6 +26,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import date
 
 from paperwatch.config import TriageSettings
 from paperwatch.core.abstract_triage import ShortlistInclusion
@@ -64,7 +65,7 @@ def mark_topic_shortlist(
     new_release_paper_ids: frozenset[str],
     daily_slots: int,
     triage_settings: TriageSettings,
-    utc_day: str,
+    day: date,
     progress: TopicTriageProgress = TopicTriageProgress(),
 ) -> TopicShortlist:
     """The short list of one topic. `ranked_paper_ids` are the promotable papers, closed ones included, best fused
@@ -86,7 +87,7 @@ def mark_topic_shortlist(
         for rank, paper_id in ranked[last_top_rank : last_top_rank + (EXPLORATION_BAND_MULTIPLE - 1) * size]
         if paper_id not in taken
     ]
-    sample = sorted(band, key=lambda item: hashlib.sha256(f"{topic_id}|{utc_day}|{item[1]}".encode()).hexdigest())[
+    sample = sorted(band, key=lambda item: hashlib.sha256(f"{topic_id}|{day}|{item[1]}".encode()).hexdigest())[
         : triage_settings.exploration_per_topic
     ]
     exploration = [(rank, paper_id) for rank, paper_id in sorted(sample) if paper_id not in progress.closed_paper_ids]

@@ -219,7 +219,8 @@ short plain-text refusal with the headers above, the connection is closed, and t
 
 - `now`, `next_events`, `estimate` and `budgets` are the same objects as in `/api/snapshot` (see
   `interfaces/dashboard/dashboard_server.py`); `now.worker.state` is one of `working`, `idle`, `paused`, `stopped`,
-  `not_running`.
+  `not_running`. `budgets` counts what was used since midnight in `timezone`, except the paper providers' requests:
+  those count per UTC day, as the providers do, and their `note` says so.
 - The next report (`now.report`'s cutoff, `estimate.cutoff`, the status answer's `next_cutoff` and
   `next_report_date`) is the first report whose cutoff is still ahead **and** whose date has no published report:
   after today's report was published early or by `report --now`, it is tomorrow's. `next_events` (and the

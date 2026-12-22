@@ -192,6 +192,7 @@ def test_a_catalogued_work_of_an_excluded_type_or_language_is_not_ranked_and_exp
         embedding_model_dir=app.config.embedding_model_dir,
         max_attempts_per_job=app.config.worker.max_attempts_per_job,
         active_seed_paper_ids=load_active_seed_library_paper_ids(connection, topics),
+        report_timezone=app.config.report_timezone,
         moment=RANKING_MOMENT,
         admission_filter=AdmissionFilter(frozenset({"dataset"}), frozenset({"en"})),
     )

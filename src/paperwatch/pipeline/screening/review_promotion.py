@@ -16,8 +16,9 @@ How papers reach the reading queue:
     chosen once;
   * `collect` holds the readings it promotes until its source-text stage has run (paperwatch.storage.reading_queue), so the
     worker reads the full text instead of the abstract when the PDF is fetched in the same run.
-The daily limit counts promotions per UTC day (like the candidate budget), and the selection plus its queueing commit
-in one write transaction, so two collectors running at once cannot exceed it. The ranking itself is computed before
+The daily limit counts promotions per day of the report timezone, like every daily limit paperwatch sets itself, so the
+papers announced overnight find the new day's slots. The selection plus its queueing commit in one write transaction,
+so two collectors running at once cannot exceed the limit. The ranking itself is computed before
 that transaction (it only reads, and takes seconds on a large pool); inside it, the promoted papers are read again
 and the pools ranked again only if a concurrent run promoted one of their papers meanwhile. Active seeds and withdrawn works are
 never promoted. Source text is then acquired for the promoted papers by the same `collect` run.
@@ -30,11 +31,12 @@ import sqlite3
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import numpy as np
 
 from paperwatch.config import ScreeningSettings, TriageSettings
-from paperwatch.core.clock import format_utc_timestamp, utc_now
+from paperwatch.core.clock import day_start_timestamp_at, format_utc_timestamp, utc_now
 from paperwatch.core.plurals import choose_by_count, count_noun
 from paperwatch.core.publication_dates import ReleaseClass, classify_release
 from paperwatch.core.ranking_signals import RankingSignal
@@ -131,7 +133,7 @@ class PromotionRunOutcome:
             f"{reason_counts[PromotionReason.TOPIC_SHARE]} by topic share, "
             f"{reason_counts[PromotionReason.SPARE_SLOT]} by spare slot, "
             f"{reason_counts[PromotionReason.NEAR_CUTOFF]} near the cutoff); {promoted_today} of "
-            f"{self.daily_promotion_limit} promoted today (UTC); {self.newly_screened_out} newly screened out"
+            f"{self.daily_promotion_limit} promoted today; {self.newly_screened_out} newly screened out"
             + (
                 f"; {count_noun(self.below_unnormalized_floor, 'candidate')} below the raw-score floor"
                 + (
@@ -164,13 +166,12 @@ class PromotionRunOutcome:
         )
 
 
-def utc_day_start_timestamp(moment: datetime) -> str:
-    return format_utc_timestamp(moment.replace(hour=0, minute=0, second=0, microsecond=0))
-
-
-def count_screening_promotions_today(connection: sqlite3.Connection, moment: datetime) -> dict[str, int]:
-    """Today's (UTC) screening promotions as {"regular_count": ..., "near_cutoff_count": ...}."""
-    counts = count_promotions_since(connection, utc_day_start_timestamp(moment), SCREENING_PROMOTION_REASONS)
+def count_screening_promotions_today(
+    connection: sqlite3.Connection, moment: datetime, report_timezone: ZoneInfo
+) -> dict[str, int]:
+    """Today's screening promotions as {"regular_count": ..., "near_cutoff_count": ...}."""
+    day_start = day_start_timestamp_at(moment, report_timezone)
+    counts = count_promotions_since(connection, day_start, SCREENING_PROMOTION_REASONS)
     return {"regular_count": counts.regular_count, "near_cutoff_count": counts.near_cutoff_count}
 
 
@@ -183,6 +184,7 @@ def promote_screened_candidates(
     max_attempts_per_job: int,
     topic_profiles: tuple[TopicScreeningProfile, ...],
     embedder_identity: str,
+    report_timezone: ZoneInfo,
     topic_priorities: dict[str, float] | None = None,
     moment: datetime | None = None,
     hold_new_readings_until: datetime | None = None,
@@ -193,7 +195,8 @@ def promote_screened_candidates(
     await_ratings: bool = False,
 ) -> PromotionRunOutcome:
     """Rank the pools, store the ranking, choose and queue today's papers: one write transaction (module docstring).
-    `embedder_identity` names the cached vectors diversity compares (nothing is embedded here). Papers that
+    `embedder_identity` names the cached vectors diversity compares (nothing is embedded here). The daily limits count
+    from midnight in `report_timezone`. Papers that
     storage/promotion_exclusions.py lists are kept out of the pools: possible copies of `active_seed_paper_ids`
     or of a paper already read or queued, and works of a type or language `admission_filter` leaves out.
     With `triage_settings` enabled, the model's abstract ratings decide (triage_promotion.py); otherwise, or with
@@ -203,6 +206,7 @@ def promote_screened_candidates(
     `await_ratings` (abstract triage on, a follow-up pass will come): a topic whose new short list waits for ratings
     keeps its slots open for that pass (triage_promotion.py)."""
     moment = moment or utc_now()
+    day_start = day_start_timestamp_at(moment, report_timezone)
     active_triage = triage_settings if triage_settings is not None and triage_settings.enabled else None
     triage_inputs: TriageInputs | None = None
     outcome = PromotionRunOutcome(daily_promotion_limit=screening_settings.daily_promotion_limit)
@@ -272,10 +276,10 @@ def promote_screened_candidates(
             for paper_id, scores_by_topic in sorted(ranking.fused_scores_by_paper().items())
         ]
 
-        today_counts = count_screening_promotions_today(connection, moment)
+        today_counts = count_screening_promotions_today(connection, moment, report_timezone)
         outcome.promoted_today_before_this_run = today_counts["regular_count"] + today_counts["near_cutoff_count"]
-        topic_share_counts = count_topic_share_promotions_by_topic_since(connection, utc_day_start_timestamp(moment))
-        new_release_counts = count_new_release_promotions_by_topic_since(connection, utc_day_start_timestamp(moment))
+        topic_share_counts = count_topic_share_promotions_by_topic_since(connection, day_start)
+        new_release_counts = count_new_release_promotions_by_topic_since(connection, day_start)
         slots = compute_slots_available(
             active_topic_ids=active_topic_ids,
             daily_promotion_limit=screening_settings.daily_promotion_limit,
@@ -301,12 +305,12 @@ def promote_screened_candidates(
         )
         relevance_by_topic_id = {profile.topic_id: profile.relevance_sha256 for profile in topic_profiles}
         notebook = _build_title_only_notebook(
-            connection, ranking, promotion_candidates, screening_settings, readable_text_finder, moment
+            connection, ranking, promotion_candidates, screening_settings, readable_text_finder, day_start
         )
         rated_choice: RatedChoice | None = None
         if active_triage is not None:
             triage_inputs = load_triage_inputs(
-                connection, relevance_by_topic_id, active_triage, moment, utc_day_start_timestamp(moment)
+                connection, relevance_by_topic_id, active_triage, moment, report_timezone
             )
             inputs = triage_inputs
 
@@ -337,7 +341,6 @@ def promote_screened_candidates(
                 inputs=triage_inputs,
                 screening_settings=screening_settings,
                 triage_settings=active_triage,
-                moment=moment,
                 await_ratings=await_ratings,
             )
             decisions = rated_choice.decisions
@@ -447,7 +450,7 @@ def _build_title_only_notebook(
     promotion_candidates: list[PromotionCandidate],
     screening_settings: ScreeningSettings,
     readable_text_finder: ReadableTextFinder,
-    moment: datetime,
+    day_start: str,
 ) -> TitleOnlyNotebook:
     """The candidates without an abstract that have no text to read, and the notes each topic may still make today."""
     candidate_ids = {candidate.paper_id for candidate in promotion_candidates}
@@ -458,7 +461,7 @@ def _build_title_only_notebook(
         notes_left_by_topic_id=notes_left_today(
             ranking.topics,
             screening_settings.title_only_notes_per_topic,
-            count_selection_notes_by_topic_since(connection, utc_day_start_timestamp(moment)),
+            count_selection_notes_by_topic_since(connection, day_start),
         ),
     )
 

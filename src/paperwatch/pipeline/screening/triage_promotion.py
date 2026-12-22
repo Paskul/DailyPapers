@@ -24,11 +24,12 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from paperwatch.config import ScreeningSettings, TriageSettings
 from paperwatch.core.abstract_triage import ShortlistInclusion
-from paperwatch.core.clock import format_utc_timestamp, parse_utc_timestamp
+from paperwatch.core.clock import day_start_timestamp_at, format_utc_timestamp, parse_utc_timestamp
 from paperwatch.core.plurals import count_noun
 from paperwatch.pipeline.screening.abstract_triage import queue_abstract_triage_jobs
 from paperwatch.pipeline.screening.candidate_ranking import CandidateRanking
@@ -54,8 +55,9 @@ class TriageInputs:
     ratings: dict[str, dict[str, int]]  # {paper id: {topic id: current rating}}
     rules: TriageSelectionRules
     # {topic id: papers no longer offered to the model under the topic's present relevance (no rating will come)}
-    given_up_by_topic_id: Mapping[str, GivenUpPapers] = field(default_factory=dict)
-    offered_today_by_topic_id: Mapping[str, frozenset[str]] = field(default_factory=dict)
+    given_up_by_topic_id: Mapping[str, GivenUpPapers]
+    offered_today_by_topic_id: Mapping[str, frozenset[str]]
+    today: date  # in the report timezone: the day of the exploration sample
 
     def progress_of_topic(self, topic_id: str) -> TopicTriageProgress:
         """What the model already answered for the topic, as its short list needs it."""
@@ -78,9 +80,8 @@ def load_triage_inputs(
     relevance_by_topic_id: Mapping[str, str],
     triage_settings: TriageSettings,
     moment: datetime,
-    day_start: str,
+    report_timezone: ZoneInfo,
 ) -> TriageInputs:
-    """`day_start`: when the day of the daily limits began (a stored timestamp)."""
     deadline = moment - timedelta(hours=triage_settings.max_wait_hours)
     fallback = frozenset(
         topic_id
@@ -91,7 +92,10 @@ def load_triage_inputs(
         load_current_ratings(connection, relevance_by_topic_id),
         TriageSelectionRules(triage_settings.minimum_rating, fallback),
         load_given_up_papers(connection, relevance_by_topic_id),
-        load_paper_ids_offered_since(connection, relevance_by_topic_id, day_start),
+        load_paper_ids_offered_since(
+            connection, relevance_by_topic_id, day_start_timestamp_at(moment, report_timezone)
+        ),
+        moment.astimezone(report_timezone).date(),
     )
 
 
@@ -153,7 +157,6 @@ def choose_rated_promotions(
     inputs: TriageInputs,
     screening_settings: ScreeningSettings,
     triage_settings: TriageSettings,
-    moment: datetime,
     await_ratings: bool,
 ) -> RatedChoice:
     """Today's rated promotions. Without `await_ratings`: one selection from the ratings that exist. With it: the
@@ -173,7 +176,6 @@ def choose_rated_promotions(
         inputs=inputs,
         screening_settings=screening_settings,
         triage_settings=triage_settings,
-        utc_day=format_utc_timestamp(moment)[:10],
     )
     awaiting = topics_awaiting_ratings(shortlists, inputs)
     if not awaiting:
@@ -226,7 +228,6 @@ def plan_topic_shortlists(
     inputs: TriageInputs,
     screening_settings: ScreeningSettings,
     triage_settings: TriageSettings,
-    utc_day: str,
 ) -> dict[str, TopicShortlist]:
     """{topic id: its short list} among the papers still promotable after `decisions`. Pure: stores nothing."""
     promoted = {decision.paper_id for decision in decisions}
@@ -259,7 +260,7 @@ def plan_topic_shortlists(
             frozenset(paper_id for paper_id in ranked_paper_ids if by_id[paper_id].is_new_release),
             slots.daily_share_by_topic_id.get(topic_id, 0),
             triage_settings,
-            utc_day,
+            inputs.today,
             inputs.progress_of_topic(topic_id),
         )
     return shortlists
@@ -300,7 +301,6 @@ def mark_shortlists_and_queue_triage(
         inputs=inputs,
         screening_settings=screening_settings,
         triage_settings=triage_settings,
-        utc_day=marked_at[:10],
     )
     topics_to_queue: list[tuple[str, str]] = []
     for topic_id, topic_ranking in ranking.topics.items():

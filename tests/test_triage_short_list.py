@@ -4,6 +4,7 @@ its topic's list and the next best papers are asked about, at most two short lis
 from __future__ import annotations
 
 import json
+from datetime import date
 from pathlib import Path
 
 from test_abstract_triage import collect, promoted, work_until_idle
@@ -34,11 +35,12 @@ from paperwatch.storage.abstract_triage_store import load_triage_state_by_topic
 from paperwatch.storage.database import write_transaction
 
 RANKED = [f"p{rank:03d}" for rank in range(1, 201)]
-DAY = "2026-12-01"
+DAY = date(2026, 12, 1)
+NEXT_DAY = date(2026, 12, 2)
 SIZE = 30  # 3 x 10 daily slots
 
 
-def mark(progress: TopicTriageProgress, new_releases: frozenset[str] = frozenset(), day: str = DAY) -> TopicShortlist:
+def mark(progress: TopicTriageProgress, new_releases: frozenset[str] = frozenset(), day: date = DAY) -> TopicShortlist:
     return mark_topic_shortlist("t", RANKED, new_releases, 10, TriageSettings(), day, progress)
 
 
@@ -64,7 +66,7 @@ def test_a_sampled_paper_that_is_rated_low_is_not_replaced_by_another_one_the_sa
     rated_low = frozenset(sample[:4])
     later = mark(TopicTriageProgress(rated_low, rated_low, rated_low))
     assert listed(later, ShortlistInclusion.EXPLORATION) == sample[4:]
-    tomorrow = mark(TopicTriageProgress(rated_low, rated_low), day="2026-12-02")
+    tomorrow = mark(TopicTriageProgress(rated_low, rated_low), day=NEXT_DAY)
     assert set(listed(tomorrow, ShortlistInclusion.EXPLORATION)) - set(sample)
 
 
@@ -83,7 +85,7 @@ def test_a_topic_sends_the_model_at_most_two_short_lists_of_papers_a_day_and_its
     all_used = frozenset(RANKED[:allowed])
     nothing_left = mark(TopicTriageProgress(all_used - well_rated, all_used, all_used))
     assert {entry.paper_id for entry in nothing_left.entries} == well_rated
-    tomorrow = mark(TopicTriageProgress(all_used - well_rated, all_used), day="2026-12-02")
+    tomorrow = mark(TopicTriageProgress(all_used - well_rated, all_used), day=NEXT_DAY)
     assert listed(tomorrow, ShortlistInclusion.TOP) == [*sorted(well_rated), *RANKED[60:87]]
     assert tomorrow.left_for_tomorrow == 0
 

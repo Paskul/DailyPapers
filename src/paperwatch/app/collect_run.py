@@ -166,6 +166,7 @@ def _run_collect_stages(
         app.config.collection,
         max_attempts_per_job=app.config.worker.max_attempts_per_job,
         build_gateway=build_gateway_once,
+        report_timezone=app.config.report_timezone,
         active_seed_paper_ids=load_active_seed_library_paper_ids(app.connection, topics),
     )
     if fixture_paths:
@@ -214,6 +215,7 @@ def _run_collect_stages(
             max_attempts_per_job=app.config.worker.max_attempts_per_job,
             # Fresh: a topic's example paper found by a public route in this very run is a seed, not a candidate.
             active_seed_paper_ids=load_active_seed_library_paper_ids(app.connection, topics),
+            report_timezone=app.config.report_timezone,
             moment=collection_context.started_at,
             hold_new_readings_until=compute_source_text_hold_until(
                 utc_now(), app.config.collection.source_text_hold_minutes
@@ -337,6 +339,7 @@ def _queue_follow_up_work(
             max_attempts_per_job=app.config.worker.max_attempts_per_job,
             active_seed_paper_ids=collection_context.active_seed_paper_ids,
             moment=utc_now(),
+            report_timezone=app.config.report_timezone,
         )
         comparison_jobs = queue_comparisons_for_recent_reviews(
             app.connection, comparison_queue_settings(app.config, topics), utc_now()

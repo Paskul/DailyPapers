@@ -87,8 +87,9 @@ commit-msg hook checks the format; the release notes are generated from it.
   around a network or model call). Values are always bound parameters. Dynamic SQL may interpolate only constants,
   column names from code, or `?` lists, and says so: `# noqa: S608  # only ? placeholders are interpolated`.
 - **Time:** every stored or compared time is timezone-aware UTC from `paperwatch.core.clock` (`utc_now`,
-  `format_utc_timestamp`). Tests control the clock through it. Report days, collection times and spend periods use
-  `[report] timezone`.
+  `format_utc_timestamp`). Tests control the clock through it. Report days, collection times, spend periods and the
+  day of every daily limit use `[report] timezone` (`day_start_timestamp_at`); only the paper providers' request
+  budgets count UTC days, because the providers do.
 - **Settings:** a new option is a field with its default in its section's module under
   `src/paperwatch/config/sections/`, and gets the same default and an explanation in
   `src/paperwatch/config/templates/config.toml` (`tests/test_docs_settings.py` fails until it does). A function

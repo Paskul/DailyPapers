@@ -82,7 +82,7 @@ def _funnel_lines(app: AppContext) -> list[str]:
     connection, now = app.connection, utc_now()
     screening_settings = app.config.screening
     papers = sum(count for _status, count in count_papers_by_status(connection))
-    promotions = count_screening_promotions_today(connection, now)
+    promotions = count_screening_promotions_today(connection, now, app.config.report_timezone)
     promoted_today = promotions["regular_count"] + promotions["near_cutoff_count"]
     reviews = sum(count for _coverage, count in count_reviews_by_coverage(connection))
     minimum_priority = app.config.report.minimum_reading_priority
@@ -95,8 +95,8 @@ def _funnel_lines(app: AppContext) -> list[str]:
         else "none yet"
     )
     today_line = (
-        f"Today (UTC): {count_noun(outbound, 'request')} to paper providers; {promoted_today} of "
-        f"{screening_settings.daily_promotion_limit} promotions for reading"
+        f"Today: {promoted_today} of {screening_settings.daily_promotion_limit} promotions for reading; "
+        f"{count_noun(outbound, 'request')} to paper providers (UTC day)"
     )
     funnel_line = (
         f"Funnel: {count_noun(papers, 'paper')} known, {count_papers_with_topic_scores(connection)} scored; "

@@ -21,6 +21,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from paperwatch.config import ScreeningSettings, TriageSettings
 from paperwatch.core.errors import ScreeningUnavailable
@@ -103,6 +104,7 @@ def run_screening_and_promotion(
     embedding_model_dir: Path,
     max_attempts_per_job: int,
     active_seed_paper_ids: frozenset[str],
+    report_timezone: ZoneInfo,
     moment: datetime | None = None,
     build_embedder: Callable[[], TextEmbedder] | None = None,
     hold_new_readings_until: datetime | None = None,
@@ -113,7 +115,8 @@ def run_screening_and_promotion(
     await_ratings: bool = False,
 ) -> ScreeningStageResult:
     """Score every candidate for `topics` and promote the best. By default the configured embedder is loaded from
-    `embedding_model_dir`, and only if some candidate needs a (re)score. `hold_new_readings_until` keeps the new
+    `embedding_model_dir`, and only if some candidate needs a (re)score. The daily limits count from midnight in
+    `report_timezone`. `hold_new_readings_until` keeps the new
     readings from being claimed until `collect` has acquired their source text (paperwatch.storage.reading_queue).
     `admission_filter` keeps catalogued works of an excluded type or language out of the pools.
     `readable_text_finder` says which candidates without an abstract have a text to read (title_only_notes.py).
@@ -144,6 +147,7 @@ def run_screening_and_promotion(
         max_attempts_per_job=max_attempts_per_job,
         topic_profiles=scores.topic_profiles,
         embedder_identity=scores.embedder_identity,
+        report_timezone=report_timezone,
         topic_priorities={topic.topic_id: topic.priority for topic in topics},
         moment=moment,
         hold_new_readings_until=hold_new_readings_until,

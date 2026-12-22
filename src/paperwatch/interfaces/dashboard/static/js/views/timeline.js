@@ -109,7 +109,7 @@ export function buildTimelineSkeleton() {
     body.dataset.part = name;
     panel.append(body);
     if (name === "days") {
-      panel.append(el("h2", "spaced", "Today's limits (UTC day)"));
+      panel.append(el("h2", "spaced", "Today's limits"));
       const budgets = el("div", "meters");
       budgets.dataset.part = "budgets";
       panel.append(budgets);

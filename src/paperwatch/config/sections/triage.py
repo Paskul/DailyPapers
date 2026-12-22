@@ -32,7 +32,7 @@ class TriageSettings:
     # A new release is short-listed when its fused rank is within this many short lists from the top.
     new_release_window: float = 3.0
     new_release_cap_per_run: int = 30  # per topic: new releases added beyond the short list in one run
-    # Papers sampled, per topic and UTC day, from the ranks just below the short list (to its fourfold depth).
+    # Papers sampled, per topic and day, from the ranks just below the short list (to its fourfold depth).
     exploration_per_topic: int = 5
     # Short-listed papers that wait unrated for longer than this (the model is down, the job keeps failing) let
     # promotion fall back to the fused order for the slots left open.

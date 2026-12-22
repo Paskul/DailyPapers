@@ -21,9 +21,10 @@ import sys
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from paperwatch.config import CollectionSettings
-from paperwatch.core.clock import format_utc_timestamp
+from paperwatch.core.clock import day_start_timestamp_at
 from paperwatch.core.discovery_routes import RouteKind, classify_discovery_route
 from paperwatch.core.plurals import count_noun
 from paperwatch.storage.candidate_budget_counts import list_origin_routes_of_papers_discovered_since
@@ -35,7 +36,7 @@ SAFETY_LIMIT_SETTING_NAME = "collection.candidate_safety_limit_per_run"
 
 @dataclass
 class CandidateAdmissionBudget:
-    """What one run may still admit, and what was admitted today (UTC) for the operator's summary."""
+    """What one run may still admit, and what was admitted today for the operator's summary."""
 
     run_safety_limit: int
     admitted_this_run: int = 0
@@ -45,10 +46,14 @@ class CandidateAdmissionBudget:
 
     @classmethod
     def load_for_day(
-        cls, connection: sqlite3.Connection, collection_settings: CollectionSettings, moment: datetime
+        cls,
+        connection: sqlite3.Connection,
+        collection_settings: CollectionSettings,
+        moment: datetime,
+        report_timezone: ZoneInfo,
     ) -> CandidateAdmissionBudget:
         """A fresh run limit, with today's admissions counted from the catalog (they survive restarts)."""
-        day_start_timestamp = format_utc_timestamp(moment.replace(hour=0, minute=0, second=0, microsecond=0))
+        day_start_timestamp = day_start_timestamp_at(moment, report_timezone)
         budget = cls(run_safety_limit=collection_settings.candidate_safety_limit_per_run)
         for origin_route in list_origin_routes_of_papers_discovered_since(connection, day_start_timestamp):
             route_kind = classify_discovery_route(origin_route)
@@ -104,7 +109,7 @@ class CandidateAdmissionBudget:
 
     def describe(self) -> str:
         return (
-            f"{count_noun(self.admitted_today, 'new candidate')} admitted today (UTC): "
+            f"{count_noun(self.admitted_today, 'new candidate')} admitted today: "
             f"{self.admitted_today_by_current_releases} current, {self.admitted_today_by_historical_search} "
             f"historical, {self.admitted_today_by_expansion} expansion; safety limit {self.run_safety_limit} per run"
         )

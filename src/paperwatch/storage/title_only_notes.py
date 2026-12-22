@@ -3,7 +3,7 @@
 A model reading needs text, and a title alone is not enough (paperwatch.storage.reading_queue never queues one).
 When promotion's selection reaches a candidate that has no abstract and no text that could be read, the paper is
 NOTED instead (paperwatch.pipeline.screening.title_only_notes): a row here, at most
-`[screening] title_only_notes_per_topic` per topic and UTC day, outside the daily promotion limit. A paper promoted
+`[screening] title_only_notes_per_topic` per topic and day, outside the daily promotion limit. A paper promoted
 for a full text that then did not arrive is noted the same way (reason `text_did_not_arrive`, not capped: it had
 already taken a reading slot).
 

@@ -4,7 +4,7 @@ A model reading needs text. A candidate whose only text is its title, and for wh
 (`ReadableTextFinder`: the fulltext stage's rule, given to promotion by the app), must not take a reading slot. The
 selection (promotion_selection.py, rated_promotion_selection.py) runs with these candidates in place, in its usual
 order; when it reaches one, the candidate is NOTED instead of promoted and the selection goes on to the next
-candidate, so every reading slot still goes to a paper that can be read. Notes are capped per topic and UTC day
+candidate, so every reading slot still goes to a paper that can be read. Notes are capped per topic and day
 (`[screening] title_only_notes_per_topic`; 0 = off, and such a candidate is then skipped and stays in the pool).
 A note does not use `daily_promotion_limit`. The notebook is the selection's record of this, like the redundancy
 tracker it is mutable for the length of one selection.
