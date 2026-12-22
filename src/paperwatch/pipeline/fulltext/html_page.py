@@ -28,9 +28,11 @@ VOID_TAGS = frozenset(
 )
 # What stands in these elements is no text of the page.
 SKIPPED_TAGS = frozenset(
-    ["button", "dialog", "form", "head", "iframe", "nav", "noscript", "object", "script", "style", "svg", "template"]
+    ["button", "dialog", "form", "head", "iframe", "nav", "noscript", "object", "script", "style", "template"]
 )
 FORMULA_TAG = "math"  # read from its `alttext`; the MathML inside is skipped
+PICTURE_TAG = "svg"  # of a drawing only the HTML set into it is kept, as children with the next tag
+SET_INTO_PICTURE_TAG = "foreignobject"
 
 
 class UnusableHtmlPage(SourceInputError):
@@ -82,6 +84,8 @@ class _TreeBuilder(HTMLParser):
         if self._skipped_tag is not None:
             self._skipped_tag_depth += tag == self._skipped_tag
             return
+        if self._is_in_drawing() and tag not in (PICTURE_TAG, SET_INTO_PICTURE_TAG):
+            return
         attributes = {name: value for name, value in attrs if name in KEPT_ATTRIBUTES and value is not None}
         class_list = next((value for name, value in attrs if name == "class" and value), "")
         classes = self._class_sets.setdefault(class_list, frozenset(class_list.split()))
@@ -104,6 +108,8 @@ class _TreeBuilder(HTMLParser):
             if self._skipped_tag_depth == 0:
                 self._skipped_tag = None
             return
+        if self._is_in_drawing() and tag != PICTURE_TAG:
+            return
         while self._open_tags[tag] > 0:  # an end tag also closes what was left open inside its element
             element = self._open_elements.pop()
             self._open_tags[element.tag] -= 1
@@ -112,8 +118,12 @@ class _TreeBuilder(HTMLParser):
                 return
 
     def handle_data(self, data: str) -> None:
-        if self._skipped_tag is None:
+        if self._skipped_tag is None and not self._is_in_drawing():
             self._open_elements[-1].children.append(data)
+
+    def _is_in_drawing(self) -> bool:
+        """Whether the parser stands in a picture, outside the HTML set into it."""
+        return self._open_elements[-1].tag == PICTURE_TAG
 
     def _count_tag(self) -> None:
         self._tags_read += 1

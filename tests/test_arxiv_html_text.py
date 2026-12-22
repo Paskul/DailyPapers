@@ -258,6 +258,18 @@ def test_the_appendix_of_an_ieee_paper_is_recognized_by_its_numbers():
     ]
 
 
+def test_a_framed_box_is_text_and_the_labels_of_a_drawing_are_not():
+    """LaTeXML draws a frame (tcolorbox: a prompt, a key finding) as a picture with the paragraphs inside it."""
+    framed = '<span class="ltx_inline-block ltx_minipage"><span class="ltx_p">Finding 1: monitors help.</span></span>'
+    picture = (
+        '<svg class="ltx_picture"><title>12 drawn</title><g><path d="M 0 0"/><text>34 drawn</text>'
+        '<foreignObject><span class="ltx_text">Encoder label</span></foreignObject>'
+        f"<g><foreignObject>{framed}</foreignObject></g></g></svg>"
+    )
+    text = read_arxiv_html(arxiv_html_page(FIRST_SECTION, paragraph(f"Before.{picture}After.")))
+    assert text.endswith("Before.\n\nFinding 1: monitors help.\n\nAfter.\n")
+
+
 def test_table_rows_keep_their_lines_in_passages():
     text = read_arxiv_html(arxiv_html_paper())
     passages = segment_extracted_text(text, passage_max_characters=1500, passage_min_characters=200)

@@ -30,7 +30,13 @@ import re
 from collections.abc import Iterator
 
 from paperwatch.pipeline.fulltext.formula_text import SUBSCRIPT_MARK, SUPERSCRIPT_MARK, formula_as_text, script_as_text
-from paperwatch.pipeline.fulltext.html_page import FORMULA_TAG, HtmlElement, UnusableHtmlPage, parse_html_page
+from paperwatch.pipeline.fulltext.html_page import (
+    FORMULA_TAG,
+    PICTURE_TAG,
+    HtmlElement,
+    UnusableHtmlPage,
+    parse_html_page,
+)
 
 MINIMUM_BODY_CHARACTERS = 4000  # without the bibliography; the body of a usual paper has 20,000 and more
 MAXIMUM_TEXT_CHARACTERS = 5_000_000
@@ -149,6 +155,8 @@ class _TextWriter:
             return
         if tag == FORMULA_TAG:
             self._write_formula(element.attributes.get("alttext", ""))
+        elif tag == PICTURE_TAG:
+            self._write_framed_paragraphs(element)
         elif tag == "br":
             self._write_words(" ")
         elif "ltx_note" in classes:
@@ -202,6 +210,15 @@ class _TextWriter:
             self._write_heading(1, ABSTRACT_HEADING)
         self.write_children(element)
         end()
+
+    def _write_framed_paragraphs(self, picture: HtmlElement) -> None:
+        """A frame around text (tcolorbox: a prompt, a key finding) is a drawing with paragraphs set into it. Text
+        that is no paragraph is a label of the drawing and left out."""
+        for child in picture.children:
+            if isinstance(child, HtmlElement) and any("ltx_p" in inner.classes for inner in child.descendants()):
+                self._end_block()
+                self.write_children(child)
+                self._end_block()
 
     def _write_title(self, title: HtmlElement) -> None:
         if title.classes & TITLES_WRITTEN_BY_THEIR_SECTION:
