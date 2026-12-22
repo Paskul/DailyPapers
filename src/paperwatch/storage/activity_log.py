@@ -15,7 +15,7 @@ Rules (the log is an aid for the operator, never a dependency of the pipeline):
   * A crashed process leaves rows without `finished_at`. Each row records the process token of its writer
     (paperwatch.storage.process_liveness); the dashboard shows the row as interrupted once that process's lock is
     gone. The process id is kept for the operator's eyes only.
-  * Rows older than RETENTION_DAYS are pruned when a collect run starts.
+  * Rows older than RETENTION_DAYS are pruned when a collect run starts, except the row of the last scheduler run.
 """
 
 from __future__ import annotations
@@ -53,8 +53,12 @@ OUTCOME_WAITING_FOR_BATCH = "waiting_for_batch"  # a model call was recorded for
 COMPONENT_COLLECT = "collect"
 COMPONENT_WORKER = "work"
 COMPONENT_REPORT = "report"
-COMPONENT_SCHEDULER = "scheduler"  # `paperwatch run`: only its reports about failing children
+COMPONENT_SCHEDULER = "scheduler"  # `paperwatch run`: one row while it lives, and its reports about failing children
 COMPONENT_OTHER = "other"  # e.g. the healthcheck call of `doctor`
+
+# The steps of COMPONENT_SCHEDULER that last as long as the scheduler: `paperwatch run`, and `paperwatch run --once`.
+STEP_DAILY_RUN = "run"
+STEP_RUN_ONCE = "run_once"
 
 
 @dataclass(frozen=True)
@@ -183,10 +187,18 @@ class ActivityHandle:
 
 
 def prune_old_activity(connection: sqlite3.Connection) -> int:
-    """Delete finished rows older than RETENTION_DAYS (unfinished ones too, once that old: a crash long ago)."""
+    """Delete rows older than RETENTION_DAYS (unfinished ones too, once that old: a crash long ago). The row of the last
+    scheduler run stays: `paperwatch run` may live for months, and its row tells who keeps the daily schedule
+    (paperwatch.storage.schedule_history)."""
     cutoff_text = format_utc_timestamp(utc_now() - timedelta(days=RETENTION_DAYS))
     try:
-        return connection.execute("DELETE FROM activity_log WHERE started_at < ?", (cutoff_text,)).rowcount
+        return connection.execute(
+            """DELETE FROM activity_log WHERE started_at < ? AND activity_id IS NOT (
+                   SELECT activity_id FROM activity_log
+                   WHERE parent_activity_id IS NULL AND component = ? AND step IN (?, ?)
+                   ORDER BY started_at DESC, rowid DESC LIMIT 1)""",
+            (cutoff_text, COMPONENT_SCHEDULER, STEP_DAILY_RUN, STEP_RUN_ONCE),
+        ).rowcount
     except sqlite3.Error as write_error:
         LOGGER.warning("activity log: could not prune old rows: %s", write_error)
         return 0

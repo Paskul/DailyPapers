@@ -1,4 +1,4 @@
-"""What is scheduled to run, and which paperwatch services are running now, as far as systemd knows.
+"""What the daily timers of this home will run, and which of their services run now, as far as systemd knows.
 
 Two sources, both read-only:
   * The installed timer unit files of the daily schedule give every planned moment. Their OnCalendar= lines repeat
@@ -7,7 +7,8 @@ Two sources, both read-only:
     A timer's stamp file (written by systemd for Persistent= timers) gives the moment it last fired.
   * `systemctl show` (one fixed, read-only query per scope) gives each service's state: a oneshot collect that is
     running is `activating`, the worker is `active`.
-Without systemd (a plain `local` setup run by hand) both are simply empty and the dashboard says nothing is scheduled.
+Both are empty without the timers of this home (`paperwatch run`, a home run by hand, or timers that serve another
+home). Who keeps the schedule then is not decided here: paperwatch.app.scheduler.schedule_keeper.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from paperwatch.app.scheduler.schedule_keeper import daily_unit_dirs, find_timer_unit_dir
 from paperwatch.config.unit_names import (
     DAILY_COLLECT_TIMER,
     DAILY_REPORT_TIMER,
@@ -28,7 +30,6 @@ from paperwatch.config.unit_names import (
     DASHBOARD_SERVICE,
 )
 
-SYSTEM_UNIT_DIR = Path("/etc/systemd/system")
 SYSTEM_TIMER_STAMP_DIR = Path("/var/lib/systemd/timers")
 SYSTEMCTL_PATH = "/usr/bin/systemctl"
 SYSTEMCTL_TIMEOUT_SECONDS = 5.0
@@ -47,17 +48,13 @@ ABSOLUTE_CALENDAR = re.compile(r"^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2}
 DAILY_CALENDAR = re.compile(r"^\*-\*-\* (\d{2}):(\d{2}):(\d{2})(?: (\S+))?$")
 
 # What each timer does, as shown in the plan.
-TIMER_KINDS = {
-    DAILY_COLLECT_TIMER: ("collect", "daily"),
-    DAILY_REPORT_TIMER: ("report", "daily"),
-}
+TIMER_KINDS = {DAILY_COLLECT_TIMER: "collect", DAILY_REPORT_TIMER: "report"}
 
 
 @dataclass(frozen=True)
 class ScheduledMoment:
     at: datetime
     kind: str  # collect | report
-    schedule_source: str  # daily
     timer_name: str
 
 
@@ -84,8 +81,7 @@ class ServiceState:
 
 @dataclass(frozen=True)
 class ScheduleState:
-    schedule_source: str  # daily | none
-    moments: tuple[ScheduledMoment, ...]  # inside the requested window, in time order
+    moments: tuple[ScheduledMoment, ...] = ()  # inside the requested window, in time order
     last_fired: dict[str, datetime] = field(default_factory=dict)  # timer name -> last trigger
     services: dict[str, ServiceState] = field(default_factory=dict)
     systemd_available: bool = False
@@ -101,6 +97,7 @@ class ScheduleState:
 
 def read_schedule_state(
     *,
+    home_dir: Path,
     window_start: datetime,
     window_end: datetime,
     unit_dirs: tuple[Path, ...] | None = None,
@@ -108,17 +105,16 @@ def read_schedule_state(
     query_systemd: bool = True,
 ) -> ScheduleState:
     """Everything the dashboard needs from systemd. `unit_dirs`/`stamp_dirs`/`query_systemd` exist for tests."""
-    unit_dirs = unit_dirs if unit_dirs is not None else (SYSTEM_UNIT_DIR, user_unit_dir())
+    timer_unit_dir = find_timer_unit_dir(home_dir, unit_dirs if unit_dirs is not None else daily_unit_dirs())
+    if timer_unit_dir is None:
+        return ScheduleState()
     stamp_dirs = stamp_dirs if stamp_dirs is not None else (SYSTEM_TIMER_STAMP_DIR, user_timer_stamp_dir())
     moments: list[ScheduledMoment] = []
     last_fired: dict[str, datetime] = {}
-    for timer_name, (kind, schedule_source) in TIMER_KINDS.items():
-        timer_path = next((unit_dir / timer_name for unit_dir in unit_dirs if (unit_dir / timer_name).is_file()), None)
-        if timer_path is None:
-            continue
-        for calendar_value in read_on_calendar_values(timer_path):
+    for timer_name, kind in TIMER_KINDS.items():
+        for calendar_value in read_on_calendar_values(timer_unit_dir / timer_name):
             moments.extend(
-                ScheduledMoment(moment, kind, schedule_source, timer_name)
+                ScheduledMoment(moment, kind, timer_name)
                 for moment in expand_calendar_value(calendar_value, window_start, window_end)
             )
         for stamp_dir in stamp_dirs:
@@ -128,8 +124,6 @@ def read_schedule_state(
                 break
             except OSError:
                 continue
-    sources = {moment.schedule_source for moment in moments} | {TIMER_KINDS[name][1] for name in last_fired}
-    schedule_source = "daily" if "daily" in sources else "none"
     services: dict[str, ServiceState] = {}
     systemd_available = False
     if query_systemd and Path(SYSTEMCTL_PATH).is_file():
@@ -141,16 +135,11 @@ def read_schedule_state(
                 if state.is_installed or unit_name not in services:
                     services[unit_name] = state
     return ScheduleState(
-        schedule_source=schedule_source,
         moments=tuple(sorted(moments, key=lambda m: m.at)),
         last_fired=last_fired,
         services=services,
         systemd_available=systemd_available,
     )
-
-
-def user_unit_dir() -> Path:
-    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "systemd" / "user"
 
 
 def user_timer_stamp_dir() -> Path:

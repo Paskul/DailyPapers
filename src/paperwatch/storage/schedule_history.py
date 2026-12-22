@@ -1,4 +1,4 @@
-"""What the scheduler (`paperwatch run`) needs to know about past runs. Read-only queries."""
+"""What the scheduler (`paperwatch run`) and the operator's alerts need to know about past runs. Read-only queries."""
 
 from __future__ import annotations
 
@@ -8,6 +8,13 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from paperwatch.core.clock import format_utc_timestamp, parse_utc_timestamp
+from paperwatch.storage.activity_log import (
+    COMPONENT_SCHEDULER,
+    COMPONENT_WORKER,
+    OUTCOME_FAILED,
+    STEP_DAILY_RUN,
+    STEP_RUN_ONCE,
+)
 from paperwatch.storage.jobs import CLAIMABLE_JOB_SQL
 from paperwatch.storage.reports import load_published_report_dates
 
@@ -91,3 +98,53 @@ def count_jobs_due_at(connection: sqlite3.Connection, moment: datetime) -> int:
             {"now": format_utc_timestamp(moment)},
         ).fetchone()[0]
     )
+
+
+@dataclass(frozen=True)
+class SchedulerRun:
+    """One `paperwatch run`, or one `paperwatch run --once`."""
+
+    is_once: bool
+    started_at: datetime
+    finished_at: datetime | None  # None while it runs, and after it died without being stopped
+    failure: str | None  # the error that ended it; None when it was stopped, or has not ended
+    process_token: str | None
+
+
+def load_last_scheduler_run(connection: sqlite3.Connection) -> SchedulerRun | None:
+    """The newest one of either kind: it tells whether the home is kept by `paperwatch run` or run by hand."""
+    row = connection.execute(
+        """SELECT step, started_at, finished_at, outcome, note, process_token FROM activity_log
+           WHERE parent_activity_id IS NULL AND component = ? AND step IN (?, ?)
+           ORDER BY started_at DESC, rowid DESC LIMIT 1""",
+        (COMPONENT_SCHEDULER, STEP_DAILY_RUN, STEP_RUN_ONCE),
+    ).fetchone()
+    if row is None:
+        return None
+    return SchedulerRun(
+        is_once=row["step"] == STEP_RUN_ONCE,
+        started_at=parse_utc_timestamp(row["started_at"]),
+        finished_at=parse_utc_timestamp(row["finished_at"]) if row["finished_at"] else None,
+        failure=(row["note"] or "no reason recorded") if row["outcome"] == OUTCOME_FAILED else None,
+        process_token=row["process_token"],
+    )
+
+
+def is_worker_running(connection: sqlite3.Connection, is_writer_alive: Callable[[str | None], bool]) -> bool:
+    """Whether a worker process lives now, as `is_writer_alive` tells from the process token of its open rows."""
+    return any(
+        is_writer_alive(row["process_token"])
+        for row in connection.execute(
+            "SELECT DISTINCT process_token FROM activity_log WHERE finished_at IS NULL AND component = ?",
+            (COMPONENT_WORKER,),
+        )
+    )
+
+
+def load_last_worker_job_finished_at(connection: sqlite3.Connection) -> datetime | None:
+    """When a worker last ended a job, well or not, within the 30 days that the activity log keeps."""
+    row = connection.execute(
+        "SELECT MAX(finished_at) AS finished_at FROM activity_log WHERE component = ? AND step = 'job'",
+        (COMPONENT_WORKER,),
+    ).fetchone()
+    return parse_utc_timestamp(row["finished_at"]) if row["finished_at"] else None

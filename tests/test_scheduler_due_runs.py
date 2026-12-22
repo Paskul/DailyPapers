@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from paperwatch.app.scheduler.due_runs import REPORT_START_DELAY, RunHistory, find_due_runs
+from paperwatch.app.scheduler.due_runs import REPORT_START_DELAY, RunHistory, find_due_runs, find_overdue_runs
 from paperwatch.config import ReportSettings, ScheduleSettings
 
 NEW_YORK_REPORT = ReportSettings(timezone="America/New_York", publish_time="07:00")
@@ -113,3 +113,28 @@ def test_next_decision_is_the_earliest_upcoming_scheduled_moment():
     ran = history(last_collect=utc(2026, 6, 10, 10, 30, 1), published={"2026-06-09"})
     due = find_due_runs(schedule, NEW_YORK_REPORT, utc(2026, 6, 10, 10, 45), ran)
     assert due.next_decision_at == utc(2026, 6, 10, 11, 0) + REPORT_START_DELAY
+
+
+def test_a_run_is_overdue_one_time_limit_after_its_time_and_not_before():
+    schedule = ScheduleSettings(collect_times=("06:30",))  # New York summer: 10:30 UTC; the report is due at 11:00 UTC
+    ran_yesterday = history(last_collect=utc(2026, 6, 9, 10, 30, 2), published={"2026-06-09"})
+
+    def overdue(moment: datetime, runs: RunHistory = ran_yesterday) -> tuple[datetime | None, str | None]:
+        found = find_overdue_runs(schedule, NEW_YORK_REPORT, moment, runs)
+        return found.missed_collect_time, found.missed_report_date
+
+    assert overdue(utc(2026, 6, 10, 10, 29)) == (None, None)  # a day old, and still in time: one collect a day
+    assert overdue(utc(2026, 6, 10, 11, 50)) == (None, None)  # both may still be running
+    assert overdue(utc(2026, 6, 10, 11, 51)) == (None, "2026-06-10")  # the writer's 30 minutes and 20 more are over
+    assert overdue(utc(2026, 6, 10, 12, 30)) == (utc(2026, 6, 10, 10, 30), "2026-06-10")  # two hours are over
+    slow_run = history(last_collect=utc(2026, 6, 10, 10, 30, 1), published={"2026-06-10"})  # it started in time
+    assert overdue(utc(2026, 6, 10, 15, 0), slow_run) == (None, None)
+
+
+def test_a_home_whose_first_collections_all_failed_is_late_only_after_they_had_their_time():
+    schedule = ScheduleSettings(collect_times=("06:30", "18:30"))
+    first_try = RunHistory(utc(2026, 6, 10, 15, 0), None, frozenset())
+    assert find_overdue_runs(schedule, NEW_YORK_REPORT, utc(2026, 6, 10, 16, 59), first_try).missed_collect_time is None
+    late = find_overdue_runs(schedule, NEW_YORK_REPORT, utc(2026, 6, 10, 17, 0), first_try)
+    assert late.missed_collect_time == utc(2026, 6, 10, 10, 30) and late.missed_report_date is None
+    assert find_overdue_runs(schedule, NEW_YORK_REPORT, utc(2026, 6, 20, 17, 0), history()).missed_collect_time is None

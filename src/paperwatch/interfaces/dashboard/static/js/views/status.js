@@ -79,6 +79,7 @@ function renderParts(answer) {
       ],
       ["Next job due", worker.next_due_at ? formatDayTime(worker.next_due_at) : null],
       ["Collector", stateBadge(collector.state)],
+      ["Last collection", collector.last_run ? formatDayTime(collector.last_run.start) : null],
       ["Report", stateBadge(report.state)],
       ["Next report", report.next_report_date ? formatDate(report.next_report_date) : null],
       [

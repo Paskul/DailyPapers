@@ -7,41 +7,27 @@ the timeline shows), so the overview never computes a second version of them.
 from __future__ import annotations
 
 import functools
-import sqlite3
 from collections.abc import Mapping
-from dataclasses import asdict, replace
-from datetime import datetime, timedelta
+from dataclasses import asdict
+from datetime import datetime
 from typing import Any
 
 from paperwatch import __version__
+from paperwatch.app.operator_alerts import OperatorAlert, find_operator_alerts
 from paperwatch.config import AppConfig
 from paperwatch.core.clock import format_utc_timestamp
-from paperwatch.core.plurals import count_noun
 from paperwatch.interfaces.dashboard.api_triage import load_triage_overview
 from paperwatch.interfaces.dashboard.api_values import ApiRequest
 from paperwatch.interfaces.dashboard.batch_work import describe_batch_work
-from paperwatch.models.registry import MODEL_SERVICE_NAME_PREFIX, model_service_name
+from paperwatch.models.registry import model_service_name
 from paperwatch.models.spend_limits import read_hosted_spend, spend_periods_at
-from paperwatch.providers.provider_pauses import (
-    PROVIDER_SERVICE_NAME_PREFIX,
-    parse_provider_service_name,
-    pause_from_health_state,
-    route_display_name,
-)
-from paperwatch.providers.provider_rules import load_provider_access_rules
 from paperwatch.storage.dashboard_overview_queries import (
-    OK_REQUEST_OUTCOMES,
     ServiceStateRecord,
     count_day_funnel,
-    count_jobs_failed_since,
     count_open_jobs,
     count_promotions_by_reason,
-    count_provider_requests_since,
     count_report_items,
     find_latest_report_date,
-    load_jobs_failed_since,
-    load_provider_cost_spent,
-    load_provider_requests_reserved,
     load_report_headline_items,
     load_service_states,
 )
@@ -49,13 +35,9 @@ from paperwatch.storage.dashboard_triage_queries import count_notes_by_topic_key
 from paperwatch.storage.hosted_call_reservations import ReservedSpend
 from paperwatch.storage.process_liveness import is_process_token_alive
 from paperwatch.storage.promotion_exclusions import count_stored_exclusions_by_kind
-from paperwatch.storage.service_health import read_service_health_state
-from paperwatch.storage.unwritable_notes import UnwritableNoteCounts, count_rows_with_unwritable_notes
 
-ALERT_WINDOW = timedelta(hours=24)
 HEADLINE_ITEM_COUNT = 5
 NEXT_EVENT_COUNT = 6
-FAILED_JOB_SAMPLE = 5
 
 
 def build_overview(request: ApiRequest, snapshot: Mapping[str, Any]) -> dict[str, Any]:
@@ -98,7 +80,7 @@ def build_overview(request: ApiRequest, snapshot: Mapping[str, Any]) -> dict[str
         "triage": triage,
         "models": describe_models(app_config, service_states, now),
         "spend": describe_spend(request),
-        "alerts": describe_alerts(request, service_states),
+        "alerts": describe_alerts(request),
         "latest_report": None
         if latest_report_date is None
         else {
@@ -176,164 +158,25 @@ def describe_spend(request: ApiRequest) -> dict[str, Any]:
     }
 
 
-def describe_alerts(request: ApiRequest, service_states: Mapping[str, ServiceStateRecord]) -> list[dict[str, Any]]:
-    """What needs the operator: each alert has a kind, a severity (warning | error), a subject and a message."""
-    connection, app_config, now = request.connection, request.app_config, request.now
-    since = format_utc_timestamp(now - ALERT_WINDOW)
-    triage = load_triage_overview(connection)
-    alerts: list[dict[str, Any]] = []
-    failed_job_count = count_jobs_failed_since(connection, since)
-    if failed_job_count:
-        alerts.append(
-            {
-                "kind": "failed_jobs",
-                "severity": "error",
-                "subject": "jobs",
-                "message": f"{count_noun(failed_job_count, 'job')} failed for good in the last 24 hours",
-                "count": failed_job_count,
-                "latest": [asdict(job) for job in load_jobs_failed_since(connection, since, FAILED_JOB_SAMPLE)],
-            }
-        )
-    for request_count in count_provider_requests_since(connection, since):
-        if request_count.outcome in OK_REQUEST_OUTCOMES:
-            continue
-        alerts.append(
-            {
-                "kind": "provider_errors",
-                "severity": "warning",
-                "subject": request_count.provider_name,
-                "message": f"{count_noun(request_count.request_count, 'request')} ended '{request_count.outcome}' in the last "
-                "24 hours",
-                "count": request_count.request_count,
-                "last_at": request_count.last_started_at,
-                "last_error": request_count.last_error_message,
-            }
-        )
-    for service_name, state in service_states.items():
-        if _is_paused(state, now):
-            alerts.append(describe_pause_alert(connection, service_name, state, now))
-    alerts.extend(_budget_alerts(request))
-    unwritable_notes = count_rows_with_unwritable_notes(connection)
-    if unwritable_notes.total:
-        alerts.append(
-            {
-                "kind": "notes_never_written",
-                "severity": "error",
-                "subject": "notes",
-                "message": describe_unwritable_notes(unwritable_notes),
-                "count": unwritable_notes.total,
-            }
-        )
-    if app_config.hosted_models_enabled:
-        spend = describe_spend(request)
-        for period, spent, limit in (
-            ("today", spend["today_usd"], spend["daily_limit_usd"]),
-            ("this month", spend["this_month_usd"], spend["monthly_limit_usd"]),
-        ):
-            may_still_arrive = spend["may_still_arrive_usd"]
-            if spent + may_still_arrive >= limit:  # the same rule that stops hosted calls (models.spend_limits)
-                pending_text = f" (plus up to ${may_still_arrive:.2f} from batches)" if may_still_arrive else ""
-                alerts.append(
-                    {
-                        "kind": "spend_limit_reached",
-                        "severity": "error",
-                        "subject": "hosted models",
-                        "message": f"hosted spend {period} ${spent:.2f}{pending_text} reached its limit "
-                        f"${limit:.2f}; hosted calls wait for the next period",
-                    }
-                )
-    fallback_count = triage["topics_fell_back"] if triage else 0
-    if fallback_count:
-        alerts.append(
-            {
-                "kind": "triage_fell_back",
-                "severity": "warning",
-                "subject": "abstract triage",
-                "message": f"{count_noun(fallback_count, 'topic')} fell back to the fused order at the last collect: "
-                f"their abstract ratings waited longer than {app_config.triage.max_wait_hours:g} hours "
-                "([screening.triage] max_wait_hours), so papers were promoted without them",
-                "count": fallback_count,
-            }
-        )
-    if not app_config.extractor.image:
-        alerts.append(
-            {
-                "kind": "extractor_missing",
-                "severity": "warning",
-                "subject": "extractor",
-                "message": "no PDF extractor image is set up, so papers are read from their abstracts only",
-            }
-        )
-    return alerts
+def describe_alerts(request: ApiRequest) -> list[dict[str, Any]]:
+    """What needs the operator, as `paperwatch status` lists it (paperwatch.app.operator_alerts)."""
+    return [_alert_json(alert) for alert in find_operator_alerts(request.connection, request.app_config, request.now)]
 
 
-def describe_unwritable_notes(counts: UnwritableNoteCounts) -> str:
-    """What `paperwatch status` says of rows whose notes are never written, as one alert message (counts only)."""
-    return (
-        f"Notes never written: {count_noun(counts.reviews, 'review')} and "
-        f"{count_noun(counts.comparisons, 'comparison')} have an id that is not an internal id, so the database was "
-        "changed outside paperwatch; the log names each row"
-    )
-
-
-def describe_pause_alert(
-    connection: sqlite3.Connection, service_name: str, state: ServiceStateRecord, now: datetime
-) -> dict[str, Any]:
-    """The alert of a paused model, provider or provider operation. A provider's subject is its route in words
-    ("OpenAlex semantic search") and its message the sentence `paperwatch status` prints, without the error text,
-    which stays in `last_error` (the status-level answer never carries it)."""
-    failures = count_noun(state.consecutive_failures, "failure")
-    if service_name.startswith(PROVIDER_SERVICE_NAME_PREFIX):
-        pause = pause_from_health_state(read_service_health_state(connection, service_name), now)
-        provider_name, operation = parse_provider_service_name(service_name)
-        if pause is not None and (operation is not None or pause.consecutive_failures > 0):
-            message = replace(pause, last_error=None).describe()
-        else:
-            message = f"{route_display_name(provider_name, operation)} is paused until {state.paused_until}"
-        return {
-            "kind": "provider_paused",
-            "severity": "warning",
-            "subject": route_display_name(provider_name, operation),
-            "message": message,
-            "provider_name": provider_name,
-            "operation": operation,
-            "paused_until": state.paused_until,
-            "last_error": state.last_error,
-        }
-    return {
-        "kind": "model_paused" if service_name.startswith(MODEL_SERVICE_NAME_PREFIX) else "provider_paused",
-        "severity": "warning",
-        "subject": service_name,
-        "message": f"paused until {state.paused_until} after {failures}",
-        "paused_until": state.paused_until,
-        "last_error": state.last_error,
+def _alert_json(alert: OperatorAlert) -> dict[str, Any]:
+    """The fields every alert has, those of the others that it carries, and the ones of its kind."""
+    optional_fields = {
+        "next_step": alert.next_step,
+        "count": alert.count,
+        "paused_until": alert.paused_until,
+        "last_error": alert.last_error,
+        "topic_key": alert.topic_key,
     }
-
-
-def _budget_alerts(request: ApiRequest) -> list[dict[str, Any]]:
-    budget_date = request.now.date().isoformat()  # provider budgets count UTC days
-    reserved = load_provider_requests_reserved(request.connection, budget_date)
-    spent = load_provider_cost_spent(request.connection, budget_date)
-    alerts = []
-    for provider_name, rule in sorted(load_provider_access_rules().providers.items()):
-        if reserved.get(provider_name, 0) >= rule.daily_request_budget:
-            alerts.append(
-                {
-                    "kind": "budget_exhausted",
-                    "severity": "warning",
-                    "subject": provider_name,
-                    "message": f"all {rule.daily_request_budget} requests of today's budget are used",
-                }
-            )
-        if rule.daily_cost_allowance is not None and sum(spent.get(provider_name, {}).values()) >= (
-            rule.daily_cost_allowance
-        ):
-            alerts.append(
-                {
-                    "kind": "budget_exhausted",
-                    "severity": "warning",
-                    "subject": provider_name,
-                    "message": "today's cost allowance is spent",
-                }
-            )
-    return alerts
+    return {
+        "kind": alert.kind,
+        "severity": alert.severity,
+        "subject": alert.subject,
+        "message": alert.message,
+        **{name: value for name, value in optional_fields.items() if value is not None},
+        **alert.details,
+    }

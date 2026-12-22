@@ -180,7 +180,7 @@ short plain-text refusal with the headers above, the connection is closed, and t
   "local_date": "2026-12-19",
   "now": { "worker": {...}, "collector": {...}, "report": {...}, "model": {...} },
   "next_events": [ { "at": "2026-12-19T06:30:00Z", "kind": "collect", "label": "Collect papers",
-                     "source": "config", "installed": false, "past": false } ],
+                     "source": "run", "installed": true, "past": false } ],
   "estimate": { "minutes_until_cutoff": 1371, "cutoff": "2026-12-19T23:59:00Z", "queued_readings": 0,
                 "mean_minutes_per_reading": 0.0, "readings_before_cutoff": 0, ... },
   "budgets": [ { "label": "New candidates", "used": 0, "limit": null, "note": "..." } ],
@@ -210,7 +210,8 @@ short plain-text refusal with the headers above, the connection is closed, and t
              "this_month_parts": { "answered_usd": 0.0, "running_usd": 0.0, "unknown_usd": 0.0 },
              "may_still_arrive_usd": 0.0, "daily_limit_usd": 0.0, "monthly_limit_usd": 0.0,
              "day_starts_at": "...", "month_starts_at": "..." },
-  "alerts": [ { "kind": "extractor_missing", "severity": "warning", "subject": "...", "message": "..." } ],
+  "alerts": [ { "kind": "extractor_missing", "severity": "warning", "subject": "...", "message": "...",
+                "next_step": "..." } ],
   "latest_report": { "report_date": "2026-12-19", "items": [ { "rank": 1, "paper_id": "...", "title": "...",
                      "entry_label": "new_release", "reading_priority": 75, "best_topic_key": "...",
                      "review_id": "r_...", "one_sentence_summary": "..." } ] }
@@ -219,7 +220,11 @@ short plain-text refusal with the headers above, the connection is closed, and t
 
 - `now`, `next_events`, `estimate` and `budgets` are the same objects as in `/api/snapshot` (see
   `interfaces/dashboard/dashboard_server.py`); `now.worker.state` is one of `working`, `idle`, `paused`, `stopped`,
-  `not_running`.
+  `not_running`. `now.collector.last_run` is the last collect run that ended, however long ago; `null` in a home that
+  never collected.
+- `next_events`: `source` is what runs the moment: `daily` (the installed timers of this home), `run`
+  (`paperwatch run`, while it lives) or `config` (nothing: it is only the configured time). `installed` is false for
+  `config` alone. In `/api/snapshot`, `plan.schedule_source` is `daily`, `run` or `none`.
 - The next report (`now.report`'s cutoff, `estimate.cutoff`, the status answer's `next_cutoff` and
   `next_report_date`) is the first report whose cutoff is still ahead **and** whose date has no published report:
   after today's report was published early or by `report --now`, it is tomorrow's. `next_events` (and the
@@ -252,19 +257,35 @@ short plain-text refusal with the headers above, the connection is closed, and t
   outcome is unknown: timed out, broken off, stopped, or their process died; the same liveness check as `paperwatch
   status`). `may_still_arrive_usd` is the most that batch requests already sent can still cost; it counts against
   the limits on top of `today_usd`/`this_month_usd` but is not spent yet. Show the parts apart.
-- `alerts` kinds: `failed_jobs`, `provider_errors`, `model_paused`, `provider_paused`, `budget_exhausted`,
-  `spend_limit_reached`, `extractor_missing`, `notes_never_written`, `triage_fell_back` (a warning: `count` topics whose last collect
-  promoted in the fused order because ratings waited longer than `max_wait_hours`). `severity` is `warning` or `error`. Every
-  alert has `kind`, `severity`, `subject`, `message`; some add fields:
-  - `model_paused`: `paused_until`. The message reads "paused until <time> after <n> failures".
-  - `provider_paused`: the subject is the route in words ("OpenAlex", "OpenAlex semantic search"), never the
-    stored `provider:<name>/<operation>` name; `provider_name`, `operation` (`null` for the whole provider),
-    `paused_until`, `last_error`. The message is the same sentence as `paperwatch status` ("OpenAlex semantic
-    search is paused until ... after 2 refusals (HTTP 429); other OpenAlex requests continue") with the stored
-    error text left out, except the HTTP status in brackets. The time in the message is the stored UTC time: the
-    page replaces it with `paused_until` shown in the report's zone.
-  - `notes_never_written` (`error`, subject `notes`, `count`): reviews or comparisons whose id is not an internal id,
-    so their notes cannot be written; the database was changed outside paperwatch, and the log names each row.
+- `alerts`: what needs the operator, the same list as `paperwatch status` prints (`app/operator_alerts.py`), errors
+  first. Every alert has `kind`, `severity` (`warning` or `error`), `subject` and `message`; `next_step` (what to do,
+  with commands in backticks), `count`, `paused_until`, `last_error` (stored error text) and `topic_key` stand in the
+  alerts that have them. A time in a message is the stored UTC time: the page shows it in the report's zone. The kinds:
+  - `run_gone` (`error`, `last_error` when it failed): `paperwatch run` kept the schedule and ended without being
+    stopped.
+  - `collect_overdue`, `report_overdue`, `readings_waiting` (all `error`): a scheduled collection has not followed two
+    hours after its time, the report of a date is not published 20 minutes after the writer's deadline, or jobs wait
+    and no worker has run for longer than a report takes. They are told only in a home whose schedule `paperwatch run`
+    or the daily timers keep, or kept until they stopped; never in a new home, a demo home, or one run by hand.
+  - `report_unfinished` (`error`, `report_date`): a report that was started and never published, and that no process is
+    writing now.
+  - `failed_jobs` (`count`, `latest`: up to 5 jobs), an `error` when one failed in the last 24 hours;
+    `jobs_lost_their_worker` (`count`).
+  - `model_paused` (`paused_until`, `last_error`) and `provider_paused` (also `provider_name`, `operation`: `null` for
+    the whole provider). A provider's subject is the route in words ("OpenAlex", "OpenAlex semantic search"), never the
+    stored `provider:<name>/<operation>` name. The message is the sentence `paperwatch status` prints ("OpenAlex
+    semantic search is paused until ... after 2 refusals (HTTP 429); other OpenAlex requests continue"); the stored
+    error text is only in `last_error`.
+  - `provider_errors` (`count`, `last_at`, `last_error`), one per provider and outcome in the last 24 hours;
+    `budget_exhausted`; `spend_limit_reached` (`error`).
+  - `batch_results_unused` (`count`): paid batch results that no reading used; `batches_possibly_paid` (`count`):
+    batches of the last 30 days that may have been paid without a result.
+  - `triage_fell_back` (`count`): topics whose last collect promoted in the fused order because ratings waited longer
+    than `max_wait_hours`.
+  - `notes_never_written` (`error`, `count`): reviews or comparisons whose id is not an internal id, so their notes
+    cannot be written; the database was changed outside paperwatch, and the log names each row.
+  - `no_active_topic`; `topic_input_missing` (`topic_key`): what a topic lacks to be searched or ranked.
+  - `embedding_model_missing` (`error`); `extractor_missing`.
 
 ### `GET /api/v1/reports` and `/api/v1/reports/<date>`
 
@@ -444,7 +465,7 @@ A part of the overview with nothing a paper, topic or report says: `generated_at
 `job_count`, `earliest_due_at`); `funnel` (today's counts, numbers only); `triage` (the short-list sums, or
 `null`); `models` (`name`, `backend`, `hosted`, `state`, `paused_until`, `consecutive_failures`,
 `last_success_at`); `spend` (as in the overview); `alerts` (`kind`, `severity`, `subject`, `message`, `count`,
-`paused_until`: a pause alert's subject and sentence as in the overview, with no stored error text);
+`paused_until`, as in the overview: no stored error text, no topic key);
 `latest_report` (`report_date`, or `null`).
 
 ### `GET /api/v1/session`

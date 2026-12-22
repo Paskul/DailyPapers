@@ -209,7 +209,9 @@ class SnapshotProvider:
     def build(self, history_hours: float) -> dict[str, Any]:
         now = self.clock()
         schedule = self.read_schedule(
-            window_start=now - timedelta(hours=history_hours), window_end=now + timedelta(hours=30)
+            home_dir=self.app_config.home_dir,
+            window_start=now - timedelta(hours=history_hours),
+            window_end=now + timedelta(hours=30),
         )
         connection = open_read_only_database(self.app_config.database_path)
         try:

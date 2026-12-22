@@ -18,7 +18,6 @@ from paperwatch.interfaces.dashboard.api_reports import build_report_detail, bui
 from paperwatch.interfaces.dashboard.api_status import build_status
 from paperwatch.interfaces.dashboard.api_values import ANONYMOUS_VIEWER, ApiRequest
 from paperwatch.interfaces.dashboard.snapshot import build_dashboard_snapshot
-from paperwatch.storage.dashboard_overview_queries import load_service_states
 from paperwatch.storage.database import write_transaction
 
 SECRET_ERROR = "HTTP 503 from https://api.example.org/works?search=private+phrase"
@@ -157,8 +156,7 @@ def test_a_paused_operation_alert_names_the_route_in_words_and_says_that_other_r
     now = test_clock()
     pause(app, "provider:openalex/semantic_search", now + timedelta(hours=1), 2, "HTTP 429")
     pause(app, "provider:arxiv", now + timedelta(minutes=30), 3, SECRET_ERROR)
-    states = {state.service: state for state in load_service_states(app.connection)}
-    alerts = {alert["subject"]: alert for alert in describe_alerts(api_request(app, now), states)}
+    alerts = {alert["subject"]: alert for alert in describe_alerts(api_request(app, now))}
     operation_alert = alerts["OpenAlex semantic search"]
     assert operation_alert["kind"] == "provider_paused" and operation_alert["operation"] == "semantic_search"
     assert operation_alert["message"].endswith("after 2 refusals (HTTP 429); other OpenAlex requests continue")
@@ -188,15 +186,12 @@ def test_the_status_answer_carries_the_pause_sentences_but_no_error_text(app, te
 
 def test_rows_whose_notes_are_never_written_are_an_alert_for_the_operator(app, test_clock):  # noqa: F811
     now = test_clock()
-    states = {state.service: state for state in load_service_states(app.connection)}
-    assert not any(alert["kind"] == "notes_never_written" for alert in describe_alerts(api_request(app, now), states))
+    assert not any(alert["kind"] == "notes_never_written" for alert in describe_alerts(api_request(app, now)))
     add_reviewed_papers(app, 1, strong=True)
     app.connection.execute("PRAGMA foreign_keys = OFF")  # the row as an altered database holds it
     app.connection.execute("UPDATE reviews SET review_id = '../../../TRAVERSAL_PROOF_review'")
     app.connection.commit()
-    (alert,) = [
-        alert for alert in describe_alerts(api_request(app, now), states) if alert["kind"] == "notes_never_written"
-    ]
+    (alert,) = [alert for alert in describe_alerts(api_request(app, now)) if alert["kind"] == "notes_never_written"]
     assert alert["severity"] == "error" and alert["count"] == 1 and alert["subject"] == "notes"
     assert alert["message"].startswith("Notes never written: 1 review and 0 comparisons have an id that is not")
     status_alerts = build_status(api_request(app, now), snapshot_at(app, now))["alerts"]

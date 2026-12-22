@@ -213,18 +213,22 @@ provider records with its checkpoint), `admission_filter` (work types and langua
 ### `app`
 
 `context` builds what a command needs, including the model registry (it gives the fake backend its answer builders
-from `roles`). `collect_run` orders the collector's stages; `report_run` runs the stages of one report's publication.
+from `roles`). `collect_run` orders the collector's stages; `report_run` runs the stages of one report's publication,
+and `unfinished_reports` first finishes an older one that was started and never published. `operator_alerts` finds what
+needs the operator, once for `paperwatch status` and the dashboard, which only format it.
 `worker/` holds the job handlers, one per job kind, with their registry (`job_handlers`), which job kinds may be
 claimed now (`job_admission`: every model a kind uses has a free slot and is not paused), one cycle of claim, handle,
 and commit or settle (`work_cycle`), the loop with its job threads and stop handling (`loop`), lease renewal
-(`lease_keeper`), the batch steps (`batch_steps`) and abstract triage (`triage_job`). `scheduler/` runs the daily cycle
-without systemd: `due_runs` (what is due, a pure function: the collect that searches, passed `--await-ratings`, and the follow-up
-`collect --skip-searches` once the ratings arrive or after 60 minutes), `supervisor` (child processes, restart delays,
-ordered stop, one instance per home), `child_logs`, and the once mode's terminal view and closing summary. `demo_home` and
-`demo_run` build and run the demo; `operator_requests` applies the dashboard's requests; `backup` writes snapshots.
-`ranking_evaluation` runs `evaluate ranking`. `reading_evaluation` runs `evaluate reading`: it reads papers from a
-temporary copy of the database, which also takes the finished stages, while its model calls are logged, paid and
-queued through the home's own database like all others.
+(`lease_keeper`), the batch steps (`batch_steps`) and abstract triage (`triage_job`). `scheduler/` runs the daily
+cycle without systemd: `due_runs` (what is due and what is overdue, pure functions: the collect that searches, passed
+`--await-ratings`, and the follow-up `collect --skip-searches` once the ratings arrive or after 60 minutes),
+`supervisor` (child processes, restart delays, ordered stop, one instance per home), `schedule_keeper` (whether
+`paperwatch run`, the daily timers or nobody keeps the schedule), `time_limits` (when a hanging collect or report is
+stopped), `child_logs`, and the once mode's terminal view and closing summary. `demo_home` and `demo_run` build and
+run the demo; `operator_requests` applies the dashboard's requests; `backup` writes snapshots. `ranking_evaluation`
+runs `evaluate ranking`. `reading_evaluation` runs `evaluate reading`: it reads papers from a temporary copy of the
+database, which also takes the finished stages, while its model calls are logged, paid and queued through the home's
+own database like all others.
 
 ### `interfaces`
 

@@ -8,13 +8,14 @@ Each command runs as its own child process with its own egress policy; this proc
 output goes to <state>/logs/<command>.log, line by line as it is printed. `run` prints one line per event. `run
 --once` prints a heading per step and a short form of what the steps say (paperwatch.app.scheduler.
 once_terminal_view), then a summary of the run (paperwatch.app.scheduler.once_run_summary), also when it is stopped.
-Ctrl+C or SIGTERM stops the children in order (a second one at once). The scheduling and the process handling are
-described in paperwatch.app.scheduler.
+Ctrl+C, SIGTERM or closing the terminal stops the children in order (a second Ctrl+C or SIGTERM at once). The scheduling
+and the process handling are described in paperwatch.app.scheduler.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import threading
 
 from paperwatch.app.context import supervisor_settings
@@ -76,14 +77,14 @@ def run_scheduler_command(app_config: AppConfig, arguments: argparse.Namespace) 
                     ):
                         _print_line(line)
                 return exit_status
-            print(f"paperwatch run: {app_config.home_dir}; logs in {settings.logs_dir}; Ctrl+C stops it", flush=True)
+            _print_line(f"paperwatch run: {app_config.home_dir}; logs in {settings.logs_dir}; Ctrl+C stops it")
             return supervisor.run_forever()
     finally:
         connection.close()
 
 
 def _print_event(event_text: str) -> None:
-    print(f"{utc_now().astimezone():%Y-%m-%d %H:%M:%S} {event_text}", flush=True)
+    _print_line(f"{utc_now().astimezone():%Y-%m-%d %H:%M:%S} {event_text}")
 
 
 def _print_once_step(event_text: str) -> None:
@@ -97,5 +98,6 @@ def _print_child_line(command: ChildCommand, redacted_line: str) -> None:
 
 
 def _print_line(text: str) -> None:
-    with _terminal_lock:
+    """A line that cannot be written is dropped: after the terminal was closed, the commands must still be stopped."""
+    with _terminal_lock, contextlib.suppress(OSError):
         print(text, flush=True)

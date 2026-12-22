@@ -192,11 +192,14 @@ def load_latest_reviews_for_report(connection: sqlite3.Connection, cutoff_at: st
 def load_previous_report_item(
     connection: sqlite3.Connection, paper_id: str, report_date: str
 ) -> PreviousReportItem | None:
-    """The latest report entry of the paper dated before `report_date`, or None. A later report is never "previous":
-    a catch-up report for an earlier date compares only with what was reported before that date."""
+    """The paper's entry in the latest published report dated before `report_date`, or None. A later report is never
+    "previous": a catch-up report for an earlier date compares only with what was reported before that date. Nor is
+    a report that was never published: nobody has seen what it chose."""
     row = connection.execute(
-        """SELECT review_id, report_date, reading_priority FROM report_items
-           WHERE paper_id = ? AND report_date < ? ORDER BY report_date DESC LIMIT 1""",
+        """SELECT item.review_id, item.report_date, item.reading_priority FROM report_items AS item
+           JOIN reports AS report ON report.report_date = item.report_date
+           WHERE item.paper_id = ? AND item.report_date < ? AND report.status = 'published'
+           ORDER BY item.report_date DESC LIMIT 1""",
         (paper_id, report_date),
     ).fetchone()
     if row is None:
@@ -233,10 +236,10 @@ def load_comparison_report_record(connection: sqlite3.Connection, comparison_id:
 
 
 def mark_withdrawals_corrected(connection: sqlite3.Connection, report_date: str, paper_ids: list[str]) -> None:
-    """Record that the report of `report_date` announces the correction of each paper. Call inside a write
-    transaction."""
+    """Record that the report of `report_date` announces the correction of each paper
+    (load_pending_withdrawal_corrections found that no published report does). Call inside a write transaction."""
     connection.executemany(
-        "UPDATE paper_withdrawals SET correction_report_date = ? WHERE paper_id = ? AND correction_report_date IS NULL",
+        "UPDATE paper_withdrawals SET correction_report_date = ? WHERE paper_id = ?",
         [(report_date, paper_id) for paper_id in paper_ids],
     )
 
@@ -324,9 +327,10 @@ def load_frozen_report_items(connection: sqlite3.Connection, report_date: str) -
 
 
 def load_report_before(connection: sqlite3.Connection, report_date: str) -> PreviousReportWindowEnd | None:
-    """The latest report dated before `report_date`, or None for the first report."""
+    """The latest published report dated before `report_date`, or None for the first report."""
     row = connection.execute(
-        "SELECT report_date, cutoff_at FROM reports WHERE report_date < ? ORDER BY report_date DESC LIMIT 1",
+        """SELECT report_date, cutoff_at FROM reports WHERE report_date < ? AND status = 'published'
+           ORDER BY report_date DESC LIMIT 1""",
         (report_date,),
     ).fetchone()
     return None if row is None else PreviousReportWindowEnd(report_date=row["report_date"], cutoff_at=row["cutoff_at"])
@@ -484,7 +488,8 @@ def load_comparison_ids_involving_reviews(
 def load_pending_withdrawal_corrections(
     connection: sqlite3.Connection, report_date: str
 ) -> list[PendingWithdrawalCorrection]:
-    """Withdrawn or retracted papers that an earlier report recommended and no report has corrected yet."""
+    """Withdrawn or retracted papers that an earlier report recommended and no report has corrected yet. Only a
+    published report counts on either side: one that was started and never published told nobody."""
     return [
         PendingWithdrawalCorrection(
             paper_id=row["paper_id"],
@@ -498,8 +503,12 @@ def load_pending_withdrawal_corrections(
                       MIN(item.report_date) AS first_reported_on
                FROM paper_withdrawals AS withdrawal
                JOIN report_items AS item ON item.paper_id = withdrawal.paper_id
+               JOIN reports AS report ON report.report_date = item.report_date AND report.status = 'published'
                JOIN papers AS paper ON paper.paper_id = withdrawal.paper_id
-               WHERE withdrawal.correction_report_date IS NULL AND item.report_date < ?
+               WHERE item.report_date < ?
+                 AND NOT EXISTS (SELECT 1 FROM reports AS correcting
+                                 WHERE correcting.report_date = withdrawal.correction_report_date
+                                   AND correcting.status = 'published')
                GROUP BY withdrawal.paper_id ORDER BY first_reported_on, withdrawal.paper_id""",
             (report_date,),
         )

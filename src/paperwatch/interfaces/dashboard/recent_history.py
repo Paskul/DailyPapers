@@ -30,6 +30,7 @@ from paperwatch.storage.dashboard_history_queries import (
     count_source_texts_acquired_between,
     load_job_kind_and_status,
     load_jobs_failed_since,
+    load_last_finished_collect_run,
     load_model_calls_started_since,
     load_outbound_request_spans_since,
     load_promotion_times_since,
@@ -80,9 +81,21 @@ def describe_history(
     }
 
 
-def latest_collect_run(collect_lane: list[dict[str, Any]]) -> dict[str, Any] | None:
+def latest_collect_run(connection: sqlite3.Connection, collect_lane: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The last collect run that has ended. When the window shows none, the last one of the activity log, so that a
+    home where nothing ran for weeks says when it last ran."""
     finished_runs = [run for run in collect_lane if not run.get("running")]
-    return finished_runs[-1] if finished_runs else None
+    if finished_runs:
+        return finished_runs[-1]
+    last_run = load_last_finished_collect_run(connection)
+    if last_run is None:
+        return None
+    return {
+        "start": last_run.started_at,
+        "end": last_run.finished_at,
+        "outcome": last_run.outcome,
+        **_collect_run_counts(connection, last_run.started_at, last_run.finished_at),
+    }
 
 
 # --------------------------------------------------------------------------------------------------------------------

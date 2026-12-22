@@ -1,8 +1,8 @@
 """The dashboard's plan panel: what will happen between now and the next report, and what limits the day.
 
-schedule   every collect / report moment of the installed timers (or, with none installed, the
-           configured times marked as "not installed": nothing then runs on its own), without a report moment
-           whose date's report is already published;
+schedule   every collect / report moment: those of the installed timers, or the configured times, which
+           `paperwatch run` keeps while it lives; when nothing keeps them they are marked as not installed. A
+           report moment whose date's report is already published is left out;
 queue      the jobs in the order the worker will claim them (the same ORDER BY as jobs.claim_next_due_job);
 estimate   how many of them fit before the next report, from the model minutes measured per completed reading;
 budgets    today's (UTC) counters against their daily limits.
@@ -16,6 +16,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from paperwatch.app.scheduler.schedule_keeper import ScheduleKeeper, load_schedule_keeping
 from paperwatch.config import AppConfig
 from paperwatch.core.clock import format_utc_timestamp, parse_utc_timestamp
 from paperwatch.interfaces.dashboard.current_activity import JOB_KIND_LABELS, priority_class_label
@@ -70,13 +71,19 @@ def describe_plan(
     next_report_cutoff: datetime,
     published_report_dates: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
+    keeper = load_schedule_keeping(connection, app_config).keeper
     return {
-        "schedule_source": schedule.schedule_source,
+        "schedule_source": keeper.value,
         "systemd_available": schedule.systemd_available,
         "moments": [
             moment
             for moment in describe_scheduled_moments(
-                app_config, now=now, window_start=window_start, horizon_end=horizon_end, schedule=schedule
+                app_config,
+                now=now,
+                window_start=window_start,
+                horizon_end=horizon_end,
+                schedule=schedule,
+                keeper=keeper,
             )
             if not _publishes_nothing(moment, app_config, published_report_dates)
         ],
@@ -96,43 +103,51 @@ def _publishes_nothing(moment: dict[str, Any], app_config: AppConfig, published_
 
 
 def describe_scheduled_moments(
-    app_config: AppConfig, *, now: datetime, window_start: datetime, horizon_end: datetime, schedule: ScheduleState
+    app_config: AppConfig,
+    *,
+    now: datetime,
+    window_start: datetime,
+    horizon_end: datetime,
+    schedule: ScheduleState,
+    keeper: ScheduleKeeper,
 ) -> list[dict[str, Any]]:
-    if schedule.moments:
-        return [
-            {
-                "at": format_utc_timestamp(moment.at),
-                "kind": moment.kind,
-                "label": MOMENT_LABELS[moment.kind],
-                "source": moment.schedule_source,
-                "installed": True,
-                "past": moment.at <= now,
-            }
-            for moment in schedule.moments
-            if window_start <= moment.at <= horizon_end
-        ]
-    # Nothing installed: show the configured times so the operator sees what a schedule WOULD do.
-    configured = []
+    """The moments in time order. `installed` tells whether something runs them, and `source` what: `daily` (the
+    timers), `run` (`paperwatch run`), or `config` (nothing: the operator sees what a schedule would do)."""
+    if keeper == ScheduleKeeper.TIMERS:
+        planned = [(moment.at, moment.kind) for moment in schedule.moments]
+    else:
+        planned = _configured_moments(app_config, window_start=window_start, horizon_end=horizon_end)
+    moments = [
+        {
+            "at": format_utc_timestamp(moment),
+            "kind": kind,
+            "label": MOMENT_LABELS[kind],
+            "source": "config" if keeper == ScheduleKeeper.NOBODY else keeper.value,
+            "installed": keeper != ScheduleKeeper.NOBODY,
+            "past": moment <= now,
+        }
+        for moment, kind in planned
+        if window_start <= moment <= horizon_end
+    ]
+    return sorted(moments, key=lambda entry: entry["at"])
+
+
+def _configured_moments(
+    app_config: AppConfig, *, window_start: datetime, horizon_end: datetime
+) -> list[tuple[datetime, str]]:
+    """The times of the settings on every local day that the window touches, in no particular order."""
+    configured: list[tuple[datetime, str]] = []
     local_day = window_start.astimezone(app_config.report_timezone).date()
     while True:
         day_moments = [(clock_text, "collect") for clock_text in app_config.schedule.collect_times] + [
             (app_config.report.publish_time, "report")
         ]
-        for clock_text, kind in day_moments:
-            moment = datetime.combine(local_day, parse_clock_time(clock_text), tzinfo=app_config.report_timezone)
-            if window_start <= moment <= horizon_end:
-                configured.append(
-                    {
-                        "at": format_utc_timestamp(moment),
-                        "kind": kind,
-                        "label": MOMENT_LABELS[kind],
-                        "source": "config",
-                        "installed": False,
-                        "past": moment <= now,
-                    }
-                )
+        configured += [
+            (datetime.combine(local_day, parse_clock_time(clock_text), tzinfo=app_config.report_timezone), kind)
+            for clock_text, kind in day_moments
+        ]
         if datetime.combine(local_day, datetime.min.time(), tzinfo=app_config.report_timezone) > horizon_end:
-            return sorted(configured, key=lambda entry: entry["at"])
+            return configured
         local_day += timedelta(days=1)
 
 

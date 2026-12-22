@@ -13,6 +13,7 @@ Publication runs in recoverable stages, one process at a time (state/report-publ
 A rerun resumes where the previous run stopped: `writing` -> synthesize again over the same frozen selection;
 `pending` -> write the saved bytes (a kill between the rename and the database update republishes identical bytes);
 `published` -> restore the file from the saved bytes if it was deleted, otherwise change nothing.
+A report of an earlier date that never got that far is finished before a newer one (app/unfinished_reports.py).
 Eligibility and the default date are explained in pipeline/reporting/report_schedule.py and
 pipeline/reporting/report_selection.py.
 """
@@ -90,6 +91,16 @@ class ReportRunResult:
     cutoff_at: str = ""  # the report's stored eligibility cutoff (UTC timestamp)
     scheduled_cutoff_at: str = ""
 
+    def describe_cutoff(self, timezone_name: str) -> str:
+        return f"cutoff {describe_moment_in_report_timezone(self.cutoff_at, timezone_name)}"
+
+    def describe_publication(self, timezone_name: str) -> str:
+        """One line for the operator: what was published now, and where."""
+        return (
+            f"published report for {self.report_date} with {count_noun(self.published_paper_count, 'paper')} "
+            f"(synthesis: {self.synthesis_status}; {self.describe_cutoff(timezone_name)}): {self.report_output_path}"
+        )
+
 
 @dataclass(frozen=True)
 class ReadingsHeldForNextReport:
@@ -141,8 +152,9 @@ def find_readings_held_for_next_report(
     )
 
 
-def publish_daily_report(app: AppContext, timing: ReportTiming) -> ReportRunResult:
-    """Run the stages that are still open for the report date of `timing`, holding the publication lock."""
+def publish_daily_report(app: AppContext, timing: ReportTiming, *, catch_up: bool = False) -> ReportRunResult:
+    """Run the stages that are still open for the report date of `timing`, holding the publication lock. `catch_up`
+    marks a try to finish an older report while a later one waits: the activity log counts these."""
     report_date = timing.report_date
     report_output_path = daily_report_path(app.config.daily_reports_dir, report_date)
 
@@ -151,7 +163,7 @@ def publish_daily_report(app: AppContext, timing: ReportTiming) -> ReportRunResu
         recorded_activity(
             app.connection,
             "run",
-            {"report_date": report_date, "early": timing.published_early},
+            {"report_date": report_date, "early": timing.published_early, "catch_up": catch_up},
             component=COMPONENT_REPORT,
         ) as run_activity,
     ):

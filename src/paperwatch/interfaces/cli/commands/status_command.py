@@ -4,12 +4,15 @@ per priority class), screening and today's promotions, model health, provider ac
 from __future__ import annotations
 
 import argparse
+import functools
 import sqlite3
 from collections import Counter
 from collections.abc import Callable
 from datetime import timedelta
 
 from paperwatch.app.context import AppContext
+from paperwatch.app.operator_alerts import is_embedding_model_missing
+from paperwatch.app.unfinished_reports import describe_unfinished_report
 from paperwatch.config import TOPICS_FILE_NAME
 from paperwatch.core.clock import format_utc_timestamp, utc_now
 from paperwatch.core.plurals import count_noun
@@ -26,7 +29,7 @@ from paperwatch.interfaces.cli.commands.provider_pause_lines import print_provid
 from paperwatch.interfaces.cli.commands.security_status import print_security_and_spend_safety
 from paperwatch.interfaces.cli.commands.status_batches import print_batch_work
 from paperwatch.interfaces.cli.commands.status_discovery_coverage import print_discovery_coverage
-from paperwatch.interfaces.cli.commands.status_summary import print_status_summary, read_embedding_model_problem
+from paperwatch.interfaces.cli.commands.status_summary import print_status_summary
 from paperwatch.interfaces.cli.commands.status_title_only_notes import print_title_only_notes_today
 from paperwatch.interfaces.cli.commands.triage_status import print_triage_status
 from paperwatch.models.text_embedders import EMBEDDING_BACKEND_HASHING
@@ -58,8 +61,10 @@ from paperwatch.storage.outbound_ledger import (
     summarize_outbound_requests_today,
     summarize_provider_cost_spending_today,
 )
+from paperwatch.storage.process_liveness import is_process_token_alive
 from paperwatch.storage.promotion_exclusions import count_stored_exclusions_by_kind
 from paperwatch.storage.reading_stage_results import count_saved_stages_of_unfinished_readings
+from paperwatch.storage.reports import load_unfinished_reports
 from paperwatch.storage.seed_store import count_active_seeds_by_source, seed_sources_of_all_topics
 from paperwatch.storage.service_health import read_service_health_state
 from paperwatch.storage.source_checkpoints import (
@@ -248,6 +253,9 @@ def _print_report_section(app: AppContext, topics: tuple[ActiveTopic, ...], topi
         if last_report
         else "Last report: none yet"
     )
+    is_writer_alive = functools.partial(is_process_token_alive, app.config.process_run_dir)
+    for unfinished_report in load_unfinished_reports(app.connection, is_writer_alive):
+        print(f"Unfinished: {describe_unfinished_report(unfinished_report)}")
 
 
 _SECTION_PRINTERS: dict[str, Callable[[AppContext, tuple[ActiveTopic, ...], dict[str, str]], None]] = {
@@ -315,7 +323,7 @@ def _print_screening_summary(app: AppContext, topic_keys: dict[str, str]) -> Non
     else:
         model_description += (
             f" {screening_settings.embedding_model} in {app.config.embedding_model_dir} "
-            f"({'MISSING: run `paperwatch embedder install`' if read_embedding_model_problem(app) else 'installed'})"
+            f"({'MISSING: run `paperwatch embedder install`' if is_embedding_model_missing(app.config) else 'installed'})"
         )
     scored_paper_count = count_papers_with_topic_scores(connection)
     waiting_count = count_waiting_papers_without_topic_score(connection)

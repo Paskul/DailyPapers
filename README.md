@@ -381,6 +381,9 @@ in that run, and keeps the files that wait; nothing is marked failed.
 - `collect` at each `[schedule] collect_times`, `work` all the time, and `report` at `[report] publish_time`, all in
   `[report] timezone` (`paperwatch init` writes the machine's zone there). A collection or report missed while the
   machine was off runs once when `run` starts.
+- A report that was started and never published (a crash, a full disk, a power cut) is finished before the next one,
+  with the papers it had chosen. If that fails 3 times, the later reports go on without it and may list its papers;
+  `paperwatch status report` names it, and `paperwatch report --date D` tries it again.
 - Each command runs as its own child process with its own network policy: only `collect` may reach paper providers.
   `run` itself opens no connection.
 - With a local model, the worker is stopped while the report is written and started again afterwards.
@@ -388,9 +391,16 @@ in that run, and keeps the files that wait; nothing is marked failed.
   --skip-searches` follows as soon as the ratings arrive, at the latest 60 minutes after it started: the day's best
   papers are read the same day.
 - A command that exits unexpectedly is started again after a growing delay. A failed `collect` is retried up to 3
-  times for one scheduled collect time.
-- Ctrl+C or SIGTERM stops the commands in order; one that does not stop within 60 seconds is killed. Only one `run`
-  per home: a second one exits with code 16.
+  times for one scheduled collect time. A `collect` that runs longer than 2 hours is stopped and counts as failed; so
+  is a `report` that runs 20 minutes longer than `[report] writer_deadline_minutes` (50 minutes by default).
+- Ctrl+C, SIGTERM or closing the terminal stops the commands in order; one that does not stop within 60 seconds is
+  killed. `nohup paperwatch run &` goes on without its terminal. Only one `run` per home: a second one exits with
+  code 16.
+- While `run` lives, `paperwatch status` and the dashboard say that it keeps the schedule. When something stops, they
+  say so: `run` itself was killed or crashed, a collection or report should have ended by now (counted from the
+  configured times), readings that no worker takes, an unfinished report. That holds for a home that `run` or the
+  daily timers keep. In a home you run by hand, or from cron with `run --once`, nothing is ever called late: both
+  say when papers were last collected.
 - `--dashboard` also keeps the dashboard running; `--port`, `--listen-address` and `--allow-host` are passed to it.
 - Each command's output goes to `<home>/state/logs/<command>.log`.
 
@@ -646,9 +656,9 @@ line below it. The usual ones:
 | `database schema version is 1, this code expects 2` | after an update, stop paperwatch and run `paperwatch init`: see [docs/UPGRADING.md](docs/UPGRADING.md) |
 | `... and does not upgrade it` | a database of an earlier layout: see [docs/UPGRADING.md](docs/UPGRADING.md) |
 
-Then `paperwatch status` lists what needs attention (failed jobs, paused providers and models, held readings) with the
-command that tells more; `paperwatch status jobs` shows why jobs failed and `paperwatch retry-failed` queues them
-again. Logs of `paperwatch run` are in `<home>/state/logs/`.
+Then `paperwatch status` lists what needs attention (a missed collection or report, failed jobs, paused providers and
+models, a part that is not installed) with the command that tells more; the dashboard's alerts are the same list.
+`paperwatch status jobs` shows why jobs failed and `paperwatch retry-failed` queues them again. Logs of `paperwatch run` are in `<home>/state/logs/`.
 
 ## Setup script and the hardened Linux deployment
 
