@@ -34,6 +34,7 @@ CLAIMING_FILE_SUFFIX = ".claiming"
 PROCESS_TOKEN_BYTES = 12
 # A `.claiming` file older than this belongs to a process that died between creating and renaming it.
 ABANDONED_CLAIM_SECONDS = 60.0
+LOCK_FILE_MAXIMUM_BYTES = 32  # it holds one process id
 # Group read and write: in the hardened deployment the collector, the worker, and the operator's dashboard share these.
 RUN_DIR_MODE = 0o770
 LOCK_FILE_MODE = 0o660
@@ -99,17 +100,30 @@ def is_process_token_alive(run_dir: Path, token: str | None) -> bool:
     process that could not take its lock cannot be told apart from one that ended."""
     if not token or "/" in token or token.startswith("."):
         return False
+    return _read_held_lock_file(run_dir / f"{token}{LOCK_FILE_SUFFIX}") is not None
+
+
+def find_live_process_ids(run_dir: Path) -> list[int]:
+    """The process ids of the paperwatch processes that hold a lock file in `run_dir` now, lowest first. The lock says
+    that a process is alive; its id is what the process wrote into the file, for a message to the operator."""
+    held_contents = (_read_held_lock_file(path) for path in sorted(run_dir.glob(f"*{LOCK_FILE_SUFFIX}")))
+    return sorted(int(content) if content.isdigit() else 0 for content in held_contents if content is not None)
+
+
+def _read_held_lock_file(lock_path: Path) -> str | None:
+    """What the owner of the lock file wrote into it while it holds the lock, and None once it has ended."""
     try:
-        descriptor = open_regular_file(run_dir / f"{token}{LOCK_FILE_SUFFIX}", os.O_RDONLY)
+        descriptor = open_regular_file(lock_path, os.O_RDONLY)
     except (OSError, LinkInPlaceOfFile):
-        return False
+        return None
     try:
         fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
     except OSError as lock_error:
-        return lock_error.errno in (errno.EWOULDBLOCK, errno.EAGAIN)
+        if lock_error.errno in (errno.EWOULDBLOCK, errno.EAGAIN):
+            return os.read(descriptor, LOCK_FILE_MAXIMUM_BYTES).decode("ascii", errors="replace").strip()
     finally:
         os.close(descriptor)  # closing also drops a shared lock taken above
-    return False
+    return None
 
 
 def remove_stale_lock_files(run_dir: Path) -> int:

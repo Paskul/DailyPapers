@@ -20,6 +20,7 @@ starts the systemd units it manages. In Docker, update the code and run `docker 
 `docker compose run --rm paperwatch init` and `docker compose up -d`.
 
 Until step 4, every command except the dashboard stops with "database schema version is 1, this code expects 2".
+`paperwatch init` migrates nothing while a paperwatch process still runs in this home, and names that process.
 
 - The copy and the migration need about twice the size of the database as free disk space. `init` checks this first and
   migrates nothing without a copy. It keeps the newest three copies; delete them when you no longer need them.

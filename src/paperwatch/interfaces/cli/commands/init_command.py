@@ -16,7 +16,7 @@ from pathlib import Path
 
 from paperwatch.config import CONFIG_FILE_NAME, TOPICS_FILE_NAME, AppConfig, load_app_config
 from paperwatch.config.machine_timezone import detect_machine_timezone_name
-from paperwatch.core.errors import ConfigurationError
+from paperwatch.core.errors import ConfigurationError, DatabaseError
 from paperwatch.core.plurals import count_noun
 from paperwatch.core.private_file_creation import (
     create_private_directory,
@@ -24,8 +24,14 @@ from paperwatch.core.private_file_creation import (
     write_new_private_text_file,
 )
 from paperwatch.models.embedding_model_registry import look_up_pinned_embedding_model
-from paperwatch.storage.database import initialize_database, open_initialized_database
+from paperwatch.storage.database import (
+    DatabaseFileState,
+    initialize_database,
+    inspect_database_file,
+    open_initialized_database,
+)
 from paperwatch.storage.database_snapshot import MIGRATION_BACKUPS_KEPT
+from paperwatch.storage.process_liveness import find_live_process_ids
 from paperwatch.storage.topic_store import count_topics
 from paperwatch.topics.topic_file import apply_topic_entries, read_topics_file
 
@@ -54,6 +60,7 @@ def run_init_command(home_dir: Path, arguments: argparse.Namespace | None = None
         output_directory_path.mkdir(parents=True, exist_ok=True)
     create_private_empty_file(app_config.database_path)
 
+    _refuse_to_migrate_while_paperwatch_runs(app_config)
     initialization = initialize_database(app_config.database_path)
     if initialization.created_schema:
         print(f"database {app_config.database_path} created (schema v{initialization.version_after})")
@@ -75,6 +82,20 @@ def run_init_command(home_dir: Path, arguments: argparse.Namespace | None = None
         f"\npaperwatch home ready at {home_dir}\n{describe_next_steps(home_dir, _embedding_model_is_missing(app_config))}"
     )
     return 0
+
+
+def _refuse_to_migrate_while_paperwatch_runs(app_config: AppConfig) -> None:
+    """A process that was started before an update goes on with the old code, also on the migrated database."""
+    if inspect_database_file(app_config.database_path).state is not DatabaseFileState.OLDER:
+        return
+    process_ids = find_live_process_ids(app_config.process_run_dir)
+    if process_ids:
+        raise DatabaseError(
+            f"the database was not migrated: paperwatch still runs in this home "
+            f"({count_noun(len(process_ids), 'process', 'processes')}: {', '.join(map(str, process_ids))})",
+            operator_hint="stop it first (Ctrl+C in `paperwatch run`, `docker compose down`, or stop the systemd units "
+            "that docs/UPGRADING.md names), then run `paperwatch init` again",
+        )
 
 
 TIMEZONE_EXAMPLE_LINE = '# timezone = "Europe/Berlin"\n'

@@ -4,6 +4,7 @@ was when it fails. `paperwatch init` first checks that the database is what its 
 
 from __future__ import annotations
 
+import os
 import shutil
 import sqlite3
 from contextlib import closing
@@ -24,6 +25,7 @@ from paperwatch.storage.database import (
     read_schema_version,
 )
 from paperwatch.storage.database_failures import database_failure
+from paperwatch.storage.process_liveness import claim_process_token, release_process_token
 from paperwatch.storage.schema import APPLICATION_ID, SCHEMA_VERSION, jobs
 from paperwatch.storage.schema import migrations as migrations_module
 from paperwatch.storage.schema.migrations import SCHEMA_MIGRATIONS, SchemaMigration, apply_schema_migrations
@@ -224,6 +226,29 @@ def test_init_copies_the_database_before_it_migrates_it_and_says_where(tmp_path,
     assert backup_path.stat().st_mode & 0o777 == 0o600 and backup_path.parent.stat().st_mode & 0o777 == 0o700
     run_init_command(tmp_path / "home")
     assert list(backup_path.parent.iterdir()) == [backup_path]  # nothing to migrate, so no other copy
+
+
+def test_init_does_not_migrate_under_a_process_that_still_runs_the_old_code(tmp_path):
+    database_path = tmp_path / "home" / "state" / "paperwatch.sqlite3"
+    database_path.parent.mkdir(parents=True)
+    create_version_1_database(database_path)
+    run_dir = database_path.parent / "run"
+    claim_process_token(run_dir)  # as a worker does that was started before the update
+    try:
+        with pytest.raises(DatabaseError, match=rf"still runs in this home \(1 process: {os.getpid()}\)") as refusal:
+            run_init_command(tmp_path / "home")
+    finally:
+        release_process_token(run_dir)
+    assert "stop it first" in (refusal.value.operator_hint or "")
+    assert inspect_database_file(database_path).schema_version == 1
+
+    run_init_command(tmp_path / "home")  # it has ended
+    assert inspect_database_file(database_path).schema_version == SCHEMA_VERSION
+    claim_process_token(run_dir)
+    try:
+        run_init_command(tmp_path / "home")  # nothing to migrate: a running paperwatch is no obstacle
+    finally:
+        release_process_token(run_dir)
 
 
 def test_only_the_newest_copies_are_kept(tmp_path):

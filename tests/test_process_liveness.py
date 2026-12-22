@@ -15,6 +15,7 @@ from paperwatch.storage.process_liveness import (
     LOCK_FILE_SUFFIX,
     claim_process_token,
     current_process_token,
+    find_live_process_ids,
     is_process_token_alive,
     release_process_token,
     remove_stale_lock_files,
@@ -49,11 +50,14 @@ def test_a_process_is_alive_while_it_runs_and_dead_once_it_is_killed(tmp_path):
     child, token = start_claiming_child(run_dir)
     try:
         assert is_process_token_alive(run_dir, token)
+        assert find_live_process_ids(run_dir) == [child.pid]
     finally:
         child.send_signal(signal.SIGKILL)  # a crash: no cleanup code runs
         child.wait(timeout=10)
     assert (run_dir / f"{token}{LOCK_FILE_SUFFIX}").exists()  # the file stays behind ...
     assert not is_process_token_alive(run_dir, token)  # ... but its lock went with the process
+    assert find_live_process_ids(run_dir) == []
+    assert find_live_process_ids(tmp_path / "no such directory") == []
 
 
 def test_a_reused_process_id_does_not_make_a_dead_step_look_alive(tmp_path):
