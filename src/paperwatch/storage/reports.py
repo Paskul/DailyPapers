@@ -120,20 +120,29 @@ def load_published_report_dates(connection: sqlite3.Connection) -> list[str]:
     ]
 
 
-def load_unfinished_reports(
-    connection: sqlite3.Connection, is_writer_alive: Callable[[str | None], bool] | None = None
-) -> list[UnfinishedReport]:
-    """The reports that were started and never published, oldest first. With `is_writer_alive`, which tells from a
-    process token whether its process lives (paperwatch.storage.process_liveness), a report that a live process is
-    writing now is left out."""
-    dates_being_written = {
-        run_row["report_date"]
+def load_report_dates_being_written(
+    connection: sqlite3.Connection, is_writer_alive: Callable[[str | None], bool]
+) -> frozenset[str]:
+    """The dates of the reports that a live process is writing now. `is_writer_alive` tells from a process token
+    whether its process lives (paperwatch.storage.process_liveness)."""
+    return frozenset(
+        str(run_row["report_date"])
         for run_row in connection.execute(
             """SELECT json_extract(detail_json, '$.report_date') AS report_date, process_token FROM activity_log
                WHERE finished_at IS NULL AND component = 'report' AND step = 'run'"""
         )
-        if is_writer_alive is not None and is_writer_alive(run_row["process_token"])
-    }
+        if is_writer_alive(run_row["process_token"])
+    )
+
+
+def load_unfinished_reports(
+    connection: sqlite3.Connection, is_writer_alive: Callable[[str | None], bool] | None = None
+) -> list[UnfinishedReport]:
+    """The reports that were started and never published, oldest first. With `is_writer_alive`, a report that a live
+    process is writing now is left out (load_report_dates_being_written)."""
+    dates_being_written = (
+        load_report_dates_being_written(connection, is_writer_alive) if is_writer_alive is not None else frozenset()
+    )
     return [
         UnfinishedReport(
             report_date=row["report_date"],

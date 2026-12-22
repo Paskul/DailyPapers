@@ -67,7 +67,7 @@ def build_dashboard_snapshot(
             activity=activity,
             schedule=schedule,
             next_report_cutoff=next_report_cutoff,
-            last_collect_run=latest_collect_run(history["lanes"]["collect"]),
+            last_collect_run=latest_collect_run(connection, history["lanes"]["collect"]),
         ),
         "plan": describe_plan(
             connection,

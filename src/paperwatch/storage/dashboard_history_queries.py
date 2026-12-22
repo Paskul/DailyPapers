@@ -9,6 +9,8 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
+from paperwatch.storage.schedule_history import WHOLE_COLLECT_RUN_SQL
+
 
 @dataclass(frozen=True)
 class ModelCallRecord:
@@ -27,6 +29,13 @@ class ModelCallRecord:
 class OutboundRequestSpan:
     started_at: str
     duration_seconds: float
+
+
+@dataclass(frozen=True)
+class FinishedCollectRun:
+    started_at: str
+    finished_at: str
+    outcome: str
 
 
 @dataclass(frozen=True)
@@ -124,6 +133,15 @@ def load_outbound_request_spans_since(
             "SELECT started_at, duration_seconds FROM outbound_requests WHERE started_at >= ?", (since_timestamp,)
         )
     ]
+
+
+def load_last_finished_collect_run(connection: sqlite3.Connection) -> FinishedCollectRun | None:
+    """The newest whole collect run that ended by itself (well, failed or stopped), however long ago."""
+    row = connection.execute(
+        f"""SELECT started_at, finished_at, outcome FROM activity_log
+            WHERE {WHOLE_COLLECT_RUN_SQL} AND finished_at IS NOT NULL ORDER BY started_at DESC LIMIT 1"""  # noqa: S608  # module constant only
+    ).fetchone()
+    return None if row is None else FinishedCollectRun(row["started_at"], row["finished_at"], row["outcome"])
 
 
 def load_promotion_times_since(connection: sqlite3.Connection, since_timestamp: str) -> list[str]:

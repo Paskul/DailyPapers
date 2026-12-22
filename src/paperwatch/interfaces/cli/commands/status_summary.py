@@ -4,21 +4,22 @@ status_command). Every number here comes from the same queries as the full statu
 
 from __future__ import annotations
 
+import functools
 from datetime import timedelta
 
 from paperwatch.app.context import AppContext
+from paperwatch.app.operator_alerts import EXTRACTOR_MISSING, OperatorAlert, find_operator_alerts
+from paperwatch.app.scheduler.schedule_keeper import load_schedule_keeping
 from paperwatch.core.clock import format_utc_timestamp, utc_now
 from paperwatch.core.plurals import count_noun
-from paperwatch.interfaces.cli.commands.provider_pause_lines import describe_provider_pauses
-from paperwatch.interfaces.cli.commands.security_status import describe_possibly_paid_batches
-from paperwatch.models.embedding_model_registry import look_up_pinned_embedding_model
-from paperwatch.models.text_embedders import EMBEDDING_BACKEND_HASHING
 from paperwatch.pipeline.fulltext.sandboxed_extractor import describe_extractor_readiness
 from paperwatch.pipeline.screening.review_promotion import count_screening_promotions_today
+from paperwatch.security.terminal_text import render_on_one_line
 from paperwatch.storage.dispatch_order import PRIORITY_CLASS_LABELS
 from paperwatch.storage.jobs import summarize_queued_jobs_by_class
 from paperwatch.storage.outbound_ledger import summarize_outbound_requests_today
-from paperwatch.storage.service_health import read_service_health_state
+from paperwatch.storage.process_liveness import is_process_token_alive
+from paperwatch.storage.schedule_history import load_collect_run_times
 from paperwatch.storage.status_queries import (
     count_papers_by_status,
     count_papers_with_topic_scores,
@@ -28,32 +29,26 @@ from paperwatch.storage.status_queries import (
     load_last_successful_model_call,
     summarize_jobs_by_kind_and_status,
     summarize_reading_priorities,
-    summarize_unused_paid_batch_results,
 )
-from paperwatch.topics.research_profile import build_research_profiles
 
-UNUSED_BATCH_RESULT_GRACE = timedelta(hours=24)
 NEXT_STEPS_LINE = (
     "More: `paperwatch status --all` (everything), `paperwatch status queue` (or topics, papers, jobs, screening, "
     "reading, models, collection, providers, report), `paperwatch explain PAPER`, `paperwatch doctor`"
 )
 
 
-def read_embedding_model_problem(app: AppContext) -> bool:
-    """True when the configured embedding model is a real one whose files are not all installed."""
-    screening_settings = app.config.screening
-    if screening_settings.embedding_backend == EMBEDDING_BACKEND_HASHING:
-        return False
-    return not all(
-        (app.config.embedding_model_dir / pinned_file.file_name).is_file()
-        for pinned_file in look_up_pinned_embedding_model(screening_settings.embedding_model).pinned_files
-    )
-
-
 def print_status_summary(app: AppContext) -> None:
-    for line in [*_running_lines(app), *_funnel_lines(app), *_queue_lines(app), *_reading_mode_lines(app)]:
+    for line in [
+        *_running_lines(app),
+        _schedule_line(app),
+        *_funnel_lines(app),
+        *_queue_lines(app),
+        *_reading_mode_lines(app),
+    ]:
         print(line)
-    attention = _attention_lines(app)
+    # Reading from abstracts only is a working mode, which the "Reading:" line above has said.
+    alerts = find_operator_alerts(app.connection, app.config, utc_now())
+    attention = [_format_alert(alert) for alert in alerts if alert.kind != EXTRACTOR_MISSING]
     if attention:
         print("Needs attention:")
         for line in attention:
@@ -76,6 +71,23 @@ def _running_lines(app: AppContext) -> list[str]:
         f"{jobs_by_status.get('waiting_for_batch', 0)} waiting for a batch; last model call "
         + (f"{last_call.started_at} ({last_call.role_name})" if last_call else "never")
     ]
+
+
+def _schedule_line(app: AppContext) -> str:
+    """Who keeps the daily schedule, and when papers were last collected: a home that is run by hand is never late,
+    so this line is where its owner sees that nothing has run for a while."""
+    is_alive = functools.partial(is_process_token_alive, app.config.process_run_dir)
+    collect_times = load_collect_run_times(app.connection, is_alive)
+    if collect_times.last_started_at is not None:
+        last_collection = (
+            f"last collection {format_utc_timestamp(collect_times.last_started_at)} "
+            f"({_describe_age(utc_now() - collect_times.last_started_at)} ago)"
+        )
+    elif collect_times.first_started_at is not None:
+        last_collection = "no collection has worked yet"
+    else:
+        last_collection = "nothing was collected yet"
+    return f"Schedule: {load_schedule_keeping(app.connection, app.config).describe()}; {last_collection}"
 
 
 def _funnel_lines(app: AppContext) -> list[str]:
@@ -138,41 +150,8 @@ def _describe_age(age: timedelta) -> str:
     return f"{hours / 24:.1f} d" if hours >= 48 else f"{hours:.1f} h"
 
 
-def _attention_lines(app: AppContext) -> list[str]:
-    connection, now = app.connection, utc_now()
-    lines: list[str] = []
-    jobs_by_status: dict[str, int] = {}
-    for group in summarize_jobs_by_kind_and_status(connection):
-        jobs_by_status[group.status] = jobs_by_status.get(group.status, 0) + group.job_count
-    if jobs_by_status.get("failed"):
-        lines.append(
-            f"{count_noun(jobs_by_status['failed'], 'job')} failed: `paperwatch status jobs` shows why, "
-            "`paperwatch retry-failed` queues them again"
-        )
-    expired = count_running_jobs_with_expired_lease(connection, format_utc_timestamp(now))
-    if expired:
-        lines.append(f"{count_noun(expired, 'running job')} lost its worker; the next worker reclaims it")
-    for model in app.model_registry.models:
-        paused_until = read_service_health_state(connection, model.service_name).pause_end_at(now)
-        if paused_until is not None:
-            lines.append(f"model {model.name} is paused until {format_utc_timestamp(paused_until)}")
-    lines.extend(describe_provider_pauses(connection))
-    if read_embedding_model_problem(app):
-        lines.append("the screening embedding model is not installed: run `paperwatch embedder install`")
-    unused = summarize_unused_paid_batch_results(
-        connection, waited_since_timestamp=format_utc_timestamp(now - UNUSED_BATCH_RESULT_GRACE)
-    )
-    if unused.request_count:
-        lines.append(
-            f"{count_noun(unused.request_count, 'paid batch result')} (${unused.cost_usd:.2f}) never used by a "
-            "reading: `paperwatch status jobs` shows the jobs that asked for them; `paperwatch retry-failed` queues "
-            "failed ones again, and a job that runs again reuses a stored result; `paperwatch work` runs the rest"
-        )
-    lines.extend(describe_possibly_paid_batches(app)[:1])
-    topics = app.load_active_topics()
-    for profile in build_research_profiles(connection, topics):
-        for explanation in profile.explain_missing_inputs():
-            lines.append(f"topic {profile.topic_key}: {explanation}")
-    if not topics:
-        lines.append("no active topic: add one with `paperwatch topic add`")
-    return lines
+def _format_alert(alert: OperatorAlert) -> str:
+    about_topic = f"topic {alert.topic_key}: " if alert.topic_key else ""
+    stored_error = [render_on_one_line(alert.last_error)] if alert.last_error else []
+    next_step = [alert.next_step] if alert.next_step else []
+    return about_topic + ": ".join([alert.message, *stored_error, *next_step])

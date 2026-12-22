@@ -391,6 +391,10 @@ in that run, and keeps the files that wait; nothing is marked failed.
   times for one scheduled collect time.
 - Ctrl+C or SIGTERM stops the commands in order; one that does not stop within 60 seconds is killed. Only one `run`
   per home: a second one exits with code 16.
+- When something stops, `paperwatch status` and the dashboard say so: a collection or report that should have ended by
+  now (counted from the configured times), readings that no worker takes, an unfinished report. That holds for a home
+  that `run` or the daily timers keep. In a home you run by hand nothing is late; both say when papers were last
+  collected.
 - `--dashboard` also keeps the dashboard running; `--port`, `--listen-address` and `--allow-host` are passed to it.
 - Each command's output goes to `<home>/state/logs/<command>.log`.
 
@@ -644,9 +648,9 @@ line below it. The usual ones:
 | `dashboard tailscale identity` (WARN) | the login header is ignored here; sign in with the token |
 | `database schema ... expected 1` | a database of an earlier layout: see [docs/UPGRADING.md](docs/UPGRADING.md) |
 
-Then `paperwatch status` lists what needs attention (failed jobs, paused providers and models, held readings) with the
-command that tells more; `paperwatch status jobs` shows why jobs failed and `paperwatch retry-failed` queues them
-again. Logs of `paperwatch run` are in `<home>/state/logs/`.
+Then `paperwatch status` lists what needs attention (a missed collection or report, failed jobs, paused providers and
+models, a part that is not installed) with the command that tells more; the dashboard's alerts are the same list.
+`paperwatch status jobs` shows why jobs failed and `paperwatch retry-failed` queues them again. Logs of `paperwatch run` are in `<home>/state/logs/`.
 
 ## Setup script and the hardened Linux deployment
 

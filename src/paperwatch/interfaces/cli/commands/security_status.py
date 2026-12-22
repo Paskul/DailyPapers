@@ -3,13 +3,11 @@ seed lookup setting, and batches whose requests were sent again although the pro
 
 from __future__ import annotations
 
-from datetime import timedelta
-
 from paperwatch.app.context import AppContext
+from paperwatch.app.operator_alerts import POSSIBLY_PAID_LOOKBACK
 from paperwatch.core.clock import format_utc_timestamp, utc_now
 from paperwatch.storage.batch_requests import BatchSubmissionStatus, list_possibly_paid_submissions
 
-POSSIBLY_PAID_LOOKBACK = timedelta(days=30)
 SHARED_KEY_RECOMMENDATION = (
     "  this happens when another program or installation creates batches with the same API key: use an API key used "
     "by this installation alone"

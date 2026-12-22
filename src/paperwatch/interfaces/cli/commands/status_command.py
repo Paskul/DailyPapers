@@ -11,6 +11,7 @@ from collections.abc import Callable
 from datetime import timedelta
 
 from paperwatch.app.context import AppContext
+from paperwatch.app.operator_alerts import is_embedding_model_missing
 from paperwatch.app.unfinished_reports import describe_unfinished_report
 from paperwatch.config import TOPICS_FILE_NAME
 from paperwatch.core.clock import format_utc_timestamp, utc_now
@@ -28,7 +29,7 @@ from paperwatch.interfaces.cli.commands.provider_pause_lines import print_provid
 from paperwatch.interfaces.cli.commands.security_status import print_security_and_spend_safety
 from paperwatch.interfaces.cli.commands.status_batches import print_batch_work
 from paperwatch.interfaces.cli.commands.status_discovery_coverage import print_discovery_coverage
-from paperwatch.interfaces.cli.commands.status_summary import print_status_summary, read_embedding_model_problem
+from paperwatch.interfaces.cli.commands.status_summary import print_status_summary
 from paperwatch.interfaces.cli.commands.status_title_only_notes import print_title_only_notes_today
 from paperwatch.interfaces.cli.commands.triage_status import print_triage_status
 from paperwatch.models.text_embedders import EMBEDDING_BACKEND_HASHING
@@ -321,7 +322,7 @@ def _print_screening_summary(app: AppContext, topic_keys: dict[str, str]) -> Non
     else:
         model_description += (
             f" {screening_settings.embedding_model} in {app.config.embedding_model_dir} "
-            f"({'MISSING: run `paperwatch embedder install`' if read_embedding_model_problem(app) else 'installed'})"
+            f"({'MISSING: run `paperwatch embedder install`' if is_embedding_model_missing(app.config) else 'installed'})"
         )
     scored_paper_count = count_papers_with_topic_scores(connection)
     waiting_count = count_waiting_papers_without_topic_score(connection)

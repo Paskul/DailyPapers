@@ -5,7 +5,8 @@ from __future__ import annotations
 import functools
 import sqlite3
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from paperwatch.app.operator_requests import OperatorRequestSettings, ThrottledOperatorRequestApplier
@@ -22,7 +23,13 @@ from paperwatch.app.unfinished_reports import load_report_dates_to_finish
 from paperwatch.config.sections.paths import PROCESS_RUN_DIR_NAME
 from paperwatch.core.clock import parse_utc_timestamp, utc_now
 from paperwatch.storage.abstract_triage_store import load_slots_awaiting_ratings_since
-from paperwatch.storage.activity_log import COMPONENT_SCHEDULER, OUTCOME_FAILED, finish_activity, start_activity
+from paperwatch.storage.activity_log import (
+    COMPONENT_SCHEDULER,
+    OUTCOME_FAILED,
+    ActivityHandle,
+    finish_activity,
+    start_activity,
+)
 from paperwatch.storage.process_liveness import is_process_token_alive
 from paperwatch.storage.schedule_history import (
     count_jobs_due_at,
@@ -57,6 +64,20 @@ def read_run_history(connection: sqlite3.Connection, process_run_dir: Path | Non
         else None,
         unfinished_report_dates=load_report_dates_to_finish(connection, is_writer_alive),
     )
+
+
+@contextmanager
+def recorded_scheduler_run(connection: sqlite3.Connection, step: str) -> Iterator[ActivityHandle]:
+    """The row of `paperwatch run` (or `run --once`) in the activity log, open while the block runs. The rows that the
+    block writes meanwhile, such as a failing child, stay rows of their own and are not steps of this one."""
+    handle = ActivityHandle(start_activity(connection, step, component=COMPONENT_SCHEDULER))
+    try:
+        yield handle
+    except BaseException as run_error:
+        handle.end_as(OUTCOME_FAILED, note=f"{type(run_error).__name__}: {run_error}")
+        raise
+    finally:
+        finish_activity(connection, handle.activity_id, handle.outcome, note=handle.note)
 
 
 def record_failing_child(
@@ -101,6 +122,7 @@ def build_supervisor(
             connection, command, failures, description
         ),
         emit=emit,
+        recorded_run=functools.partial(recorded_scheduler_run, connection),
         show_child_output=show_child_output,
         apply_operator_requests=ThrottledOperatorRequestApplier(connection, operator_request_settings)
         if operator_request_settings is not None

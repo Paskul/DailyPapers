@@ -31,7 +31,9 @@ to the child's log. In `run --once` the terminal is for a person watching one ru
 children's lines through `show_child_output` (paperwatch.app.scheduler.once_terminal_view condenses them), and only
 the process events that report a failure; every event stays in the log files.
 
-Only one supervisor runs per home: it holds an exclusive lock on <state>/scheduler.lock for its lifetime.
+Only one supervisor runs per home: it holds an exclusive lock on <state>/scheduler.lock for its lifetime. It also keeps
+one row open in the activity log, which tells `status` and the dashboard who keeps the schedule
+(paperwatch.app.scheduler.schedule_keeper).
 """
 
 from __future__ import annotations
@@ -43,7 +45,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
@@ -57,6 +59,7 @@ from paperwatch.core.clock import utc_now
 from paperwatch.core.errors import SchedulerAlreadyRunning
 from paperwatch.core.plurals import count_noun
 from paperwatch.core.regular_files import open_regular_file
+from paperwatch.storage.activity_log import OUTCOME_STOPPED, STEP_DAILY_RUN, STEP_RUN_ONCE, ActivityHandle
 
 
 class ChildCommand(StrEnum):
@@ -105,6 +108,11 @@ class SupervisorTiming:
     log_kept_old_files: int = 3
 
 
+@contextmanager
+def _unrecorded_run(_step: str) -> Iterator[ActivityHandle]:
+    yield ActivityHandle(None)
+
+
 @dataclass(frozen=True)
 class SupervisorHooks:
     """The supervisor's view of the outside world, replaceable in tests."""
@@ -114,6 +122,8 @@ class SupervisorHooks:
     count_jobs_due_now: Callable[[], int]
     record_failing_child: Callable[[str, int, str], None]  # (command, consecutive failures, last exit description)
     emit: Callable[[str], None]  # one line per event, for the supervisor's own output
+    # keeps the row of this run (STEP_DAILY_RUN or STEP_RUN_ONCE) open in the activity log while the block runs
+    recorded_run: Callable[[str], AbstractContextManager[ActivityHandle]] = _unrecorded_run
     now: Callable[[], datetime] = utc_now
     apply_operator_requests: Callable[[], None] = lambda: None  # the dashboard's requests (app.operator_requests)
     monotonic: Callable[[], float] = time.monotonic
@@ -201,12 +211,13 @@ class Supervisor:
 
     def run_forever(self) -> int:
         """Follow the daily schedule until stopped. Returns the exit code."""
-        with self._single_instance_lock():
+        with self._single_instance_lock(), self.hooks.recorded_run(STEP_DAILY_RUN) as run_record:
             self.hooks.emit("scheduler started")
             try:
                 while not self._stop_requests:
                     self._supervise_once()
                     self._sleep_unless_stopping(self.timing.tick_seconds)
+                run_record.end_as(OUTCOME_STOPPED)
             finally:
                 self._stop_all_children()
                 self._close_logs()
@@ -223,7 +234,7 @@ class Supervisor:
         self._once_mode = True
         outcome = self.once_outcome = OnceRunOutcome(started_at=self.hooks.now())
         consecutive_work_failures = 0
-        with self._single_instance_lock():
+        with self._single_instance_lock(), self.hooks.recorded_run(STEP_RUN_ONCE) as run_record:
             try:
                 self.hooks.emit("Collecting papers")
                 outcome.collect_status = self._run_to_completion(ChildCommand.COLLECT, AWAIT_RATINGS_ARGUMENTS)
@@ -268,6 +279,8 @@ class Supervisor:
                     outcome.interrupted = True
                     return 130
             finally:
+                if outcome.interrupted:
+                    run_record.end_as(OUTCOME_STOPPED)
                 self._close_logs()
         return 0 if outcome.collect_status == 0 and outcome.report_status == 0 and consecutive_work_failures == 0 else 1
 

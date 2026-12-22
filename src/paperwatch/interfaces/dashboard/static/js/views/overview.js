@@ -525,27 +525,34 @@ function healthItem(name, kind, detail, extra) {
 
 function renderAlerts(alerts, limit = MAXIMUM_ALERTS) {
   if (!alerts || !alerts.length) return [statusBadge("good", "No alerts.")];
+  const nodes = [alertList(alerts.slice(0, limit))];
+  const rest = alerts.slice(limit);
+  if (rest.length) {
+    const more = `and ${rest.length} more`;
+    nodes.push(
+      isWallMode() ? el("p", "subtle", more) : h("details", "", [el("summary", "subtle", more), alertList(rest)]),
+    );
+  }
+  return nodes;
+}
+
+// What to do about an alert is said on the page only: nobody types at the wall.
+function alertList(alerts) {
   const list = el("ul", "alert-list");
-  for (const alert of alerts.slice(0, limit)) {
+  for (const alert of alerts) {
     const item = el("li", `alert alert-${alert.severity}`);
+    const topic = alert.topic_key ? `topic ${alert.topic_key}: ` : "";
+    const nextStep = alert.next_step && !isWallMode() ? `: ${alert.next_step}` : "";
     item.append(
       statusBadge(
         alert.severity === "error" ? "critical" : "warning",
         alert.severity === "error" ? "Error" : "Warning",
       ),
+      el("span", "alert-message", `${topic}${alertText(alert)}${nextStep}`),
     );
-    item.append(el("span", "alert-message", alertText(alert)));
     list.append(item);
   }
-  const nodes = [list];
-  if (alerts.length > limit) {
-    nodes.push(
-      isWallMode()
-        ? el("p", "subtle", `and ${alerts.length - limit} more`)
-        : pageLink(`and ${alerts.length - limit} more in Activity`, "activity"),
-    );
-  }
-  return nodes;
+  return list;
 }
 
 // On the wall nothing scrolls and nothing is cut mid-line: show as many whole alerts as the panel holds
