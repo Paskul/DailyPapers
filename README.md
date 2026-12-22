@@ -34,7 +34,7 @@ paperwatch is early software. Read [Status](#status) before you rely on it.
 Further documents: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (how the code is put together),
 [docs/RANKING.md](docs/RANKING.md) (how papers are ranked, with measurements),
 [docs/PERFORMANCE.md](docs/PERFORMANCE.md) (time and cost of a day), [docs/DASHBOARD_API.md](docs/DASHBOARD_API.md)
-(the dashboard's JSON API), [docs/UPGRADING.md](docs/UPGRADING.md) (moving from an earlier layout),
+(the dashboard's JSON API), [docs/UPGRADING.md](docs/UPGRADING.md) (updating an installation),
 [SECURITY.md](SECURITY.md), [CONTRIBUTING.md](CONTRIBUTING.md), [CHANGELOG.md](CHANGELOG.md).
 
 ## Quick start
@@ -639,7 +639,8 @@ line below it. The usual ones:
 | `home privacy` (WARN) | run the `chmod go-rwx ...` it prints |
 | `providers pauses` (WARN) | nothing to do: the operation resumes by itself; `paperwatch status providers` says when |
 | `dashboard tailscale identity` (WARN) | the login header is ignored here; sign in with the token |
-| `database schema ... expected 1` | a database of an earlier layout: see [docs/UPGRADING.md](docs/UPGRADING.md) |
+| `database schema version is 1, this code expects 2` | after an update, stop paperwatch and run `paperwatch init`: see [docs/UPGRADING.md](docs/UPGRADING.md) |
+| `... and does not upgrade it` | a database of an earlier layout: see [docs/UPGRADING.md](docs/UPGRADING.md) |
 
 Then `paperwatch status` lists what needs attention (failed jobs, paused providers and models, held readings) with the
 command that tells more; `paperwatch status jobs` shows why jobs failed and `paperwatch retry-failed` queues them

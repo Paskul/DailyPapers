@@ -201,12 +201,13 @@ security issue, so say so in the pull request if a change touches any of them.
    column, and write its queries in one store module in `storage/` that takes a connection and returns frozen
    dataclasses. If the table refers to a paper, give it a retention rule (`storage/candidate_retention.py`; a test
    fails until you do).
-2. Until the first tagged release, the baseline schema is edited in place and `SCHEMA_VERSION` stays 1. After a
-   release, a change is a new entry at the end of `SCHEMA_MIGRATIONS` (`storage/schema/migrations.py`), the same
-   change in the area module, and `SCHEMA_VERSION` raised by one; `paperwatch init` applies pending migrations.
-   Never change a migration that has shipped.
-   `tests/test_database_schema.py` records a digest of the schema statements for each version and fails when they
-   change until the digest is updated, so a schema change is never made by accident.
+2. A schema version that is on the main branch never changes: somebody may have a database of it. So a change is three
+   edits: the area module, the same change as a new entry at the end of `SCHEMA_MIGRATIONS`
+   (`storage/schema/migrations.py`), and `SCHEMA_VERSION` raised by one. A new column stands last in its table, because
+   `ALTER TABLE ... ADD COLUMN` puts it there. `paperwatch init` applies the pending migrations.
+   `tests/test_schema_migrations.py` migrates a version-1 database with rows in every table and names whatever then
+   differs from a new database. `tests/test_database_schema.py` records a digest of the schema statements for each
+   version and fails when they change, so a schema change is never made by accident.
 
 ### A change to the ranker
 

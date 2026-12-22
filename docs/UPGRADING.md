@@ -1,7 +1,39 @@
-# Upgrading from an earlier layout
+# Upgrading
 
-This page is for an installation made from an earlier development version of paperwatch, before the current
-database layout. A fresh installation needs none of it.
+An update of paperwatch may need a newer version of the database. `paperwatch init` brings the database to it: see
+"An ordinary update". An installation from before the current database layout needs more steps: see "From an earlier
+layout". A fresh installation needs neither.
+
+## An ordinary update
+
+1. Stop paperwatch: Ctrl+C in `paperwatch run`, `docker compose down`, or stop the units
+   `paperwatch-collect.timer`, `paperwatch-report.timer` and `paperwatch-worker.service`.
+2. While the old version is still installed, write a backup: `paperwatch backup DIR`, with a directory outside the
+   home. The new version cannot back up the database before step 4.
+3. Update the code, then the package: `uv sync`, or `pip install -e .` in your virtual environment.
+4. Run `paperwatch init`. It keeps your settings and topics, writes a copy of the database to `state/backups/`, says
+   where that copy is, and migrates the database. A database that is up to date stays as it is.
+5. Start paperwatch again.
+
+With the one-file setup, do steps 1 and 2, update the code and run `./setup.sh`: it does the rest of steps 3 and 4 and
+starts the systemd units it manages. In Docker, update the code and run `docker compose build`,
+`docker compose run --rm paperwatch init` and `docker compose up -d`.
+
+Until step 4, every command except the dashboard stops with "database schema version is 1, this code expects 2".
+
+- The copy and the migration need about twice the size of the database as free disk space. `init` checks this first and
+  migrates nothing without a copy. It keeps the newest three copies; delete them when you no longer need them.
+- A migration that fails changes nothing. The message says why, and where the copy is.
+- `init` refuses a database that differs from the version it names, and lists what differs. A development state of
+  paperwatch can leave such a database; there is no migration for it.
+- An older version of paperwatch refuses a migrated database. To go back, stop paperwatch, delete
+  `state/paperwatch.sqlite3-wal` and `state/paperwatch.sqlite3-shm` if they exist, replace `state/paperwatch.sqlite3`
+  by the copy, and install the old version again. What was collected and read since then is lost.
+
+## From an earlier layout
+
+This part is for an installation made from an earlier development version of paperwatch, before the current database
+layout.
 
 Two things changed in a way that needs your hands: five settings are gone, and the database has a new layout.
 Nothing is migrated automatically; the steps below take a few minutes and lose no readable result. You can tell an
@@ -12,7 +44,7 @@ First, install the package again after you update the code: `uv sync`, or `pip i
 environment (`./setup.sh` runs `uv sync` as one of its steps). The `paperwatch` command of an earlier installation
 points at a module that no longer exists and stops with `ModuleNotFoundError: No module named 'paperwatch.cli'`.
 
-## 1. The settings file
+### 1. The settings file
 
 Your settings file keeps working once these five keys are removed. Every other earlier key is still valid. The
 loader refuses a file that still has one of them, and names every such key in one message:
@@ -51,7 +83,7 @@ Two names changed and the old ones still work for now, each with a note naming t
 `[setup] mode` now defaults to `"local"`. If you used the hardened deployment without writing the mode, add
 `mode = "hardened"` to `[setup]`.
 
-## 2. The database
+### 2. The database
 
 The database layout changed, and there is no migration. A database of the earlier layout is refused with a message, and
 paperwatch never modifies it.
@@ -72,7 +104,7 @@ What carries over, and what does not:
   feedback, labels, ratings, the history of runs, and the cache of downloaded sources and embeddings. Keep the moved
   directory as long as you want that record.
 
-## 3. A server with one-day pilot units of version 0.1
+### 3. A server with one-day pilot units of version 0.1
 
 Version 0.1 could install the units of a one-day trial on a hardened server (`paperwatch-pilot-*`, in
 `/etc/systemd/system`). This version no longer has them, and `./setup.sh` in hardened mode refuses to run while they
