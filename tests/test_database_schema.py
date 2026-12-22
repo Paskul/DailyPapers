@@ -16,13 +16,13 @@ from paperwatch.core.errors import DatabaseError, UnrecognizedDatabaseFile
 from paperwatch.storage import database as database_module
 from paperwatch.storage.database import (
     DatabaseFileState,
-    database_failure,
     initialize_database,
     inspect_database_file,
     open_initialized_database,
     read_application_id,
     read_schema_version,
 )
+from paperwatch.storage.database_failures import database_failure
 from paperwatch.storage.dispatch_order import dispatch_order_for_operator_request
 from paperwatch.storage.jobs import enqueue_job_if_absent
 from paperwatch.storage.schema import APPLICATION_ID, SCHEMA_AREAS, SCHEMA_STATEMENTS, SCHEMA_VERSION

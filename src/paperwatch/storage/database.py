@@ -21,6 +21,7 @@ from enum import StrEnum
 from pathlib import Path
 
 from paperwatch.core.errors import DatabaseError, UnrecognizedDatabaseFile
+from paperwatch.storage.database_failures import database_failure
 from paperwatch.storage.schema import APPLICATION_ID, SCHEMA_STATEMENTS, SCHEMA_VERSION
 from paperwatch.storage.schema.migrations import apply_schema_migrations
 
@@ -54,27 +55,6 @@ def unrecognized_database_error(database_path: Path, inspection: DatabaseFileIns
         expected_schema_version=SCHEMA_VERSION,
         expected_application_id=APPLICATION_ID,
     )
-
-
-def database_failure(database_path: Path, action: str, sqlite_error: sqlite3.Error) -> DatabaseError:
-    """The error for a SQLite failure that is not "this is the wrong kind of file": a permission problem, a read-only
-    place, a lock held by another process, or damage, each with the hint that fits."""
-    message = str(sqlite_error).lower()
-    if "locked" in message or "busy" in message:
-        hint = (
-            "another paperwatch process holds the database; wait for it to finish, or stop it "
-            "(`paperwatch status` shows what is running), then try again"
-        )
-    elif "readonly" in message or "read-only" in message or "unable to open" in message or "permission" in message:
-        hint = (
-            "this account cannot read and write the database and the directory that holds it (SQLite needs to write "
-            "next to it); check the permissions of the `state` directory and run paperwatch as the account that owns it"
-        )
-    elif "malformed" in message or "corrupt" in message:
-        hint = "the file is damaged; restore it from a backup (`paperwatch backup`) or from the latest copy you have"
-    else:
-        hint = "check that the file exists, is readable and writable by this account, and is not on a read-only disk"
-    return DatabaseError(f"cannot {action} database {database_path}: {sqlite_error}", operator_hint=hint)
 
 
 @dataclass(frozen=True)
