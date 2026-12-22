@@ -187,8 +187,8 @@ batch. `base.py` is the single path that runs one: it checks the context budget 
 takes an inference slot, reserves hosted spend, validates the answer against the schema and the host-side rules,
 corrects citations where that needs no guessing (`answer_salvage`), repairs once, and records the call.
 `evidence_checks` holds the one rule for quotations and numbers that every role uses; `quotation_matching` says what
-may differ between a quotation and its passage. `batch_route` decides per call whether it waits for a batch. A changed
-prompt or schema bumps the role's `prompt_version`.
+may differ between a quotation and its passage, and `stated_numbers` reads the numbers a text states. `batch_route`
+decides per call whether it waits for a batch. A changed prompt or schema bumps the role's `prompt_version`.
 
 ### `pipeline`
 

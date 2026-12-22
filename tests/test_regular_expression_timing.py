@@ -2,7 +2,8 @@
 
 A seed item's note or extra field and the text escaped into Markdown are chosen by others (a shared library, a
 paper's authors, a model). A pattern that rescans the text from every start position turns a long run of newlines or
-letters into minutes of work, so these inputs must finish quickly and still give the same results as before.
+letters into minutes of work, so these inputs must finish quickly and still give the same results as before. The same
+holds for the numbers and quotations the evidence checks read in a paper and in an answer.
 """
 
 from __future__ import annotations
@@ -13,6 +14,8 @@ import time
 import pytest
 
 from paperwatch.core.seed_records import find_arxiv_id, find_doi
+from paperwatch.roles.evidence_checks import check_numbers_occur_in_passages
+from paperwatch.roles.quotation_matching import quotation_occurs_in
 from paperwatch.security.markdown_safety import defang_web_addresses, escape_untrusted_inline_text
 from paperwatch.topics.seeds.csl_json_items import parse_csl_json_export
 
@@ -65,3 +68,15 @@ def test_a_long_token_is_defanged_and_escaped_quickly(token_length):
 )
 def test_every_web_address_is_still_defanged(text, defanged):
     assert defang_web_addresses(text) == defanged
+
+
+@pytest.mark.parametrize(
+    "piece",
+    ["1", "1 ", "1,", "1, 000", "1.", "1x", "1e", "1e - ", "10 ", "10^", "10-", "1 × 10", "⁰", "[1", "[1,", "a-"]
+    + ["level ", "level 1 to ", "levels 1 to 50, ", " ", "'", "^", "̸ "],
+)
+def test_a_long_run_of_number_like_text_is_checked_quickly(piece):
+    text = piece * (30_000 // len(piece))
+    assert seconds_taken(check_numbers_occur_in_passages, text, ["P1"], {"P1": text}, "claim") < TIME_BUDGET_SECONDS
+    assert seconds_taken(quotation_occurs_in, "some quoted words", text) < TIME_BUDGET_SECONDS
+    assert seconds_taken(quotation_occurs_in, text, f"{text} and more") < TIME_BUDGET_SECONDS

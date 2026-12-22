@@ -19,9 +19,9 @@ from paperwatch.roles.evidence_checks import (
     check_numbers_occur_in_passages,
     find_numbers_backed_by_passage,
     find_numbers_needing_evidence,
-    normalize_number_text,
 )
 from paperwatch.roles.keyed_evidence import quote_stating_numbers
+from paperwatch.roles.stated_numbers import normalize_number_text
 
 HOSTILE_NUMBER_TEXTS = [
     "the error was 1e400000000 and 2e400000000",

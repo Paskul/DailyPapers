@@ -59,6 +59,7 @@ from paperwatch.roles.evidence_checks import (
     PassageTextById,
     find_numbers_backed_by_passage,
     find_numbers_needing_evidence,
+    find_unbacked_numbers,
     find_words_around_number,
     number_is_backed,
     number_value_text,
@@ -217,11 +218,10 @@ class NumberSources:
 
     def missing_numbers(self, stated_text: str, cited_passage_ids: Sequence[str]) -> list[str]:
         """The numbers of `stated_text` that no cited passage states."""
-        return [
-            number
-            for number in find_numbers_needing_evidence(stated_text)
-            if not any(self.states(passage_id, number) for passage_id in cited_passage_ids)
-        ]
+        cited_numbers: set[str] = set()
+        for passage_id in cited_passage_ids:
+            cited_numbers |= self.numbers_by_passage_id.get(passage_id, set())
+        return find_unbacked_numbers(stated_text, cited_numbers)
 
 
 def _passage_states(passage_numbers: set[str] | None, number: str) -> bool:
