@@ -11,7 +11,7 @@ read when any of these holds:
       - the local sources folder holds a file named by one of its identifiers (local_source_files.py);
   * it has an arXiv edition or an arXiv id, full-text downloads are allowed (`collection.daily_source_text_budget`
     above 0), and fewer than MAXIMUM_ACQUISITION_ATTEMPTS attempts to fetch its text have failed. arXiv's PDFs are
-    open; without the extractor its HTML version is read, which few of its papers lack.
+    open; without the extractor its HTML version is read, which few of its newer papers lack.
 An OpenAlex content PDF does not count: OpenAlex has one for few of the works whose abstract it lacks, and nothing
 in the catalog says which. Nothing here opens a network connection or reads a file; it lists the local folder only.
 """

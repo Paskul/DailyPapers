@@ -183,8 +183,9 @@ For a short first look, read abstracts only: set `[collection] daily_source_text
   [settings/collector_credentials.example.toml](settings/collector_credentials.example.toml)). Without a key the
   historical search advances slowly by design (a few pages per topic per run); older core literature then arrives
   mainly through the [core references](#how-it-works) and the references of papers that were read.
-- **Full text from PDFs.** Most arXiv papers have an HTML version, which is read in full without further setup. PDFs
-  need a container runtime; without one, all other papers are read from their abstracts. See [Full text](#full-text).
+- **Full text from PDFs.** arXiv makes an HTML version of nearly every paper sent in as LaTeX since December 2023, and
+  is adding older ones. It is read in full without further setup. PDFs need a container runtime; without one, all other
+  papers are read from their abstracts. See [Full text](#full-text).
 - **The dashboard and the daily schedule.** `paperwatch run --dashboard` keeps everything running. See
   [Running every day](#running-every-day).
 
@@ -765,13 +766,15 @@ container there is no PDF extractor, so papers without an HTML version on arXiv 
 paperwatch is early software (version 0.1.0). It has not run unattended for weeks anywhere. What the developers
 exercised, by December 2026:
 
-- The offline test suite (about 2,000 tests) and the demo, on macOS. The CI workflow is set up to run the tests on
+- The offline test suite (about 2,700 tests) and the demo, on macOS. The CI workflow is set up to run the tests on
   Linux and macOS on every push.
 - The Docker setup and the hardened Linux deployment are tested only by the
   [Deployment workflow](.github/workflows/deployment.yml), which is set up to run them on GitHub's Ubuntu machines
   (on changes to their files and weekly), without a model, a model download, or an API key. Its latest run says what
   works.
 - Live collection from arXiv, OpenAlex and Semantic Scholar on three public topics.
+- The reader of arXiv's HTML versions, on nine real papers from 2002 to 2024 (machine learning, robotics, physics,
+  mathematics), whose text was looked at by hand.
 - Live trials end to end, with a small real model answering every role through a test harness (each role's exact
   request written to a file, the answer read back and checked by the host as a backend's answer would be). The last
   one, on one public topic, ran without a provider key and without the PDF extractor: one full day (`run --once`, 20
@@ -782,8 +785,9 @@ exercised, by December 2026:
   not show, the report did not mention the other readings, and on the second day the reading slots went to the
   previous day's leftovers before the new papers were rated.
 - The changes made after the last trial (the comparison rule, the report's "Also read" list, `collect
-  --await-ratings` and its follow-up pass, the waits after failed requests, the rate-limit rule, `evaluate ranking
-  --labels`, `evaluate reading`) have run in offline tests only, not live.
+  --await-ratings` and its follow-up pass, the short list that moves on, full texts from arXiv's HTML versions, the
+  waits after failed requests, the rate-limit rule, `evaluate ranking --labels`, `evaluate reading`) have run in offline
+  tests only, not live.
 - The dashboard, looked at in one Chromium-based browser on a Mac, at phone, laptop and wall-screen sizes, on demo
   data.
 
@@ -791,8 +795,8 @@ What was not run by anyone:
 
 - this version's hardened Linux deployment on a server that stays up: reboots, a local model, the scheduled
   collection, and a hosted model;
-- a reading of a PDF through the extractor's container: every trial reading was from abstracts (a CI job is set up to
-  build the image and extract one PDF on Linux, but no reading has used it);
+- a reading of a full text by a real model on this version: every reading of the last trial was from abstracts (a CI
+  job is set up to build the extractor image and extract one PDF on Linux, but no reading has used it);
 - Docker on macOS or Windows, and the container with a model or over days;
 - a local llama.cpp server on this version;
 - the hosted API: no key was available, so the hosted backend and its batch route were tested only against a fake

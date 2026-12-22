@@ -94,7 +94,8 @@ An installation made from an earlier development version needs the steps in
 - The collect that searches keeps reading slots open for the ratings it asks for (`collect --await-ratings`): a topic
   whose newly found papers wait for a rating spends none of its share yet, and the follow-up `collect
   --skip-searches` fills the slots from all ratings, best first. The follow-up pass is guaranteed in `run` and
-  `run --once`: it runs as soon as the ratings arrive, at the latest 60 minutes after the collect started.
+  `run --once`: it runs as soon as the ratings arrive, at the latest 60 minutes after the collect started, unless the
+  day's slots are used.
 - Comparisons are queued only for reviews whose best topic score reaches `[report] minimum_reading_priority`, so the
   daily limit goes to papers the report shows.
 - Promotion takes the best-ranked papers and skips only near-duplicates. Possible copies of a paper are kept out of the
@@ -108,6 +109,19 @@ An installation made from an earlier development version needs the steps in
 - `paperwatch evaluate ranking` measures the production ranking path on a graded corpus, held-out seeds or the
   assessor's ratings, and with `--labels FILE.csv` against your own yes/no grades: `label-sample` writes the sheet to
   fill in. Grades never train the ranking. `screening-calibration` helps to check it too.
+
+### Reading papers
+
+- A paper on arXiv is read from arXiv's HTML version, in which tables, exponents and subscripts survive. Its PDF is
+  used when there is no HTML version or a broken one. This needs no container, so a home without the PDF extractor now
+  reads most new arXiv papers in full.
+- The papers chosen after the ratings get their full text. Before, the pass that chooses most of a day's papers
+  downloaded nothing, so `run` and `run --once` read nearly all of them from their abstracts, also with a working PDF
+  extractor. `collect --skip-searches` now skips only the searches; `[collection] daily_source_text_budget = 0` keeps
+  every run from downloading full texts.
+- The headings of ICLR and IEEE papers are recognized in the text of a PDF, so their reference lists no longer go to the
+  model as if they were part of the paper. Table cells that look like page numbers are kept, and "10⁶" stays 10^6
+  instead of becoming 106.
 
 ### Models
 
@@ -162,7 +176,7 @@ An installation made from an earlier development version needs the steps in
   minutes before it goes on.
 - `paperwatch backup` no longer writes an empty copy when the path of the home holds `#` or `?`.
 - A paper comes back into a report as an update only when the text of its new version changes a result's number or an
-  assumption, not when the second reading words them differently.
+  assumption, not when the second reading words them differently or the PDF of one version lost a superscript.
 
 ### Security
 

@@ -49,6 +49,13 @@ answers, papers are still chosen by the ranking alone, after `max_wait_hours`.
 
 Some things work differently from the first run on:
 
+- Papers are read in full, and that takes longer. The run that chooses most of a day's papers used to download nothing,
+  so they were read from their abstracts, also with a working PDF extractor. Now it fetches their full text, first
+  arXiv's HTML version (which needs no container), then the PDF. On the workstation of [PERFORMANCE.md](PERFORMANCE.md)
+  a full text took a median of 28 minutes and an abstract 3. New releases are read first, then the best-ranked older
+  papers; what is not read by the time of the report comes into the next one. With a hosted model the readings cost
+  more, within the limits of `[spend]`. To read fewer papers, lower `[screening] daily_promotion_limit` (30); to read
+  abstracts only, set `[collection] daily_source_text_budget = 0`.
 - `collection.historical_candidates_per_topic = 300`, the old default that every earlier settings file holds, is read
   as the new default of 8,000. Historical searches that had ended at 300 go on, spread over many runs. Write another
   number to limit them.
