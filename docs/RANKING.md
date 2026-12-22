@@ -549,6 +549,38 @@ A comparison is queued only for a review whose best topic score reaches `[report
 daily comparison limit goes to papers the report shows. Its partner is the closest comparable review and need not
 reach the threshold.
 
+## What the searches reach
+
+Ranking sees only what `collect` found. Per approved phrase:
+
+* **Recent OpenAlex window**: publication dates from 14 days (`openalex_recent_window_days`) before the last sweep up
+  to today, every 12 hours.
+* **Late listings**: OpenAlex lists some works weeks after their publication date. Once a week the dates from 90 days
+  (`openalex_late_window_days`) before the last such pass up to the recent window are searched again. Results come by
+  relevance, not by when they were listed, so a pass reads the 10 most relevant pages (1,000 works) per phrase and no
+  more. Cost for a topic with five phrases: at most 50 requests, $0.05 a week at $0.001 a search page. Without an
+  OpenAlex key only first pages are served: 5 requests, $0.005.
+* **Historical search**: arXiv and OpenAlex over 8 publication windows back to 1940, until the topic's
+  `historical_candidates_per_topic` (8,000, shared between its phrases) is used up or the providers have no more.
+* **Citing works** of seeds and well-rated readings: all of them once, then a weekly re-check that reads again the 90
+  days before the newest one seen.
+
+Not found: a work OpenAlex lists more than about 90 days after its publication date (unless the historical search has
+not reached its window yet, or a citing or related route leads to it); a late-listed work beyond the 1,000 most
+relevant of its phrase; and anything no phrase, category or followed paper leads to.
+
+**The historical budget.** A run reads at most 6 pages per topic (`historical_pages_per_topic_per_run`), and every
+(phrase, provider, window) search gets its first page before any gets its second. Five phrases make 80 such searches,
+so 300 candidates per topic (the earlier default) cost about as many requests as 8,000 and kept a small part of what
+they fetched. In an offline run with the fake providers (five phrases, more than enough results everywhere), 300 was
+reached after 15 runs and 75 search requests, 8,000 after 17 runs and 85. A topic with one phrase has 16 searches, so
+8,000 takes it to about 80 pages, 14 runs. Half the pages are OpenAlex searches, about $0.05 once, out of a free
+key's $0.95 a day. A topic with five phrases adds at most about 500 candidates per run; at 425 abstracts in 30 s
+([PERFORMANCE.md](PERFORMANCE.md)) that is about 35 s of embedding per run, under 10 minutes for all 8,000. With
+8,000 already screened candidates, a `collect --skip-searches` took 0.7 s with the hashing embedder. What the
+historical search found is kept for as long as the topic is active: candidate retention would otherwise delete
+papers the finished search does not fetch again. The survey recall above was measured with a budget of 300.
+
 ## Core references
 
 A live `collect` reads the OpenAlex reference lists of each topic's 100 best-ranked candidates (by fused score) and

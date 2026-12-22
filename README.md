@@ -200,10 +200,10 @@ deployment: see [Setup script](#setup-script-and-the-hardened-linux-deployment).
 ```
 
 1. **Collect** (`paperwatch collect`) asks the paper providers for candidates: each topic's arXiv categories, keyword
-   searches for its approved phrases (recent and, with a bounded budget, older work), papers that cite or are related
-   to papers the topic already values, recommendations, and the **core references**: the works that several of a
-   topic's best candidates cite, which are mostly the older papers a field builds on. Every paper is stored once,
-   however many routes report it.
+   searches for its approved phrases (recent work, a weekly second look for work OpenAlex lists late, and, with a
+   bounded budget, older work), papers that cite or are related to papers the topic already values, recommendations,
+   and the **core references**: the works that several of a topic's best candidates cite, which are mostly the older
+   papers a field builds on. Every paper is stored once, however many routes report it.
 2. **Rank.** Every candidate gets a score for every active topic, on your CPU: similarity to the question and to the
    topic's example papers, word overlap, your feedback, how it was found, and citations, fused into one number
    ([docs/RANKING.md](docs/RANKING.md)).
