@@ -5,7 +5,7 @@ Two kinds of text are read:
     passage T1 holding the title, so the reviewer can say "insufficient evidence" while citing what it saw;
   * the text the sandboxed extractor produced (state/cache/sources/<edition>/<hash>.txt): pdftotext separates PDF
     pages with form feeds (\\f), so passages carry page numbers, and pdf_layout.py undoes what the page layout does
-    to headings; the XML dumper marks headings with "## ".
+    to headings and page numbers; the XML dumper marks headings with "## ".
     Body passages are ids P1, P2, ... in document order.
 Ids depend only on the text and on PASSAGE_SEGMENTATION_VERSION, so the same saved edition always yields the same
 passages: a review's evidence pointers stay valid, and validation can rebuild them from the cached file.
@@ -164,7 +164,6 @@ LONE_SECTION_NUMBER_PATTERN = re.compile(r"[1-9]\d?(?:\.[1-9]\d?){0,3}\.?")
 MINIMUM_CHARACTERS_OF_TEXT_LINE = 30  # a line of running text, also in a paper with two columns
 SENTENCE_END_CHARACTERS = tuple(".!?:")
 SENTENCE_BOUNDARY_PATTERN = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9(\"“])")
-PAGE_NUMBER_ONLY_PATTERN = re.compile(r"^(?:page\s+)?\d{1,4}(?:\s*(?:/|of)\s*\d{1,4})?$", re.IGNORECASE)
 HYPHENATED_LINE_END_PATTERN = re.compile(r"[A-Za-z]-$")
 
 
@@ -247,9 +246,8 @@ def segment_extracted_text(
                 open_section = _open_section_for_heading(heading, open_section)
                 block_lines.pop(0)
             paragraph_text = clean_passage_text(join_extracted_lines(block_lines))
-            if not paragraph_text or PAGE_NUMBER_ONLY_PATTERN.match(paragraph_text):
-                continue
-            raw_paragraphs.append((page_number, open_section, paragraph_text))
+            if paragraph_text:
+                raw_paragraphs.append((page_number, open_section, paragraph_text))
 
     bounded_paragraphs = _merge_and_split_paragraphs(raw_paragraphs, passage_max_characters, passage_min_characters)
     return tuple(

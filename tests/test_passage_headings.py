@@ -1,9 +1,10 @@
-"""The headings and section numbers of a PDF, as pdftotext prints them for common LaTeX styles.
+"""The headings, section numbers and page numbers of a PDF, as pdftotext prints them for common LaTeX styles.
 
 * Small capitals come out split ("I NTRODUCTION", "IV. E XPERIMENTS", "R EFERENCES"). An ICLR or IEEE style paper is
   cut into the same sections as the same paper in plain type, so its references are not sent to the model and a full
   reading is not recorded as partial. A real one-letter word ("A METHOD FOR ...") stays a word.
 * A section number that stands alone above its heading is joined to it; a tick of an axis or a table cell is not.
+* A lone number is removed only where it is a page number: at the edge of a page, in step with the pages.
 """
 
 from __future__ import annotations
@@ -152,13 +153,13 @@ def test_split_capitals_are_joined_only_with_evidence(heading, title, kind):
 def test_capitals_in_running_text_and_marked_headings_are_left_alone():
     sentence = "We compare O UR M ETHOD with plan B OF the team."
     assert whole_text(f"{sentence}\n\n{PARAGRAPH}").startswith(sentence)
-    marked = segment(f"## Method\n\n3.1\n\nRobots\n\n{LINE}")  # XML text marks its headings: nothing to repair
+    marked = segment(f"## Method\n\n3\n\nRobots\n\n{LINE}")  # XML text marks its headings: nothing to repair
     assert {passage.section_title for passage in marked} == {"Method"}
-    assert " ".join(passage.text for passage in marked) == f"3.1 Robots {LINE}"
+    assert " ".join(passage.text for passage in marked) == f"3 Robots {LINE}"
 
 
 # --------------------------------------------------------------------------------------------------------------------
-# Section numbers
+# Section numbers and page numbers
 # --------------------------------------------------------------------------------------------------------------------
 
 
@@ -168,9 +169,44 @@ def test_a_lone_number_above_a_numbered_heading_is_not_its_section_number():
 
 
 def test_lone_numbers_that_are_not_section_numbers_make_no_heading():
-    axis = "0.5\n\n2.5\n\nTraining Steps\n\nFigure 1: Accuracy over training steps for each of the models."
-    table = "Robots\n12\n\nEpisodes\n200"
+    axis = "0.5\n\n20\n\nTraining Steps\n\nFigure 1: Accuracy over training steps for each of the models."
+    table = "Robots\n12\n\nEpisodes\n\n200"
     text = f"2 Method\n\n{PARAGRAPH}\n\n{axis}\n\n{table}\n\n{PARAGRAPH}"
     assert {passage.section_title for passage in segment(text)} == {"2 Method"}
-    assert "0.5 2.5 Training Steps Figure 1" in whole_text(text)
+    assert "0.5 20 Training Steps Figure 1" in whole_text(text)
     assert "Robots 12 Episodes 200" in whole_text(text)
+
+
+def test_table_cells_stay_and_only_page_numbers_go():
+    table = "Table 1: Episodes\n\nRobots\n\n3\n\nEpisodes\n\n200\n\nRuns\n\n5"
+    pages = [f"{PARAGRAPH}\n\n{table}\n\n{PARAGRAPH}\n\n{number}\n\n(4)\n" for number in range(1, 5)]
+    text = whole_text("\f".join(pages))
+    assert text.count("Table 1: Episodes Robots 3 Episodes 200 Runs 5 The impact") == 4
+    assert text.count("monitor. (4)") == 4  # the page number went, the number of an equation after it stayed
+
+
+def test_page_numbers_are_found_at_the_top_and_when_a_journal_continues_its_numbering():
+    pages = [f"{number}\n\nExample Journal\n\n{PARAGRAPH}\n\n7" for number in range(1311, 1315)]
+    assert whole_text("\f".join(pages)) == " ".join(
+        f"Example Journal {' '.join([LINE] * 4)} 7" for _ in pages
+    )  # the cells "7" at the bottom keep no step with the pages
+
+
+def test_a_section_number_at_the_top_of_the_page_with_the_same_number_is_kept():
+    pages = [f"{PARAGRAPH}\n{number}\n" for number in range(1, 4)] + [f"4\n\nExperiments\n\n{PARAGRAPH}\n4\n"]
+    passages = segment("\f".join(pages))
+    assert (passages[-1].section_title, passages[-1].page_number) == ("4 Experiments", 4)
+    assert all(passage.text.endswith("monitor.") for passage in passages)  # the last line of each page went
+
+
+def test_a_section_number_near_the_end_of_the_page_with_the_same_number_is_kept():
+    pages = [f"{number}\n\nA. Author\n\n{PARAGRAPH}" for number in range(1, 4)]
+    pages.append(f"4\n\nA. Author\n\n{PARAGRAPH}\n\n4\n\nExperiments\n\n{PARAGRAPH}")
+    assert segment("\f".join(pages))[-1].section_title == "4 Experiments"
+
+
+def test_a_number_out_of_step_or_without_pages_is_text():
+    out_of_step = "\f".join([f"{PARAGRAPH}\n\n200", PARAGRAPH, f"{PARAGRAPH}\n\n64"])
+    assert whole_text(out_of_step).endswith("monitor. 64") and " 200 " in whole_text(out_of_step)
+    assert whole_text(f"{PARAGRAPH}\n\n1").endswith("monitor. 1")
+    assert whole_text(f"{PARAGRAPH}\n\nPage 1 of 1\f").endswith("monitor.")  # one page with its own number
