@@ -57,8 +57,13 @@ An installation made from an earlier development version needs the steps in
 - New discovery routes: citing works, OpenAlex semantic search, related works, Semantic Scholar recommendations,
   and the core references of each topic's best candidates (the works several of them cite).
 - Every provider record becomes a candidate, bounded only by a per-run safety limit; candidates that never mattered
-  are deleted after 90 days. Works of non-research types and other languages are left out.
-- Each approved phrase gets its own historical search, weighted toward recent years.
+  are deleted after 90 days, except what the historical search of an active or paused topic found. Works of
+  non-research types and other languages are left out.
+- Each approved phrase gets its own historical search, weighted toward recent years. It looks at up to 8,000 works
+  per topic, spread over many runs (`[collection] historical_candidates_per_topic`, 300 before). A search that had
+  ended at the old limit goes on, and a settings file that still holds the old default of 300 gets the new one.
+- A weekly search finds the works that OpenAlex lists up to 90 days after their publication, which a daily search by
+  date never sees (`[collection] openalex_late_window_days`). The weekly look at who cites a paper finds late works too.
 - Without an OpenAlex key, the keyless daily allowance is spent on discovery and the collector stops when it is
   spent.
 - A refusal that may pass is retried once; a repeated 429 pauses only the refused operation. `status` and `doctor`
@@ -93,7 +98,8 @@ An installation made from an earlier development version needs the steps in
 - Candidates without an abstract are ranked against each other and, when no text can be read, listed in the report
   by title instead of being read from the title.
 - `paperwatch evaluate ranking` measures the production ranking path on a graded corpus, held-out seeds or the
-  assessor's ratings; `label-sample` and `screening-calibration` help to check it.
+  assessor's ratings, and with `--labels FILE.csv` against your own yes/no grades: `label-sample` writes the sheet to
+  fill in. Grades never train the ranking. `screening-calibration` helps to check it too.
 
 ### Models
 
@@ -101,6 +107,11 @@ An installation made from an earlier development version needs the steps in
 - A hosted backend for the Anthropic API, off unless `[privacy] allow_hosted_models = true`, with daily and monthly
   spend limits that reserve each call's worst case, the provider's refusal fallback, and an optional batch route at
   half the price.
+- Claude Opus 5.6 and Claude Sonnet 5.6 are known models. The lists of their answers have a closing item, because
+  these models may stop a list after its first item. Opus 5.6 needs 30-day data retention at Anthropic.
+- An answer that a hosted model did not finish is discarded and asked for once more, instead of being read as complete.
+- `paperwatch evaluate reading OUTPUT.md` reads papers in one call and section by section, and writes both readings
+  side by side without saying which is which, so that you can judge which way your model reads better.
 - The worker runs several jobs at once, bounded by each model's slots, and reads a paper's sections side by side.
 - The host corrects citations where that needs no guessing before it rejects an answer, and keeps the answers it
   rejected or corrected. A number in a claim must be stated by a cited passage.
@@ -112,6 +123,10 @@ An installation made from an earlier development version needs the steps in
 - An operator signs in with a token or a proved Tailscale login and can steer topics and papers; changes go through
   a separate request inbox. `[dashboard] viewer_access` (`results`, `status`, `none`) sets what everyone else reads.
 - `[display] banner` adds a line to every report, note and the dashboard.
+- The daily report gives each paper's main result and one limitation, each with its evidence. The report page shows
+  them too, links to the paper itself, and has the buttons Relevant and Not relevant.
+- The paper page shows the reading priority that counts, not the one the model proposed, and the papers list keeps
+  the rows you loaded when it refreshes.
 - Reading slots that a collect keeps open while new abstracts await their ratings are shown as kept open, never as
   empty, on the dashboard and in `paperwatch status`; a triage fallback to the fused order is an alert, so it also
   shows on the wall screen.
@@ -119,6 +134,24 @@ An installation made from an earlier development version needs the steps in
   sentences, as many whole alerts as fit and a count of the rest). The header names the weekday a token session ends.
 - The session answer carries `page_version`, a hash of the page's files: a wall screen left open across an upgrade
   reloads itself, and any other open page says "paperwatch was updated: reload the page".
+
+### Keeping it running
+
+- `paperwatch status` and the dashboard show one list of alerts. New in it: a collection or report that is overdue, a
+  `paperwatch run` that died, readings that no worker takes, and a report that was started and never published. The
+  dashboard says whether `paperwatch run` keeps the schedule.
+- A report that crashed is finished before the next one, with the papers it had chosen. After three failed tries it is
+  set aside and named. Only a published report counts as having recommended a paper.
+- `paperwatch run` stops a collect after two hours, and a report 20 minutes after the writer's deadline, and tries
+  again. Closing its terminal stops the worker and the dashboard too.
+- A database of version 1 is migrated by `paperwatch init` ([docs/UPGRADING.md](docs/UPGRADING.md)). Version 2 makes
+  the dashboard and the clean-up of old candidates faster. `init` first writes a copy to `state/backups/` and keeps the
+  newest three; it migrates nothing while paperwatch still runs or when the database does not match its version.
+- A full disk is named as the cause. The reading it interrupts is not counted as failed, and the worker waits ten
+  minutes before it goes on.
+- `paperwatch backup` no longer writes an empty copy when the path of the home holds `#` or `?`.
+- A paper comes back into a report as an update only when the text of its new version changes a result's number or an
+  assumption, not when the second reading words them differently.
 
 ### Security
 
@@ -141,7 +174,11 @@ An installation made from an earlier development version needs the steps in
 - The one-day pilot scripts and units are removed. A server that still has the pilot units of 0.1 is told by
   `setup.sh` to finish them first with `sudo systemctl start paperwatch-pilot-finish.service`.
 - The hardened deployment's checklist moved to [docs/HARDENED_CHECKLIST.md](docs/HARDENED_CHECKLIST.md).
-- A `Dockerfile` and `compose.yaml` for the local mode (untested), and a macOS test job in CI.
+- A `Dockerfile` and `compose.yaml` for the local mode, and a macOS test job in CI. The Deployment workflow starts the
+  Docker setup and installs the hardened deployment on a fresh Ubuntu machine, for every pull request and every week.
+- The hardened deployment installs under a strict umask, does not fail its access check when no PDF extractor is set
+  up, leaves a running worker alone when `./setup.sh` runs twice before you log in again, and stops before it changes
+  anything when `sudo`, `systemctl` or `nft` is missing.
 - The README, SECURITY.md, CONTRIBUTING.md and the documents under `docs/` were rewritten to match the code; the
   README shows the dashboard and its wall mode on the demo's data.
 - A test records a digest of the database schema, so a schema change is always deliberate.
