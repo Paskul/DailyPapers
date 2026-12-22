@@ -1,5 +1,5 @@
-"""`paperwatch init`: create the home layout, write default config files (never overwriting), create the database,
-and import topics.toml into a database that has no topics yet.
+"""`paperwatch init`: create the home layout, write default config files (never overwriting), create the database or
+migrate an older one (after a copy of it), and import topics.toml into a database that has no topics yet.
 
 What init creates is private to the account (core/private_file_creation.py): the home and its state, cache and local-sources
 directories 0700, config.toml and topics.toml 0600, the database 0600 (its -wal and -shm files follow it). Existing
@@ -25,6 +25,7 @@ from paperwatch.core.private_file_creation import (
 )
 from paperwatch.models.embedding_model_registry import look_up_pinned_embedding_model
 from paperwatch.storage.database import initialize_database, open_initialized_database
+from paperwatch.storage.database_snapshot import MIGRATION_BACKUPS_KEPT
 from paperwatch.storage.topic_store import count_topics
 from paperwatch.topics.topic_file import apply_topic_entries, read_topics_file
 
@@ -62,6 +63,11 @@ def run_init_command(home_dir: Path, arguments: argparse.Namespace | None = None
         print(
             f"database {app_config.database_path} migrated "
             f"v{initialization.version_before} -> v{initialization.version_after}"
+        )
+    if initialization.backup_path is not None:
+        print(
+            f"backup   {initialization.backup_path} (the database as it was; "
+            f"the newest {MIGRATION_BACKUPS_KEPT} such copies are kept)"
         )
 
     _import_topics_file_into_empty_database(app_config.database_path, home_dir / TOPICS_FILE_NAME)

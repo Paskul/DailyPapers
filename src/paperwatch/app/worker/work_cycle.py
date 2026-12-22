@@ -12,9 +12,9 @@ a long paper are kept, so the next run continues with the first missing section.
 batch (paperwatch.core.batch_wait) is parked without using an attempt until the batch answers.
 
 An error while the result is committed or the job is settled never escapes the cycle with the job still claimed: a
-busy database sends the job back without using an attempt, and any other error is charged as a failed attempt that
-names what failed. Saved reading stages are kept either way, so a retry repeats only the calls whose results were
-not saved.
+busy database or a full disk sends the job back without using an attempt, and any other error is charged as a failed
+attempt that names what failed. Saved reading stages are kept either way, so a retry repeats only the calls whose
+results were not saved.
 """
 
 from __future__ import annotations
@@ -43,6 +43,7 @@ from paperwatch.models.service_guard import ensure_model_service_available
 from paperwatch.storage.activity_log import COMPONENT_WORKER, recorded_activity
 from paperwatch.storage.catalog import set_paper_status
 from paperwatch.storage.database import write_transaction
+from paperwatch.storage.database_failures import DISK_FULL_HINT, is_disk_full_error
 from paperwatch.storage.jobs import (
     ATTEMPT_SETTLEMENT_FAILED_PERMANENTLY,
     ATTEMPT_SETTLEMENT_LEASE_LOST,
@@ -226,6 +227,8 @@ def _run_claimed_job(app: AppContext, claimed_job: ClaimedJob) -> WorkCycleRepor
     except PaperwatchError as failure:
         return _settle_failed_job(app, claimed_job, failure)
     except Exception as unexpected_exception:  # a bug: charge the attempt so it cannot loop forever
+        if is_disk_full_error(unexpected_exception):
+            raise  # no bug: _settle_after_error_outside_handler releases the job
         LOGGER.exception("unexpected error while handling %s", claimed_job.job_id)
         return _settle_failed_job(app, claimed_job, UnexpectedWorkerError(repr(unexpected_exception)))
 
@@ -264,6 +267,13 @@ class DatabaseBusyWhileSettling(PaperwatchError):
     failed_component = "database"
 
 
+class DiskFullWhileSaving(PaperwatchError):
+    """The database could not grow while the job's results were written; the job goes back to the queue without using
+    an attempt (it is not the job's fault)."""
+
+    failed_component = "database"
+
+
 def is_database_busy_error(error: BaseException) -> bool:
     """True for SQLite's "database is locked" / "database is busy": another writer held the lock past the busy
     timeout. Waiting and trying again is the remedy; nothing is wrong with the job."""
@@ -277,15 +287,22 @@ def is_database_busy_error(error: BaseException) -> bool:
 
 
 def _settle_after_error_outside_handler(app: AppContext, claimed_job: ClaimedJob, error: Exception) -> WorkCycleReport:
-    """Settle a job after its commit or settlement raised. A busy database releases it without using an attempt; a
-    PaperwatchError is settled as the handler's own would be; anything else is charged as a failed attempt whose
-    message names what failed, so a result that can never be written ends as `failed` instead of looping."""
+    """Settle a job after its commit or settlement raised, or after its handler met a full disk. A busy database and a
+    full disk release it without using an attempt; a PaperwatchError is settled as the handler's own would be;
+    anything else is charged as a failed attempt whose message names what failed, so a result that can never be
+    written ends as `failed` instead of looping."""
     failure: PaperwatchError
     if is_database_busy_error(error):
         LOGGER.warning("database busy while settling %s: %s", claimed_job.job_id, error)
         failure = DatabaseBusyWhileSettling(
             f"the database was locked by another writer while the result of {claimed_job.kind} {claimed_job.job_id} "
             f"was saved ({error}); it goes back to the queue without using an attempt"
+        )
+    elif is_disk_full_error(error):
+        LOGGER.error("the disk is full; the result of %s was not saved: %s", claimed_job.job_id, error)
+        failure = DiskFullWhileSaving(
+            f"the disk is full, so the result of {claimed_job.kind} {claimed_job.job_id} was not saved ({error})",
+            operator_hint=DISK_FULL_HINT,
         )
     elif isinstance(error, PaperwatchError):
         LOGGER.warning("error while saving the result of %s: %s", claimed_job.job_id, error)
@@ -376,7 +393,7 @@ def _settle_failed_job(app: AppContext, claimed_job: ClaimedJob, failure: Paperw
     )
     with write_transaction(app.connection):
         if failure.is_service_outage or isinstance(
-            failure, InferenceLockTimeout | SpendLimitReached | DatabaseBusyWhileSettling
+            failure, InferenceLockTimeout | SpendLimitReached | DatabaseBusyWhileSettling | DiskFullWhileSaving
         ):
             # Not the job's fault: it goes back without using an attempt. A reached spend limit holds it back until
             # the day or month rolls over; a paused model is checked again before each cycle (and probed by

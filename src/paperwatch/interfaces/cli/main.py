@@ -24,6 +24,7 @@ import argparse
 import importlib
 import logging
 import os
+import sqlite3
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -63,6 +64,7 @@ from paperwatch.security.egress_guard import (
 )
 from paperwatch.security.log_redaction import describe_failure_for_operator, install_service_log_redaction
 from paperwatch.security.terminal_text import escaping_standard_streams
+from paperwatch.storage.database_failures import database_failure
 
 if TYPE_CHECKING:
     from paperwatch.app.context import AppContext
@@ -383,6 +385,10 @@ def _run_command_line(argv: list[str] | None) -> int:
         try:
             arm_egress_policy_for_command(arguments.command_name, app.config)
             return command_runner(app, arguments)
+        except sqlite3.OperationalError as sqlite_error:
+            if getattr(sqlite_error, "sqlite_errorcode", sqlite3.SQLITE_ERROR) == sqlite3.SQLITE_ERROR:
+                raise  # a mistake in a statement: only the traceback helps
+            raise database_failure(app.config.database_path, "use", sqlite_error) from sqlite_error
         finally:
             app.close()
     except PaperwatchError as failure:

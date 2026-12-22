@@ -8,23 +8,34 @@ Rules used throughout the code base:
 
 The schema lives in `paperwatch.storage.schema`. `PRAGMA application_id` marks a paperwatch database and
 `PRAGMA user_version` holds its schema version. A file that holds tables but is not a paperwatch database of a
-supported version is refused and never modified.
+supported version is refused and never modified. `initialize_database` also refuses a file whose tables are not those
+of the version it names; the other commands trust the version.
 """
 
 from __future__ import annotations
 
 import sqlite3
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
+from paperwatch.core.clock import utc_now
 from paperwatch.core.errors import DatabaseError, UnrecognizedDatabaseFile
+from paperwatch.core.plurals import count_noun
+from paperwatch.storage.database_failures import database_failure
+from paperwatch.storage.database_snapshot import back_up_before_migration, open_database_read_only
 from paperwatch.storage.schema import APPLICATION_ID, SCHEMA_STATEMENTS, SCHEMA_VERSION
 from paperwatch.storage.schema.migrations import apply_schema_migrations
+from paperwatch.storage.schema.structure import (
+    describe_structure_differences,
+    read_structure,
+    structure_of_version,
+)
 
 BUSY_TIMEOUT_MILLISECONDS = 10_000
+MAXIMUM_DIFFERENCES_SHOWN = 10
 
 
 class DatabaseFileState(StrEnum):
@@ -56,33 +67,14 @@ def unrecognized_database_error(database_path: Path, inspection: DatabaseFileIns
     )
 
 
-def database_failure(database_path: Path, action: str, sqlite_error: sqlite3.Error) -> DatabaseError:
-    """The error for a SQLite failure that is not "this is the wrong kind of file": a permission problem, a read-only
-    place, a lock held by another process, or damage, each with the hint that fits."""
-    message = str(sqlite_error).lower()
-    if "locked" in message or "busy" in message:
-        hint = (
-            "another paperwatch process holds the database; wait for it to finish, or stop it "
-            "(`paperwatch status` shows what is running), then try again"
-        )
-    elif "readonly" in message or "read-only" in message or "unable to open" in message or "permission" in message:
-        hint = (
-            "this account cannot read and write the database and the directory that holds it (SQLite needs to write "
-            "next to it); check the permissions of the `state` directory and run paperwatch as the account that owns it"
-        )
-    elif "malformed" in message or "corrupt" in message:
-        hint = "the file is damaged; restore it from a backup (`paperwatch backup`) or from the latest copy you have"
-    else:
-        hint = "check that the file exists, is readable and writable by this account, and is not on a read-only disk"
-    return DatabaseError(f"cannot {action} database {database_path}: {sqlite_error}", operator_hint=hint)
-
-
 @dataclass(frozen=True)
 class DatabaseInitialization:
-    """What `initialize_database` did: `version_before` is 0 when it created the schema."""
+    """What `initialize_database` did: `version_before` is 0 when it created the schema. `backup_path` is the copy it
+    made before a migration."""
 
     version_before: int
     version_after: int
+    backup_path: Path | None = None
 
     @property
     def created_schema(self) -> bool:
@@ -166,6 +158,30 @@ def _refuse_newer_database(database_path: Path, schema_version: int) -> Database
     )
 
 
+def _refuse_other_structure(database_path: Path, schema_version: int) -> None:
+    """Raise `DatabaseError` when the tables, columns, keys or indexes of the file are not those of the version it
+    names: a command would fail later, in the middle of its work. Never changes the file."""
+    try:
+        with closing(open_database_read_only(database_path)) as connection:
+            found = read_structure(connection)
+    except sqlite3.Error as sqlite_error:
+        raise database_failure(database_path, "read", sqlite_error) from sqlite_error
+    differences = describe_structure_differences(found, structure_of_version(schema_version))
+    if not differences:
+        return
+    refusal = DatabaseError(
+        f"database {database_path} says that it has schema version {schema_version}, but it differs from that "
+        f"version in {count_noun(len(differences), 'point')}:",
+        operator_hint="a development state of paperwatch made this database, or somebody changed its tables; "
+        "paperwatch cannot use or migrate it. Restore a backup, or move the `state` directory out of the paperwatch "
+        "home (keep it if you need its data) and run `paperwatch init` to create a new database",
+    )
+    refusal.detail_lines = tuple(differences[:MAXIMUM_DIFFERENCES_SHOWN])
+    if len(differences) > MAXIMUM_DIFFERENCES_SHOWN:
+        refusal.detail_lines += (f"and {len(differences) - MAXIMUM_DIFFERENCES_SHOWN} more",)
+    raise refusal
+
+
 def _create_schema(connection: sqlite3.Connection) -> bool:
     """Create every table in one transaction, unless another process created tables first. Returns whether it did."""
     with write_transaction(connection):
@@ -179,29 +195,43 @@ def _create_schema(connection: sqlite3.Connection) -> bool:
 
 
 def initialize_database(database_path: Path) -> DatabaseInitialization:
-    """Create the schema in an empty file, or migrate an older paperwatch database to the current version.
+    """Create the schema in an empty file, or migrate an older paperwatch database to the current version after a copy
+    of it was written (`storage.database_snapshot.back_up_before_migration`).
 
-    Refuses, without modifying the file, a database from a newer paperwatch and any file that holds tables but is not
-    a paperwatch database (`UnrecognizedDatabaseFile`)."""
+    Refuses, without modifying the file, a database from a newer paperwatch, any file that holds tables but is not a
+    paperwatch database (`UnrecognizedDatabaseFile`), and a database whose structure is not that of its version."""
     inspection = inspect_database_file(database_path)
     if inspection.state is DatabaseFileState.UNRECOGNIZED:
         raise unrecognized_database_error(database_path, inspection)
     if inspection.state is DatabaseFileState.NEWER:
         raise _refuse_newer_database(database_path, inspection.schema_version)
+    if inspection.state is not DatabaseFileState.EMPTY:
+        _refuse_other_structure(database_path, inspection.schema_version)
     if inspection.state is DatabaseFileState.CURRENT:
         return DatabaseInitialization(inspection.schema_version, inspection.schema_version)
+    if inspection.state is DatabaseFileState.OLDER:
+        return _back_up_and_migrate(database_path, inspection.schema_version)
     connection = connect_database(database_path)
     try:
-        if inspection.state is DatabaseFileState.EMPTY:
-            if _create_schema(connection):
-                return DatabaseInitialization(0, SCHEMA_VERSION)
-            connection.close()
-            return initialize_database(database_path)  # another process initialized it meanwhile
-        return DatabaseInitialization(
-            inspection.schema_version, apply_schema_migrations(connection, inspection.schema_version)
-        )
+        if _create_schema(connection):
+            return DatabaseInitialization(0, SCHEMA_VERSION)
     finally:
         connection.close()
+    return initialize_database(database_path)  # another process initialized it meanwhile
+
+
+def _back_up_and_migrate(database_path: Path, schema_version: int) -> DatabaseInitialization:
+    backup_path = back_up_before_migration(database_path, schema_version, moment=utc_now())
+    connection = connect_database(database_path)
+    try:
+        version_after = apply_schema_migrations(connection, schema_version)
+    except DatabaseError as failure:
+        unchanged = f"the failed migration changed nothing, and a copy of the database from before is {backup_path}"
+        failure.operator_hint = f"{failure.operator_hint}; {unchanged}" if failure.operator_hint else unchanged
+        raise
+    finally:
+        connection.close()
+    return DatabaseInitialization(schema_version, version_after, backup_path)
 
 
 def open_initialized_database(database_path: Path) -> sqlite3.Connection:
@@ -225,15 +255,16 @@ def open_initialized_database(database_path: Path) -> sqlite3.Connection:
 
 @contextmanager
 def write_transaction(connection: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
-    """BEGIN IMMEDIATE ... COMMIT, rolling back on any exception. Keep the body short and free of network calls."""
+    """BEGIN IMMEDIATE ... COMMIT, rolling back on any exception and raising that exception. Keep the body short and
+    free of network calls."""
     connection.execute("BEGIN IMMEDIATE")
     try:
         yield connection
-    except BaseException:
-        connection.execute("ROLLBACK")
-        raise
-    else:
         connection.execute("COMMIT")
+    except BaseException:
+        if connection.in_transaction:  # after some errors, such as a full disk, SQLite has rolled back by itself
+            connection.execute("ROLLBACK")
+        raise
 
 
 @contextmanager

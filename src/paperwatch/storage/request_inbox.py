@@ -18,6 +18,7 @@ from pathlib import Path
 
 from paperwatch.core.errors import DatabaseError, LinkInPlaceOfFile
 from paperwatch.core.regular_files import open_regular_file
+from paperwatch.storage.database import write_transaction
 
 INBOX_APPLICATION_ID = 0x50774962  # 'PwIb': marks a SQLite file as a paperwatch request inbox
 INBOX_SCHEMA_VERSION = 1
@@ -126,8 +127,7 @@ def _application_id(connection: sqlite3.Connection) -> int:
 
 
 def _initialize_or_check(connection: sqlite3.Connection, inbox_path: Path) -> None:
-    connection.execute("BEGIN IMMEDIATE")
-    try:
+    with write_transaction(connection):
         application_id = _application_id(connection)
         has_tables = connection.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()[0] > 0
         if application_id == 0 and not has_tables:
@@ -140,10 +140,6 @@ def _initialize_or_check(connection: sqlite3.Connection, inbox_path: Path) -> No
                 f"{inbox_path} is not a paperwatch request inbox",
                 operator_hint="move the file away; the dashboard creates a new inbox on the next request",
             )
-    except BaseException:
-        connection.execute("ROLLBACK")
-        raise
-    connection.execute("COMMIT")
 
 
 def _request_from_row(row: sqlite3.Row) -> StoredOperatorRequest:
@@ -170,18 +166,13 @@ def append_operator_request(
     requested_at: str,
 ) -> StoredOperatorRequest:
     """Append one pending request and return it as stored."""
-    connection.execute("BEGIN IMMEDIATE")
-    try:
+    with write_transaction(connection):
         cursor = connection.execute(
             """INSERT INTO operator_requests (request_uid, requested_at, requested_by, kind, payload_json)
                VALUES (?, ?, ?, ?, ?)""",
             (request_uid, requested_at, requested_by, kind, payload_json),
         )
         row = connection.execute("SELECT * FROM operator_requests WHERE request_id = ?", (cursor.lastrowid,)).fetchone()
-    except BaseException:
-        connection.execute("ROLLBACK")
-        raise
-    connection.execute("COMMIT")
     return _request_from_row(row)
 
 

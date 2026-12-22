@@ -146,6 +146,9 @@ def check_restored_home(restored_home: Path) -> RestoreCheck:
                 f"{restored_home / CONFIG_FILE_NAME} before using it"
             )
     restored_description = describe_database(app_config.database_path).as_manifest_fields()
+    if restored_description["schema_version"] < 1:  # an earlier version could write such a backup and call it good
+        problems.append(f"{app_config.database_path} holds no paperwatch database; use another backup")
+        return RestoreCheck(problems, restored_home)
     for compared_key in ("schema_version", "row_counts", "integrity_check"):
         if restored_description[compared_key] != manifest[compared_key]:
             problems.append(

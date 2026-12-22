@@ -7,6 +7,7 @@ import hashlib
 import os
 import re
 import sqlite3
+from collections.abc import Iterable
 from pathlib import Path
 
 import pytest
@@ -15,18 +16,19 @@ from paperwatch.core.errors import DatabaseError, UnrecognizedDatabaseFile
 from paperwatch.storage import database as database_module
 from paperwatch.storage.database import (
     DatabaseFileState,
-    database_failure,
     initialize_database,
     inspect_database_file,
     open_initialized_database,
     read_application_id,
     read_schema_version,
 )
+from paperwatch.storage.database_failures import database_failure
 from paperwatch.storage.dispatch_order import dispatch_order_for_operator_request
 from paperwatch.storage.jobs import enqueue_job_if_absent
 from paperwatch.storage.schema import APPLICATION_ID, SCHEMA_AREAS, SCHEMA_STATEMENTS, SCHEMA_VERSION
 from paperwatch.storage.schema import migrations as migrations_module
 from paperwatch.storage.schema.migrations import SCHEMA_MIGRATIONS, SchemaMigration, apply_schema_migrations
+from paperwatch.storage.schema.structure import read_version_1_schema
 
 
 def file_sha256(path: Path) -> str:
@@ -151,27 +153,31 @@ def test_every_schema_statement_creates_a_table_or_an_index_and_each_area_has_so
         assert statement.lstrip().startswith(("CREATE TABLE ", "CREATE INDEX ", "CREATE UNIQUE INDEX ")), statement
 
 
-def schema_digest() -> str:
-    """A digest of the schema statements that ignores their comments and layout."""
-    normalized = [" ".join(re.sub(r"--[^\n]*", "", statement).split()) for statement in SCHEMA_STATEMENTS]
+def schema_digest(statements: Iterable[str]) -> str:
+    """A digest of schema statements that ignores their comments and layout."""
+    normalized = [" ".join(re.sub(r"--[^\n]*", "", statement).split()) for statement in statements]
     return hashlib.sha256("\n".join(normalized).encode("utf-8")).hexdigest()
 
 
-# The digest of each schema version. Before the first tagged release the baseline is edited in place and its digest
-# here changes with it. After a release a schema change is a migration and a higher SCHEMA_VERSION with a new line
-# here; the line of a released version never changes (CONTRIBUTING.md, "A store or a schema change").
+# The digest of each schema version. A schema change is a migration and a higher SCHEMA_VERSION with a new line here;
+# the line of a version that is on the main branch never changes (CONTRIBUTING.md, "A store or a schema change").
 SCHEMA_DIGEST_BY_VERSION = {
     1: "9da9139c6d7983936eb4588ff03f87ddfb051860c5d6a4ead9ff668889b33a45",
+    2: "52ca37674cf2ebbcadc8b6fa94bf961e6875e4e4e45bcb8c704ff3ff08e7c669",
 }
 
 
 def test_a_changed_schema_is_a_deliberate_change_of_the_recorded_digest():
-    assert schema_digest() == SCHEMA_DIGEST_BY_VERSION.get(SCHEMA_VERSION), (
+    assert schema_digest(SCHEMA_STATEMENTS) == SCHEMA_DIGEST_BY_VERSION.get(SCHEMA_VERSION), (
         "The schema statements changed (comments and layout do not count), so a database made before this change no "
-        "longer matches the code. Before the first tagged release: record the new digest in SCHEMA_DIGEST_BY_VERSION. "
-        "After a release: add a migration, raise SCHEMA_VERSION and record the new version's digest. "
-        f"The digest now: {schema_digest()}"
+        "longer matches the code. Append the change to a migration for a new version, raise SCHEMA_VERSION and record "
+        f"the new version's digest in SCHEMA_DIGEST_BY_VERSION. The digest now: {schema_digest(SCHEMA_STATEMENTS)}"
     )
+
+
+def test_the_frozen_first_version_is_never_changed():
+    statements = re.sub(r"--[^\n]*", "", read_version_1_schema()).split(";")
+    assert schema_digest(statement for statement in statements if statement.strip()) == SCHEMA_DIGEST_BY_VERSION[1]
 
 
 def test_a_migration_runs_in_one_transaction_with_its_version_bump(tmp_path, monkeypatch):
@@ -183,8 +189,10 @@ def test_a_migration_runs_in_one_transaction_with_its_version_bump(tmp_path, mon
         monkeypatch.setattr(module, "SCHEMA_VERSION", SCHEMA_VERSION + 2, raising=False)
     monkeypatch.setattr(migrations_module, "SCHEMA_MIGRATIONS", (*SCHEMA_MIGRATIONS, adds_a_table, fails_halfway))
 
-    with pytest.raises(DatabaseError, match="fails halfway"):
+    with pytest.raises(DatabaseError, match="fails halfway") as failure:
         initialize_database(database_path)
+    (backup_path,) = (tmp_path / "backups").iterdir()
+    assert str(backup_path) in (failure.value.operator_hint or "")
     connection = sqlite3.connect(database_path)
     table_names = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert "added_later" in table_names and "half_done" not in table_names
