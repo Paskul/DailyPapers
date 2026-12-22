@@ -167,13 +167,12 @@ def test_a_home_that_nothing_keeps_is_never_late_and_says_when_it_last_ran(
     test_clock.advance(days=21)
     assert not SCHEDULE_ALERTS & set(alerts_by_kind(app, test_clock()))
     last_run = snapshot_at(app, test_clock())["now"]["collector"]["last_run"]
+    nobody_keeps_it = "Schedule: neither `paperwatch run` nor the daily timers keep it; "
     if last_use == "never used":
-        assert "Schedule: nothing runs on its own; nothing was collected yet" in status_text(app, capsys)
+        assert nobody_keeps_it + "nothing was collected yet" in status_text(app, capsys)
         assert last_run is None
     else:
-        assert "Schedule: nothing runs on its own; last collection 2026-11-16T11:00:00Z (21.0 d ago)" in status_text(
-            app, capsys
-        )
+        assert nobody_keeps_it + "last collection 2026-11-16T11:00:00Z (21.0 d ago)" in status_text(app, capsys)
         assert last_run["start"] == "2026-11-16T11:00:00Z" and last_run["outcome"] == "ok"
 
 

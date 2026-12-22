@@ -396,7 +396,8 @@ in that run, and keeps the files that wait; nothing is marked failed.
 - While `run` lives, `paperwatch status` and the dashboard say that it keeps the schedule. When something stops, they
   say so: `run` itself was killed or crashed, a collection or report should have ended by now (counted from the
   configured times), readings that no worker takes, an unfinished report. That holds for a home that `run` or the
-  daily timers keep. In a home you run by hand nothing is late; both say when papers were last collected.
+  daily timers keep. In a home you run by hand, or from cron with `run --once`, nothing is ever called late: both
+  say when papers were last collected.
 - `--dashboard` also keeps the dashboard running; `--port`, `--listen-address` and `--allow-host` are passed to it.
 - Each command's output goes to `<home>/state/logs/<command>.log`.
 

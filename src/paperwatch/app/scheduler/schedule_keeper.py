@@ -66,7 +66,7 @@ class ScheduleKeeping:
         if self.timer_unit_dir is not None:
             return "kept by the daily timers"
         if self.daily_run is None:
-            return "nothing runs on its own"
+            return "neither `paperwatch run` nor the daily timers keep it"
         if self.daily_run_is_alive:
             return f"kept by `paperwatch run` since {format_utc_timestamp(self.daily_run.started_at)}"
         if self.daily_run.finished_at is not None:
