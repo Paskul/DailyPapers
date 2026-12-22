@@ -52,6 +52,9 @@ class CollectionSettings:
     pages_per_search_per_run: int = 10  # missed-release recovery and recent OpenAlex windows
     openalex_recent_window_days: int = 14  # recent window; also how far back each sweep re-checks late indexing
     openalex_recent_sweep_interval_hours: int = 12  # a recent OpenAlex sweep per query at most this often
+    # Once a week, per phrase, the publication dates back to this many days are searched again for works OpenAlex
+    # listed after the recent window had passed them (0, or not more than the recent window: off).
+    openalex_late_window_days: int = 90
     daily_source_text_budget: int = 30  # full-text DOWNLOADS per UTC day (local files are free)
     local_sources_dir: str = "local_sources"  # PDFs/XML you place here, named by arXiv id or DOI
     # Readings that `collect` queues wait until the same run has acquired their source text (so the worker does not

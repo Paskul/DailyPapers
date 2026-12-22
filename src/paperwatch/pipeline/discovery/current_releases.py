@@ -22,12 +22,20 @@ Recent OpenAlex windows (checkpoint `openalex-recent:<query id>`)
   `openalex_recent_window_days` before the last completed sweep up to today, at most once per
   `openalex_recent_sweep_interval_hours`. The overlap re-checks works OpenAlex indexed late. An interrupted window keeps
   its window and cursor and resumes before a new window starts.
+
+Late-listed works (checkpoint `openalex-late:<query id>`)
+  OpenAlex lists some works weeks after their publication date, after the recent windows have passed it. Once per
+  OPENALEX_LATE_SWEEP_INTERVAL, each phrase is searched again from `openalex_late_window_days` before the last
+  completed pass up to the start of the recent window. Results come by relevance, which says nothing about when a work
+  was listed, so a page without anything new does not end the pass; a pass reads at most
+  OPENALEX_LATE_SWEEP_PAGES pages per phrase (at most `pages_per_search_per_run` in one run). A pass cut short by a
+  budget, an outage or the run's limits keeps its window and cursor and continues on the next run.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from paperwatch.core.clock import parse_utc_timestamp
 from paperwatch.core.discovery_routes import RouteKind, arxiv_feed_route, arxiv_recovery_route, openalex_recent_route
@@ -36,6 +44,7 @@ from paperwatch.core.paper_records import CollectedPaperRecord
 from paperwatch.pipeline.collection_context import CollectionContext
 from paperwatch.pipeline.discovery.paged_search import (
     PARAMETER_PUBLIC_VALUE,
+    SearchRunSummary,
     SearchTarget,
     is_search_resumable,
     mark_search_blocked,
@@ -51,14 +60,17 @@ from paperwatch.providers.provider_requests import PublicationWindow
 from paperwatch.providers.public_query_catalog import (
     QUERY_KIND_CATEGORY,
     QUERY_KIND_KEYWORDS,
+    PublicQuery,
     build_public_query_catalog,
 )
+from paperwatch.storage.database import write_transaction
 from paperwatch.storage.discovery_route_runs import RouteRun, RouteRunOutcome, record_route_run
 from paperwatch.storage.source_checkpoints import (
     SearchCoverageStatus,
     SourceCheckpoint,
     load_source_checkpoint,
     load_source_checkpoints_with_prefix,
+    save_source_checkpoint,
 )
 
 ARXIV_FEED_SAFE_GAP = timedelta(hours=24)  # a feed shows each announcement for at least this long
@@ -66,17 +78,23 @@ ARXIV_SUBMISSION_LAG = timedelta(days=4)  # submissions are announced up to ~4 d
 ARXIV_FEED_CHECKPOINT_PREFIX = "arxiv-feed:"
 ARXIV_RECOVERY_CHECKPOINT_PREFIX = "arxiv-recovery:"
 OPENALEX_RECENT_CHECKPOINT_PREFIX = "openalex-recent:"
+OPENALEX_LATE_CHECKPOINT_PREFIX = "openalex-late:"
+OPENALEX_LATE_SWEEP_INTERVAL = timedelta(days=7)
+OPENALEX_LATE_SWEEP_PAGES = 10  # per phrase and pass: the 1,000 most relevant works of the window
+PARAMETER_PAGES_FETCHED = "pages_fetched"
 FEED_ETAG_RESPONSE_HEADER = "etag"
 ARXIV_FEED_ROUTE_FAMILY = "arxiv-feed"
 
 
 def collect_current_releases(context: CollectionContext) -> list[str]:
-    """Feeds first, then any open recovery windows, then recent OpenAlex windows. Returns lines for the operator."""
+    """Feeds first, then any open recovery windows, recent OpenAlex windows, and the weekly pass for late-listed
+    works. Returns lines for the operator."""
     report_lines = [
         poll_category_feed(context, arxiv_category) for arxiv_category in approved_arxiv_categories(context)
     ]
     report_lines += run_open_recovery_searches(context)
     report_lines += sweep_recent_openalex_windows(context)
+    report_lines += sweep_late_listed_openalex_works(context)
     return report_lines
 
 
@@ -332,34 +350,109 @@ def _category_query_id(context: CollectionContext, arxiv_category: str | None) -
 def sweep_recent_openalex_windows(context: CollectionContext) -> list[str]:
     report_lines = []
     collection_settings = context.collection_settings
-    for query_id, public_query in build_public_query_catalog(context.topics).items():
-        if public_query.provider_name != "openalex" or public_query.query_kind != QUERY_KIND_KEYWORDS:
-            continue
+    window_days = timedelta(days=collection_settings.openalex_recent_window_days)
+    for query_id, public_query in _openalex_phrase_queries(context):
         recent_key = f"{OPENALEX_RECENT_CHECKPOINT_PREFIX}{query_id}"
         recent_checkpoint = load_source_checkpoint(context.connection, recent_key)
         if recent_checkpoint is None or not _has_unfinished_window(recent_checkpoint):
-            sweep_interval_hours = collection_settings.openalex_recent_sweep_interval_hours
-            if recent_checkpoint is not None and _swept_recently(
-                recent_checkpoint, context.started_at, sweep_interval_hours
+            sweep_interval = timedelta(hours=collection_settings.openalex_recent_sweep_interval_hours)
+            if recent_checkpoint is not None and _swept_within(recent_checkpoint, context.started_at, sweep_interval):
+                continue
+            recent_checkpoint = _start_new_window(
+                context,
+                recent_key,
+                public_query,
+                recent_checkpoint,
+                lookback=window_days,
+                last_date=context.started_at.date(),
+            )
+        summary = run_search_pages(
+            context,
+            recent_checkpoint,
+            _openalex_window_target(query_id, recent_checkpoint),
+            maximum_pages=collection_settings.pages_per_search_per_run,
+        )
+        report_lines.append(_describe_openalex_sweep("OpenAlex recent", public_query, summary))
+    return report_lines
+
+
+def sweep_late_listed_openalex_works(context: CollectionContext) -> list[str]:
+    """The weekly pass over the older publication dates (module docstring), or the rest of one that was cut short."""
+    report_lines = []
+    collection_settings = context.collection_settings
+    lookback = timedelta(days=collection_settings.openalex_late_window_days)
+    recent_window = timedelta(days=collection_settings.openalex_recent_window_days)
+    if lookback <= recent_window:
+        return []
+    for query_id, public_query in _openalex_phrase_queries(context):
+        late_key = f"{OPENALEX_LATE_CHECKPOINT_PREFIX}{query_id}"
+        late_checkpoint = load_source_checkpoint(context.connection, late_key)
+        if late_checkpoint is None or not _has_unfinished_window(late_checkpoint):
+            if late_checkpoint is not None and _swept_within(
+                late_checkpoint, context.started_at, OPENALEX_LATE_SWEEP_INTERVAL
             ):
                 continue
-            recent_checkpoint = _start_new_recent_window(
-                context, query_id, public_query.public_value, public_query.topic_id, recent_checkpoint
+            late_checkpoint = _start_new_window(
+                context,
+                late_key,
+                public_query,
+                late_checkpoint,
+                lookback=lookback,
+                last_date=(context.started_at - recent_window).date(),
             )
-        target = SearchTarget(
-            "openalex",
-            query_id,
-            window_from_parameters(recent_checkpoint.query_parameters),
-            openalex_recent_route(query_id),
-            RouteKind.CURRENT_RELEASE,
-        )
+        pages_before = late_checkpoint.query_parameters.get(PARAMETER_PAGES_FETCHED, 0)
         summary = run_search_pages(
-            context, recent_checkpoint, target, maximum_pages=collection_settings.pages_per_search_per_run
+            context,
+            late_checkpoint,
+            _openalex_window_target(query_id, late_checkpoint),
+            maximum_pages=min(collection_settings.pages_per_search_per_run, OPENALEX_LATE_SWEEP_PAGES - pages_before),
         )
-        # The approved public phrase follows the route key, as in the historical search line (several lines look alike).
-        route_key, _separator, counts = summary.describe().partition(": ")
-        report_lines.append(f"OpenAlex recent {route_key} ({public_query.public_value}): {counts}")
+        summary.final_checkpoint = _count_late_pages(context, summary, pages_before + summary.pages_fetched)
+        report_lines.append(_describe_openalex_sweep("OpenAlex late listings", public_query, summary))
     return report_lines
+
+
+def _count_late_pages(context: CollectionContext, summary: SearchRunSummary, pages_of_pass: int) -> SourceCheckpoint:
+    """Store how many pages the pass has read, and end it when that is all a pass reads."""
+    checkpoint = summary.final_checkpoint
+    checkpoint = replace(
+        checkpoint, query_parameters={**checkpoint.query_parameters, PARAMETER_PAGES_FETCHED: pages_of_pass}
+    )
+    if pages_of_pass >= OPENALEX_LATE_SWEEP_PAGES and is_search_resumable(checkpoint):
+        checkpoint = replace(
+            checkpoint,
+            coverage_status=SearchCoverageStatus.EXHAUSTED,
+            stop_reason=f"the {pages_of_pass} most relevant pages were read",
+            last_completed_interval_end=context.started_at_timestamp,
+        )
+    with write_transaction(context.connection):
+        save_source_checkpoint(context.connection, checkpoint)
+    return checkpoint
+
+
+def _openalex_phrase_queries(context: CollectionContext) -> list[tuple[str, PublicQuery]]:
+    return [
+        (query_id, public_query)
+        for query_id, public_query in build_public_query_catalog(context.topics).items()
+        if public_query.provider_name == "openalex" and public_query.query_kind == QUERY_KIND_KEYWORDS
+    ]
+
+
+def _openalex_window_target(query_id: str, checkpoint: SourceCheckpoint) -> SearchTarget:
+    """The search of the window the checkpoint holds. Both passes label their records as a recent OpenAlex search."""
+    return SearchTarget(
+        "openalex",
+        query_id,
+        window_from_parameters(checkpoint.query_parameters),
+        openalex_recent_route(query_id),
+        RouteKind.CURRENT_RELEASE,
+    )
+
+
+def _describe_openalex_sweep(label: str, public_query: PublicQuery, summary: SearchRunSummary) -> str:
+    # The approved public phrase follows the search key, as in the historical search line (several lines look alike).
+    search_key, _separator, counts = summary.describe().partition(": ")
+    return f"{label} {search_key} ({public_query.public_value}): {counts}"
 
 
 def _has_unfinished_window(checkpoint: SourceCheckpoint) -> bool:
@@ -371,36 +464,40 @@ def _has_unfinished_window(checkpoint: SourceCheckpoint) -> bool:
     )
 
 
-def _swept_recently(checkpoint: SourceCheckpoint, now: datetime, sweep_interval_hours: int) -> bool:
+def _swept_within(checkpoint: SourceCheckpoint, now: datetime, interval: timedelta) -> bool:
     if not checkpoint.last_completed_interval_end:
         return False
-    return now - parse_utc_timestamp(checkpoint.last_completed_interval_end) < timedelta(hours=sweep_interval_hours)
+    return now - parse_utc_timestamp(checkpoint.last_completed_interval_end) < interval
 
 
-def _start_new_recent_window(
+def _start_new_window(
     context: CollectionContext,
-    query_id: str,
-    public_value: str,
-    topic_id: str,
+    search_key: str,
+    public_query: PublicQuery,
     previous_checkpoint: SourceCheckpoint | None,
+    *,
+    lookback: timedelta,
+    last_date: date,
 ) -> SourceCheckpoint:
-    """From `openalex_recent_window_days` before the last completed sweep (or before today) up to today."""
-    window_days = timedelta(days=context.collection_settings.openalex_recent_window_days)
+    """From `lookback` before the last completed sweep (or before today) up to `last_date`."""
     anchor = (
         parse_utc_timestamp(previous_checkpoint.last_completed_interval_end)
         if previous_checkpoint and previous_checkpoint.last_completed_interval_end
         else context.started_at
     )
-    recent_window = PublicationWindow((anchor - window_days).date(), context.started_at.date())
     target = SearchTarget(
-        "openalex", query_id, recent_window, openalex_recent_route(query_id), RouteKind.CURRENT_RELEASE
+        "openalex",
+        public_query.query_id,
+        PublicationWindow((anchor - lookback).date(), last_date),
+        openalex_recent_route(public_query.query_id),
+        RouteKind.CURRENT_RELEASE,
     )
     base_checkpoint = previous_checkpoint or SourceCheckpoint(
-        search_key=f"{OPENALEX_RECENT_CHECKPOINT_PREFIX}{query_id}", source_name="openalex", topic_id=topic_id
+        search_key=search_key, source_name="openalex", topic_id=public_query.topic_id
     )
     return replace(
         base_checkpoint,
-        query_parameters=search_parameters(target, public_value),
+        query_parameters=search_parameters(target, public_query.public_value),
         cursor=None,
         coverage_status=SearchCoverageStatus.ACTIVE,
         stop_reason=None,

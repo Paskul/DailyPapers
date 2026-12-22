@@ -42,6 +42,7 @@ from paperwatch.core.publication_dates import ReleaseClass, classify_release, de
 from paperwatch.interfaces.cli.commands.collect_command import run_collect_command
 from paperwatch.interfaces.cli.commands.report_command import run_report_command
 from paperwatch.pipeline.collection_context import CollectionContext
+from paperwatch.pipeline.discovery import current_releases
 from paperwatch.pipeline.discovery.historical_search import (
     historical_queries_for_topic,
     history_plan_key,
@@ -1403,7 +1404,7 @@ def test_a_replaced_topic_s_historical_plans_stop(app, providers, test_clock):
 
 
 # --------------------------------------------------------------------------------------------------------------------
-# A raised historical budget
+# A raised historical budget, and works OpenAlex lists late
 # --------------------------------------------------------------------------------------------------------------------
 
 
@@ -1451,6 +1452,73 @@ def test_a_historical_plan_that_finished_under_the_old_default_goes_on_after_the
 @pytest.mark.parametrize(("written", "used"), [(300, 8000), (299, 299), (0, 0), (20000, 20000)])
 def test_only_the_old_default_of_the_historical_budget_is_read_as_the_new_one(written, used):
     assert CollectionSettings(historical_candidates_per_topic=written).historical_candidates_per_topic == used
+
+
+def _late_pass_requests(providers) -> list:
+    """OpenAlex searches whose window ends where the recent window of 14 days starts."""
+    last_date = (clock.utc_now() - timedelta(days=14)).date().isoformat()
+    return [
+        request
+        for request in providers.requests_to("api.openalex.org", "/works")
+        if f"to_publication_date:{last_date}" in request.url.params.get("filter", "")
+        and request.url.params.get("search") == PHRASE
+    ]
+
+
+def _openalex_work(number: int, published_days_ago: int) -> FakeOpenAlexWork:
+    return FakeOpenAlexWork(
+        work_id=f"W77{number:05d}",
+        title=f"A {PHRASE} study {number}",
+        abstract=f"Synthetic work {number} about {PHRASE}.",
+        publication_date=(clock.utc_now() - timedelta(days=published_days_ago)).date(),
+        doi=f"10.5555/late.{number}",
+    )
+
+
+@pytest.mark.parametrize("published_days_ago", [16, 40, 90])
+def test_a_work_listed_long_after_its_publication_date_is_found_once_by_the_weekly_pass(
+    tmp_path, providers, test_clock, published_days_ago
+):
+    app = open_app(tmp_path, historical_candidates_per_topic=("8000", "0"))
+    try:
+        collect(app, providers)
+        assert len(_late_pass_requests(providers)) == 1
+        test_clock.advance(days=3)
+        providers.openalex_works.append(_openalex_work(1, published_days_ago))  # OpenAlex lists it now
+        collect(app, providers)  # behind the recent window, and the weekly pass is not due
+        assert not _arxiv_ids_from_route(app, "openalex-recent:") and not _late_pass_requests(providers)
+
+        test_clock.advance(days=4)
+        collect(app, providers)
+        assert len(_late_pass_requests(providers)) == 1
+        assert len(app.connection.execute("SELECT paper_id FROM papers WHERE title LIKE '%study 1'").fetchall()) == 1
+    finally:
+        app.close()
+
+
+def test_the_weekly_pass_reads_a_bounded_number_of_pages_and_continues_where_it_was_cut_off(
+    tmp_path, providers, test_clock, monkeypatch
+):
+    monkeypatch.setattr(current_releases, "OPENALEX_LATE_SWEEP_PAGES", 2)
+    providers.openalex_works = [_openalex_work(number, 40) for number in range(1, 251)]
+    app = open_app(tmp_path, historical_candidates_per_topic=("8000", "0"), pages_per_search_per_run=("10", "1"))
+    try:
+        cursors = []
+        for _run in range(3):
+            requests_before = len(providers.sent_requests)
+            collect(app, providers, page_size=100, credentials=OPENALEX_TEST_KEY)
+            last_date = (clock.utc_now() - timedelta(days=14)).date().isoformat()
+            cursors += [
+                request.url.params["cursor"]
+                for request in providers.sent_requests[requests_before:]
+                if f"to_publication_date:{last_date}" in request.url.params.get("filter", "")
+            ]
+            test_clock.advance(minutes=10)
+        assert cursors == ["*", "page100"]  # one page per run, two in the pass, then none until next week
+        [checkpoint] = load_source_checkpoints_with_prefix(app.connection, "openalex-late:")
+        assert checkpoint.coverage_status == "exhausted" and checkpoint.query_parameters["pages_fetched"] == 2
+    finally:
+        app.close()
 
 
 # --------------------------------------------------------------------------------------------------------------------

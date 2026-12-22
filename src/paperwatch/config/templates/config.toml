@@ -210,6 +210,7 @@ historical_pages_per_topic_per_run = 6    # bounds one run (arXiv needs 3 s betw
 pages_per_search_per_run = 10             # missed-release recovery and recent OpenAlex windows
 openalex_recent_window_days = 14          # recent window; also the overlap re-checked for late-indexed works
 openalex_recent_sweep_interval_hours = 12 # one recent OpenAlex sweep per query at most this often
+openalex_late_window_days = 90            # once a week, search this far back again for works listed late; 0 is off
 daily_source_text_budget = 30             # full-text downloads per UTC day for papers queued for review;
                                           #   0 switches downloads off: a reading uses a file from local_sources_dir
                                           #   if there is one; else a paper with an abstract is read from it, and a
