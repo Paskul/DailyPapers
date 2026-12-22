@@ -90,9 +90,10 @@ jobs:
             [[ "$status" == "$1" ]] || { echo "expected HTTP $1" >&2; exit 1; }
           }
           expect 401 /api/v1/requests '{"kind": "none", "payload": {}}' "a change without signing in"
-          expect 401 /api/v1/session '{"token": "not-the-token"}' "a wrong token"
+          expect 403 /api/v1/session '{"token": "not-the-token"}' "a token while token sign-in is off"
           token="$(docker compose exec -T paperwatch paperwatch --home /data dashboard token | sed -n 2p)"
           echo "::add-mask::$token"
+          expect 401 /api/v1/session '{"token": "not-the-token"}' "a wrong token"
           expect 200 /api/v1/session "{\"token\": \"$token\"}" "the operator token"
 
           echo "-- after a restart, and again with a new container on the same volume"
