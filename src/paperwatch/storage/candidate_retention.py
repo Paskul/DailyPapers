@@ -3,7 +3,8 @@
 A candidate is deleted when
   * it was first discovered more than `retention_days` ago,
   * it is not protected (`protected_candidate_condition`: never promoted, read, queued, reported, chosen as a
-    reference, fetched, suggested from, given a verdict, part of a seed library, or a topic's example paper), and
+    reference, fetched, suggested from, given a verdict, part of a seed library, a topic's example paper, or found by
+    the historical search of an active or paused topic, which is finite and is not repeated), and
   * it has a stored screening score for an active or paused topic, and every such score lies below the promotion
     range of its topic (`below_promotion_range_condition`).
 A paper found again later is simply a new candidate. Deletion runs in batches, each in its own short transaction.
@@ -38,7 +39,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from paperwatch.core.clock import format_utc_timestamp
-from paperwatch.core.discovery_routes import SEED_DISCOVERY_ROUTE_PREFIXES
+from paperwatch.core.discovery_routes import HISTORICAL_SEARCH_ROUTE_PREFIX, SEED_DISCOVERY_ROUTE_PREFIXES
 from paperwatch.core.plurals import count_noun
 from paperwatch.core.text_normalization import build_screening_document_text
 from paperwatch.storage.database import write_transaction
@@ -106,7 +107,8 @@ def protected_candidate_condition() -> str:
 
     This is the one place that defines what protects a candidate: anything the user or the pipeline acted on (a paper
     the user gave any verdict on in `paper_feedback`, for any topic or for all, is kept for good: the verdict trains the
-    ranker), every seed and example paper, and every paper a row of `PROTECTING_PAPER_REFERENCES` points to."""
+    ranker), every seed and example paper, the finds of a live topic's historical search (its budget counts them, so
+    it would not fetch them again), and every paper a row of `PROTECTING_PAPER_REFERENCES` points to."""
     seed_route_patterns = " OR ".join(f"discovery.route LIKE '{prefix}%'" for prefix in SEED_DISCOVERY_ROUTE_PREFIXES)
     deletable_statuses = ", ".join(f"'{status}'" for status in DELETABLE_PAPER_STATUSES)
     referenced = "".join(
@@ -120,6 +122,10 @@ def protected_candidate_condition() -> str:
         OR EXISTS (SELECT 1 FROM topic_seed_papers JOIN paper_aliases AS alias
                        ON topic_seed_papers.identifier = alias.provider || ':' || alias.provider_paper_id
                    WHERE alias.paper_id = paper.paper_id)
+        OR EXISTS (SELECT 1 FROM paper_discoveries AS discovery
+                   JOIN topics AS search_topic ON search_topic.status != 'archived'
+                       AND instr(discovery.route, '{HISTORICAL_SEARCH_ROUTE_PREFIX}' || search_topic.topic_id || ':') = 1
+                   WHERE discovery.paper_id = paper.paper_id)
     )"""  # noqa: S608  # built from module constants only; no value is interpolated
 
 

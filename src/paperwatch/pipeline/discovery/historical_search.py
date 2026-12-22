@@ -4,7 +4,9 @@ Each approved phrase of a topic gets its own finite historical search plan (chec
 `history-plan:<topic id>:<hash>`), searched on arXiv and on OpenAlex; a seeds-only topic (no phrases) gets one plan
 per arXiv category. A plan is created when its phrase is first used, with an equal share of the topic's
 `historical_candidates_per_topic`: the budget divided by the number of the topic's plans at that moment. Its budget
-is stored with it and never changes. So approving a phrase starts only that phrase's plan, retiring a phrase stops
+is stored with it, together with the setting it came from. It changes only when the setting is raised (by the user or
+by a new default): then the plan's share is worked out again and a plan that was capped goes on from its cursors. A
+plan's budget is never lowered. So approving a phrase starts only that phrase's plan, retiring a phrase stops
 only its plan (re-approving it resumes the same plan), and a replaced or archived topic's plans stop because the
 topic is no longer active. A new plan is also made when the recency schedule settings change. Changing only the
 private question changes no plan, because nothing that is sent changes. One run fetches at most
@@ -91,6 +93,7 @@ HISTORY_PLAN_CHECKPOINT_PREFIX = "history-plan:"
 HISTORY_WINDOW_CHECKPOINT_PREFIX = "history:"
 PLAN_KEY_HASH_CHARACTERS = 10
 PLAN_PARAMETER_WINDOWS = "windows"
+PLAN_PARAMETER_TOPIC_BUDGET = "candidates_per_topic"  # the setting the plan's budget came from
 
 
 @dataclass(frozen=True)
@@ -284,7 +287,7 @@ def run_topic_historical_search(
     maximum_pages: int,
 ) -> str:
     """Run one plan (one phrase's or category's queries) for at most `maximum_pages` pages. `plan_budget` is used
-    only when the plan is created."""
+    when the plan is created, and when the topic's budget setting was raised since."""
     collection_settings = context.collection_settings
     schedule_settings = recency_schedule_settings(collection_settings)
     plan_key = history_plan_key(topic_id, historical_queries, schedule_settings)
@@ -297,9 +300,12 @@ def run_topic_historical_search(
             schedule_settings,
             build_recency_weighted_windows(context.started_at.date(), schedule_settings),
             plan_budget,
+            collection_settings.historical_candidates_per_topic,
         )
         with write_transaction(context.connection):
             save_source_checkpoint(context.connection, plan_checkpoint)
+    else:
+        plan_checkpoint = _raise_plan_budget(context, plan_checkpoint, plan_budget)
     if (
         plan_checkpoint.coverage_status == SearchCoverageStatus.EXHAUSTED
         or plan_checkpoint.remaining_candidate_budget == 0
@@ -367,6 +373,7 @@ def _new_plan_checkpoint(
     schedule_settings: RecencyScheduleSettings,
     windows: list[HistoricalWindow],
     candidate_budget: int,
+    topic_budget: int,
 ) -> SourceCheckpoint:
     return SourceCheckpoint(
         search_key=plan_key,
@@ -377,10 +384,31 @@ def _new_plan_checkpoint(
             "public_values": sorted({public_query.public_value for public_query in historical_queries}),
             "schedule": schedule_settings.to_parameters(),
             PLAN_PARAMETER_WINDOWS: [window.to_parameters() for window in windows],
+            PLAN_PARAMETER_TOPIC_BUDGET: topic_budget,
         },
         candidate_budget=candidate_budget,
         stop_reason="started",
     )
+
+
+def _raise_plan_budget(
+    context: CollectionContext, plan_checkpoint: SourceCheckpoint, plan_budget: int
+) -> SourceCheckpoint:
+    """The stored plan, with a larger budget if the topic's setting was raised since the plan got its own (a plan
+    that records no setting is from a version with a smaller default). A capped plan with room again goes on."""
+    topic_budget = context.collection_settings.historical_candidates_per_topic
+    if topic_budget <= plan_checkpoint.query_parameters.get(PLAN_PARAMETER_TOPIC_BUDGET, 0):
+        return plan_checkpoint
+    raised = replace(
+        plan_checkpoint,
+        query_parameters={**plan_checkpoint.query_parameters, PLAN_PARAMETER_TOPIC_BUDGET: topic_budget},
+        candidate_budget=max(plan_budget, plan_checkpoint.candidate_budget or 0),
+    )
+    if raised.coverage_status == SearchCoverageStatus.CAPPED and raised.remaining_candidate_budget != 0:
+        raised = replace(raised, coverage_status=SearchCoverageStatus.ACTIVE, stop_reason="the budget was raised")
+    with write_transaction(context.connection):
+        save_source_checkpoint(context.connection, raised)
+    return raised
 
 
 def _load_or_new_unit_checkpoint(
