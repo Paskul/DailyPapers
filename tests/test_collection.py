@@ -1646,6 +1646,14 @@ def test_status_says_when_readings_are_read_from_their_abstracts_and_which_setti
     without_extractor = open_app(tmp_path / "without")
     try:
         run_status_command(without_extractor, argparse.Namespace(show_everything=True))
-        assert "Full text: only arXiv papers that have an HTML version get theirs" in capsys.readouterr().out
+        output = capsys.readouterr().out
+        assert "Full text: only arXiv papers that have an HTML version get theirs" in output
+        assert output.count("no container runtime") == 1  # the line about the extractor says it, right before this one
     finally:
         without_extractor.close()
+    neither = open_app(tmp_path / "neither", daily_source_text_budget=("30", "0"))
+    try:
+        run_status_command(neither, argparse.Namespace(show_everything=True))
+        assert "Full text: none can come, so every reading is made from the abstract" in capsys.readouterr().out
+    finally:
+        neither.close()

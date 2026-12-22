@@ -224,19 +224,20 @@ def print_full_text_availability(
     extractor_settings: ExtractorSettings,
     local_sources_dir: Path | None = None,
 ) -> None:
-    """For `paperwatch status`: say in plain words which full text cannot come, and why, with the setting or hint that
-    changes it. Prints nothing when every route is open."""
+    """For `paperwatch status`, after its line about the extractor: say in plain words which full text cannot come, with
+    the setting or hint that changes it. Prints nothing when every route is open."""
     readiness = describe_extractor_readiness(extractor_settings)
     downloads_are_off = collection_settings.daily_source_text_budget == 0
+    to_fix = f" (to fix: {readiness.hint})" if readiness.hint else ""
     if not readiness.ready and downloads_are_off:
         print(
-            "Full text: none can come, so new readings are released at once to be read from the abstract: "
-            f"{describe_extractor_problem(readiness)}"
+            "Full text: none can come, so every reading is made from the abstract: nothing is downloaded "
+            f"(collection.daily_source_text_budget = 0), and no local file is read without the PDF extractor{to_fix}"
         )
     elif not readiness.ready:
         print(
             "Full text: only arXiv papers that have an HTML version get theirs, and every other reading is made from "
-            f"the abstract: {describe_extractor_problem(readiness)}"
+            f"the abstract{to_fix}"
         )
     elif downloads_are_off:
         local_files = f" in {local_sources_dir}" if local_sources_dir is not None else ""

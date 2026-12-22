@@ -59,8 +59,8 @@ RUNTIME_ENVIRONMENT_VARIABLES = (
 )
 DOCKER_RUNTIME_NAME = "docker"
 WITHOUT_THE_EXTRACTOR = (
-    "PDF and XML files are not read (they are parsed only in the sandbox), so a paper is read from arXiv's HTML "
-    "version or, without one, from its abstract"
+    "PDF and XML files are not read (they are parsed only in the sandbox), so a paper without an HTML version on arXiv "
+    "is read from its abstract"
 )
 # Exit codes with which `podman run` and `docker run` report their own failure before the extractor ran: 125 the
 # runtime itself failed (daemon down, image not known), 126 the entrypoint could not be invoked, 127 it was not found.
