@@ -105,6 +105,10 @@ def test_raised_and_lowered_text_keeps_its_mark(mark, script, text_before, text)
     assert script_as_text(mark, script, text_before) == text
 
 
+def test_a_raised_number_typed_as_such_keeps_its_exponent():
+    assert clean_passage_text("10⁶ steps, 3 × 10⁻⁴, 10¹² and 5 m²") == "10^6 steps, 3 × 10^{-4}, 10^12 and 5 m^2"
+
+
 def test_a_hostile_formula_costs_little():
     started = time.perf_counter()
     for latex in ("{" * 100_000, r"\frac" * 20_000, r"\sqrt{" * 20_000, "^" * 100_000, "x_{" * 50_000, "\\" * 100_001):

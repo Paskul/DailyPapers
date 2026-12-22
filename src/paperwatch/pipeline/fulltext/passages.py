@@ -24,6 +24,7 @@ import unicodedata
 from dataclasses import dataclass
 from enum import StrEnum
 
+from paperwatch.pipeline.fulltext.formula_text import SUPERSCRIPT_MARK, script_as_text
 from paperwatch.pipeline.fulltext.pdf_layout import FORM_FEED, Page, blocks_of, read_pdf_pages
 
 PASSAGE_SEGMENTATION_VERSION = "passages-v3"  # bump when ids, boundaries or text could change for the same input
@@ -445,12 +446,20 @@ def join_extracted_lines(lines: list[str]) -> str:
 # A thin or no-break space that separates digit groups ("10 000"). NFKC would turn it into an ordinary space, and
 # "10 000" would then read as two numbers, so the groups are joined first ("10000").
 DIGIT_GROUP_SPACE_PATTERN = re.compile(r"(?<=\d)[\u2009\u202f\u00a0](?=\d{3}(?!\d))")
+# NFKC would turn "10⁶" into "106", so a raised number is marked first ("10^6", "10^{-4}").
+RAISED_NUMBER_PATTERN = re.compile(r"(?<=[\w)\]])[⁺⁻]?[⁰¹²³⁴-⁹]+")
 
 
 def clean_passage_text(text: str) -> str:
-    """Digit groups joined across a thin or no-break space, NFKC (ligatures such as 'ﬁ' become 'fi'), soft hyphens
-    and control characters removed, whitespace collapsed."""
-    normalized_text = unicodedata.normalize("NFKC", DIGIT_GROUP_SPACE_PATTERN.sub("", text)).replace("­", "")
+    """Digit groups joined across a thin or no-break space, raised numbers marked, NFKC (ligatures such as 'ﬁ' become
+    'fi'), soft hyphens and control characters removed, whitespace collapsed."""
+    marked_text = RAISED_NUMBER_PATTERN.sub(
+        lambda raised_match: script_as_text(
+            SUPERSCRIPT_MARK, unicodedata.normalize("NFKC", raised_match[0]).replace("−", "-"), ""
+        ),
+        DIGIT_GROUP_SPACE_PATTERN.sub("", text),
+    )
+    normalized_text = unicodedata.normalize("NFKC", marked_text).replace("­", "")
     printable_text = "".join(
         character if character.isprintable() or character.isspace() else " " for character in normalized_text
     )
