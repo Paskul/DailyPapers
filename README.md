@@ -210,11 +210,11 @@ deployment: see [Setup script](#setup-script-and-the-hardened-linux-deployment).
 3. **Triage.** The model rates the abstracts of each topic's short list from 0 to 4 against the question. Only
    papers rated 2 or higher get a reading slot, the best ratings first. This step is called **promotion**: a promoted
    paper is queued for a full reading. A paper rated lower leaves the short list and the next best one takes its place.
-   Slots that no well-rated paper fills stay empty. With abstract triage on,
-   `paperwatch run` and `run --once` start the collect that searches as `collect --await-ratings`. A topic whose newly
-   found papers still wait for a rating keeps its reading slots open, and the follow-up `collect --skip-searches`
-   fills them from all ratings, best rated first, so the day's best papers are read the same day. The follow-up runs
-   as soon as the ratings arrive, at the latest 60 minutes after the collect started.
+   Slots that no well-rated paper fills stay empty. `paperwatch run` and `run --once` start the collect that searches
+   as `collect --await-ratings`. A topic whose newly found papers still wait for a rating keeps its reading slots
+   open, and the follow-up `collect --skip-searches` fills them from all ratings, best rated first, so the day's best
+   papers are read the same day. The follow-up runs as soon as the ratings arrive, at the latest 60 minutes after the
+   collect started.
 4. **Read.** The worker (`paperwatch work`) reads each promoted paper (its full text when the extractor can read it,
    else its abstract) in bounded sections, and writes a review in which every claim quotes the passage it comes from.
    Code checks every quotation and every number against the paper's text and rejects what it cannot find. It scores
@@ -383,9 +383,8 @@ in that run, and keeps the files that wait; nothing is marked failed.
 - Each command runs as its own child process with its own network policy: only `collect` may reach paper providers.
   `run` itself opens no connection.
 - With a local model, the worker is stopped while the report is written and started again afterwards.
-- With abstract triage on, the collect that searches runs as `collect --await-ratings`, and a follow-up `collect
-  --skip-searches` follows as soon as the ratings arrive, at the latest 60 minutes after it started: the day's best
-  papers are read the same day.
+- The collect that searches runs as `collect --await-ratings`, and a follow-up `collect --skip-searches` follows as
+  soon as the ratings arrive, at the latest 60 minutes after it started: the day's best papers are read the same day.
 - A command that exits unexpectedly is started again after a growing delay. A failed `collect` is retried up to 3
   times for one scheduled collect time.
 - Ctrl+C or SIGTERM stops the commands in order; one that does not stop within 60 seconds is killed. Only one `run`
@@ -610,7 +609,7 @@ reports every problem in one run.
 | `[collection]` | per-run safety limit, retention, work types and languages, the historical search, full-text downloads |
 | `[discovery]` | citing works, semantic search, recommendations, related works, core references, phrase suggestions: each with its switch |
 | `[screening]` | the embedding model, signal weights, fusion, normalization, daily promotions, near-duplicates, new releases |
-| `[screening.triage]` | abstract triage: on or off, the minimum rating, the short list |
+| `[screening.triage]` | abstract triage: the minimum rating, the short list |
 | `[reading]` | section sizes, passages, comparison anchors, re-assessments |
 | `[references]` | following references of reviewed papers |
 | `[comparisons]` | comparisons of two reviews per day |

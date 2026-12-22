@@ -15,7 +15,12 @@ from importlib import resources
 from pathlib import Path
 
 import pytest
-from conftest import RECORDED_PAPER_FIXTURE, REPORT_TIMEZONE_INITIALIZED_LINE, build_in_process_app
+from conftest import (
+    RECORDED_PAPER_FIXTURE,
+    REPORT_TIMEZONE_INITIALIZED_LINE,
+    build_in_process_app,
+    promotion_without_ratings,
+)
 
 from paperwatch.app.worker.work_cycle import run_single_work_cycle
 from paperwatch.config import load_app_config
@@ -47,7 +52,8 @@ class Arguments(argparse.Namespace):
 
 
 def run_one_full_day(app) -> None:
-    run_collect_command(app, Arguments(fixture_paths=[RECORDED_PAPER_FIXTURE], skip_searches=False))
+    with promotion_without_ratings():
+        run_collect_command(app, Arguments(fixture_paths=[RECORDED_PAPER_FIXTURE], skip_searches=False))
     report = run_single_work_cycle(app, probe_paused_model_now=True)
     assert report.outcome.value == "job_completed", report.message
 
@@ -155,7 +161,8 @@ def test_unfinished_steps_of_dead_processes_are_interrupted_and_live_ones_runnin
 
 
 def _claim_review_job(app):
-    run_collect_command(app, Arguments(fixture_paths=[RECORDED_PAPER_FIXTURE], skip_searches=False))
+    with promotion_without_ratings():
+        run_collect_command(app, Arguments(fixture_paths=[RECORDED_PAPER_FIXTURE], skip_searches=False))
     job_id = app.connection.execute("SELECT job_id FROM jobs WHERE kind = 'review_paper'").fetchone()[0]
     app.connection.execute(
         "UPDATE jobs SET status = 'running', attempts = 1, lease_token = 't', lease_expires_at = ?, due_at = ? "

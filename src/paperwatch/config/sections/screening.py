@@ -54,8 +54,7 @@ class ScreeningSettings:
     seed_similarity_weight: float = 0.5
     phrase_match_weight: float = 0.0
     closest_seed_count: int = 3
-    daily_promotion_limit: int = 30  # readings promoted per day, across all topics, near-cutoff picks included
-    near_cutoff_promotions: int = 3  # of those, the best candidates just below the cutoff (tests what it misses)
+    daily_promotion_limit: int = 30  # readings promoted per day, across all topics
     minimum_screening_score: float = 0.0  # pool percentile, 0-1; 0 = rank only (calibrate from hand labels)
     # An absolute floor on the RAW score (the weighted mean of the raw signals, candidate_topic_scores.
     # unnormalized_score): a paper below it on every topic is not promoted, however it ranks in today's pool. 0 = off.
@@ -81,14 +80,7 @@ class ScreeningSettings:
     # this run is a near-duplicate and is not promoted (1 = off). On two real pools, records of the same text sit at
     # 0.996 and above, distinct papers of one topic at most at 0.974.
     duplicate_similarity: float = 0.98
-    # Maximal marginal relevance in promotion: 0 = off; higher values trade fused score for dissimilarity to the
-    # papers already taken. Below 1. Off by default: in a large pool the fused scores are close together at the top
-    # while one topic's good papers are all similar, so the trade reaches far down the ranking.
-    diversity: float = 0.0
-    new_release_share: float = 0.33  # of each topic's share, reserved for its best new releases (0 = off)
-    new_release_minimum_score: float = 0.9  # a new release must reach this fused score (a pool percentile)
-    # ... and rank within the best `new_release_rank_window` x the topic's daily share (0 = no rank limit)
-    new_release_rank_window: float = 2.0
+    new_release_share: float = 0.33  # of each topic's share, reserved for its new releases rated 3 or 4 (0 = off)
     # The learned fusion is used for a topic only with this many labels (assessed readings, feedback, scored seeds),
     # at least `learned_minimum_labels_per_class` relevant and as many not relevant, and when it ranks the labelled
     # papers at least as well as the default weights do in cross-validation. Otherwise the topic uses "weighted".
@@ -102,9 +94,7 @@ SCREENING_RANGES = {
     "minimum_screening_score": FRACTION,
     "minimum_unnormalized_score": FRACTION,
     "new_release_share": FRACTION,
-    "new_release_minimum_score": FRACTION,
     "duplicate_similarity": AllowedRange(minimum=0.5, maximum=1),
-    "new_release_rank_window": NOT_NEGATIVE,
     "question_similarity_weight": NOT_NEGATIVE,
     "seed_similarity_weight": NOT_NEGATIVE,
     "phrase_match_weight": NOT_NEGATIVE,
@@ -135,15 +125,8 @@ def validate_screening_settings(screening_settings: ScreeningSettings) -> None:
         raise ConfigurationError("screening.embedding_threads must be 0 (every core of this machine) or more")
     if screening_settings.embedding_batch_size <= 0 or screening_settings.closest_seed_count <= 0:
         raise ConfigurationError("screening.embedding_batch_size and closest_seed_count must be positive")
-    if (
-        screening_settings.daily_promotion_limit < 0
-        or screening_settings.near_cutoff_promotions < 0
-        or screening_settings.near_cutoff_promotions > screening_settings.daily_promotion_limit
-    ):
-        raise ConfigurationError(
-            "screening.daily_promotion_limit must not be negative, and "
-            "screening.near_cutoff_promotions must lie between 0 and the daily limit"
-        )
+    if screening_settings.daily_promotion_limit < 0:
+        raise ConfigurationError("screening.daily_promotion_limit must not be negative")
     reject_out_of_range_settings("screening", screening_settings, SCREENING_RANGES)
     _validate_ranking_settings(screening_settings)
 
@@ -166,8 +149,6 @@ def _validate_ranking_settings(screening_settings: ScreeningSettings) -> None:
             f"screening.normalization must be one of {', '.join(SIGNAL_NORMALIZATIONS)}, "
             f"got '{screening_settings.normalization}'"
         )
-    if not 0.0 <= screening_settings.diversity < 1.0:
-        raise ConfigurationError("screening.diversity must be at least 0 and below 1 (0 = off)")
     if (
         screening_settings.learned_minimum_labels_per_class < 1
         or screening_settings.learned_minimum_labels < 2 * screening_settings.learned_minimum_labels_per_class

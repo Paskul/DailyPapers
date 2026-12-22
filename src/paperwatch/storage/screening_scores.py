@@ -58,14 +58,6 @@ class NewTopicScore:
     scored_at: str
 
 
-@dataclass(frozen=True)
-class PromotionCountsSince:
-    """Screening promotions since a moment: ordinary ones and the extra near-cutoff ones."""
-
-    regular_count: int
-    near_cutoff_count: int
-
-
 def load_candidate_editions(connection: sqlite3.Connection) -> list[CandidateEditionRecord]:
     """Every unpromoted, job-less, not withdrawn paper with its preferred edition, in paper id order."""
     return [
@@ -178,18 +170,14 @@ def load_promoted_or_queued_paper_ids(connection: sqlite3.Connection) -> set[str
     }
 
 
-def count_promotions_since(
-    connection: sqlite3.Connection, since: str, promotion_reasons: tuple[str, ...]
-) -> PromotionCountsSince:
+def count_promotions_since(connection: sqlite3.Connection, since: str, promotion_reasons: tuple[str, ...]) -> int:
     """Promotions with one of the reasons made at or after `since` (a stored UTC timestamp)."""
     placeholders = ", ".join("?" * len(promotion_reasons))
-    row = connection.execute(
-        f"""SELECT COALESCE(SUM(promotion_reason != 'near_cutoff'), 0) AS regular_count,
-                   COALESCE(SUM(promotion_reason = 'near_cutoff'), 0) AS near_cutoff_count
-            FROM paper_promotions WHERE promoted_at >= ? AND promotion_reason IN ({placeholders})""",  # noqa: S608  # only ? placeholders are interpolated
+    count: int = connection.execute(
+        f"SELECT COUNT(*) FROM paper_promotions WHERE promoted_at >= ? AND promotion_reason IN ({placeholders})",  # noqa: S608  # only ? placeholders are interpolated
         (since, *promotion_reasons),
-    ).fetchone()
-    return PromotionCountsSince(regular_count=row["regular_count"], near_cutoff_count=row["near_cutoff_count"])
+    ).fetchone()[0]
+    return count
 
 
 def count_topic_share_promotions_by_topic_since(connection: sqlite3.Connection, since: str) -> dict[str, int]:

@@ -310,7 +310,6 @@ def run_core_references_stage(
             readable_text_finder=readable_text_finder(
                 text_prospects_from_settings(app.config.collection, app.config.extractor, app.config.local_sources_dir)
             ),
-            with_triage_labels=app.config.triage.enabled,
             report_progress=report_progress,
         )
 

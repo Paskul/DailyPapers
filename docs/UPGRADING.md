@@ -14,7 +14,7 @@ points at a module that no longer exists and stops with `ModuleNotFoundError: No
 
 ## 1. The settings file
 
-Your settings file keeps working once these five keys are removed. Every other earlier key is still valid. The
+Your settings file keeps working once these five keys are removed. Every other earlier key is still accepted. The
 loader refuses a file that still has one of them, and names every such key in one message:
 
 | Remove this key | What replaced it |
@@ -26,6 +26,19 @@ loader refuses a file that still has one of them, and names every such key in on
 | `model.required_context_tokens` | renamed `model.context_window_tokens` (the per-slot context of your local server, which `paperwatch doctor` checks). |
 
 Delete the first four lines. For the last one, rename the key and keep its value.
+
+Five more keys have no effect any more, because they steered a way of choosing papers that is gone: by the ranking
+alone, without the model's rating of each abstract. It chose worse papers ([RANKING.md](RANKING.md)).
+
+- `screening.near_cutoff_promotions`
+- `screening.diversity`
+- `screening.new_release_minimum_score`
+- `screening.new_release_rank_window`
+- `screening.triage.enabled`
+
+A file with these lines still loads. `paperwatch init` and `paperwatch doctor` (`./setup.sh` runs both) name the ones
+it has, and you can delete them. Only `[screening.triage] enabled = false` is refused, because it asks for what is gone: delete
+that line. While no model answers, papers are still chosen by the ranking alone, after `max_wait_hours`.
 
 This applies to `settings/paperwatch.toml` (the one file `./setup.sh` reads) and to a `config.toml` in a home
 directory alike.

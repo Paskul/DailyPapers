@@ -105,11 +105,11 @@ def run_screening_and_promotion(
     max_attempts_per_job: int,
     active_seed_paper_ids: frozenset[str],
     report_timezone: ZoneInfo,
+    triage_settings: TriageSettings,
     moment: datetime | None = None,
     build_embedder: Callable[[], TextEmbedder] | None = None,
     hold_new_readings_until: datetime | None = None,
     admission_filter: AdmissionFilter = ADMIT_EVERYTHING,
-    triage_settings: TriageSettings | None = None,
     readable_text_finder: ReadableTextFinder = find_papers_with_extracted_text,
     report_progress: Callable[[str], None] | None = None,
     await_ratings: bool = False,
@@ -148,18 +148,16 @@ def run_screening_and_promotion(
         topic_profiles=scores.topic_profiles,
         embedder_identity=scores.embedder_identity,
         report_timezone=report_timezone,
+        triage_settings=triage_settings,
         topic_priorities={topic.topic_id: topic.priority for topic in topics},
         moment=moment,
         hold_new_readings_until=hold_new_readings_until,
         active_seed_paper_ids=active_seed_paper_ids,
         admission_filter=admission_filter,
-        triage_settings=triage_settings,
         readable_text_finder=readable_text_finder,
         await_ratings=await_ratings,
     )
-    stage_result.report_lines.append(promotion_outcome.describe())
-    if promotion_outcome.triage is not None:
-        stage_result.report_lines.append(promotion_outcome.triage.describe())
+    stage_result.report_lines += [promotion_outcome.describe(), promotion_outcome.triage.describe()]
     return stage_result
 
 
@@ -173,14 +171,13 @@ def rank_active_topic_pools(
     moment: datetime,
     admission_filter: AdmissionFilter = ADMIT_EVERYTHING,
     readable_text_finder: ReadableTextFinder = find_papers_with_extracted_text,
-    with_triage_labels: bool = False,
     build_embedder: Callable[[], TextEmbedder] | None = None,
     report_progress: Callable[[str], None] | None = None,
 ) -> dict[str, list[str]] | None:
     """{topic id: its pool's paper ids, best fused score first}, ranked as promotion would rank now (the same pools:
     without promoted, queued and unpromotable papers, nor noted papers that still have nothing to read). Scores what
     is missing first; stores nothing else and promotes nothing. None when the embedder could not score (the screening
-    stage reports that failure). `with_triage_labels`: as promotion passes it (abstract triage on).
+    stage reports that failure).
     `report_progress`: as for score_active_topic_candidates (the scoring here may be the run's long embedding)."""
     scores = score_active_topic_candidates(
         connection,
@@ -212,7 +209,6 @@ def rank_active_topic_pools(
         moment=moment,
         excluded_paper_ids=taken,
         unpromotable_paper_ids=frozenset(unpromotable),
-        with_triage_labels=with_triage_labels,
     )
     return {
         topic_id: [

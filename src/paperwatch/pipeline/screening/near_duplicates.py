@@ -1,17 +1,14 @@
-"""Diversity in promotion: maximal marginal relevance over the candidates' embeddings.
+"""Near-duplicates in promotion: how similar a candidate is to the papers already TAKEN (read, promoted earlier, or
+chosen earlier in this run).
 
-With `[screening] diversity` = d (0 <= d < 1), each regular pick takes the qualifying candidate with the highest
-    selection value = (1 - d) x fused score - d x redundancy
-where redundancy is the largest normalize(cosine) = max(0, cosine) between the candidate and the papers already
-TAKEN: read, or chosen for a reading earlier or earlier in this run. So a near-duplicate of a paper chosen today, or
-already read, yields its slot to the next different paper. With d = 0 the selection value orders exactly like the
-fused score. Ties are broken by paper id. A candidate whose vector is not in the embedding cache has redundancy 0;
-a taken paper without a cached vector is not compared.
+The similarity is max(0, cosine) of the screening embeddings (L2-normalized, so a dot product is the cosine), read
+from the cache without loading the model; nothing is embedded here. A candidate that is at least `[screening]
+duplicate_similarity` similar to a taken paper is not promoted (rated_promotion_selection.py). A candidate whose
+vector is not in the cache is like no paper; a taken paper without a cached vector is not compared.
 
-The vectors are the screening embeddings (L2-normalized, so a dot product is the cosine), read from the cache
-without loading the model; nothing is embedded here. A candidate is compared when the selection asks about it, with
-all taken papers in one matrix product. The selection asks about few candidates; comparing each of a large pool with
-every paper ever read took up to a minute, inside promotion's write transaction.
+A candidate is compared when the selection asks about it, with all taken papers in one matrix product. The selection
+asks about few candidates; comparing each of a large pool with every paper ever read took up to a minute, inside
+promotion's write transaction.
 """
 
 from __future__ import annotations
@@ -78,8 +75,3 @@ def _closest(vector: np.ndarray, paper_ids: Sequence[str], vectors: np.ndarray) 
     similarities = np.clip(vectors @ vector.astype(float), 0.0, 1.0)
     highest = float(similarities.max())
     return highest, paper_ids[int(np.argmax(similarities >= highest - EQUAL_SIMILARITY_TOLERANCE))]
-
-
-def selection_value(fused_score: float, redundancy: float, diversity: float) -> float:
-    """The MMR value of one pick (module docstring)."""
-    return (1.0 - diversity) * fused_score - diversity * redundancy

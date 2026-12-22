@@ -35,7 +35,7 @@ const PROMOTION_WORDS = {
   new_release: "a new release, in the share of reading slots kept for new papers",
   topic_share: "among the best of its topic, in the topic's share of reading slots",
   spare_slot: "in a reading slot that no topic needed",
-  near_cutoff: "just before the report's cutoff, to fill the report",
+  near_cutoff: "one of the best papers below the day's cutoff, read to see what the cutoff misses",
   direct: "asked for directly",
   reference: "a reference another reading pointed to",
 };

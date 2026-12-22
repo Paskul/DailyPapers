@@ -55,25 +55,20 @@ an abstract" below). `[screening] fusion` then makes one **fused score** per pap
   verdicts, the seeds), used only once a topic has enough labels of both kinds and the fitted weights rank them at
   least as well as the defaults. Until then it is exactly `weighted`.
 
-**Selection.** With abstract triage on (the default, below), the model's rating of each short-listed abstract comes
-first and the fused score orders papers of one rating. Without it: the day's reading slots are divided between
-topics by priority; each topic takes its best papers in turns, spare slots go to the best remaining papers by their
-best topic, and a few slots go to the papers just below the cutoff. In both, a candidate whose similarity (cosine of
-the screening embeddings) to a paper already read, promoted or chosen in the run reaches `duplicate_similarity`
-(default 0.98) is a near-duplicate and is skipped; nothing else trades the order for dissimilarity. `diversity` d
-above 0 (default 0, off) makes the topic and spare picks take the paper with the best (1 - d) x fused score - d x
-redundancy instead; on a large pool that reaches far down the ranking (see "Selection on large pools" below).
-`paperwatch explain PAPER` prints every signal, weight and percentile of a paper, its abstract rating, and why it was
-or was not promoted.
+**Selection.** The model's rating of each short-listed abstract comes first ("Abstract triage" below), and the fused
+score orders papers of one rating. The day's reading slots are divided between topics by priority; each topic takes
+its best papers in turns, and spare slots go to the best remaining papers by their best topic. A candidate whose
+similarity (cosine of the screening embeddings) to a paper already read, promoted or chosen in the run reaches
+`duplicate_similarity` (default 0.98) is a near-duplicate and is skipped; nothing else trades the order for
+dissimilarity. `paperwatch explain PAPER` prints every signal, weight and percentile of a paper, its abstract rating,
+and why it was or was not promoted.
 
-**New releases.** Up to `new_release_share` (default 0.33) of each topic's slots goes first to the topic's best new
-releases whose fused score reaches `new_release_minimum_score` (default 0.9, a pool percentile) and that rank within
-the best `new_release_rank_window` (default 2) x the topic's daily share; with triage on, to new releases rated at
-least 3. A new release is a
-paper first published at most seven days before the run (the same definition as the reading queue's first priority
-class, `core.publication_dates.classify_release`; a paper without a date is not one). Reserved slots that find no
-such paper return to the ranking; diversity applies to these picks too, and the topic's share and the day's limit
-are never exceeded. They are promoted with the reason `new_release`. Share 0 selects exactly as without it.
+**New releases.** Up to `new_release_share` (default 0.33) of each topic's slots goes first to the topic's new releases
+that the model rated at least 3, the best rated first. A new release is a paper first published at most seven days
+before the run (the same definition as the reading queue's first priority class,
+`core.publication_dates.classify_release`; a paper without a date is not one). Reserved slots that find no such paper
+go to the topic's other papers; the near-duplicate rule applies to these picks too, and the topic's share and the
+day's limit are never exceeded. They are promoted with the reason `new_release`. Share 0 selects exactly as without it.
 
 **Possible copies are not ranked.** A candidate that may be the same work (an unresolved possible match, or one
 resolved as `same_work`) as a seed or example paper, or as a paper already promoted, queued or read, is left out of
@@ -87,7 +82,7 @@ is `storage/promotion_exclusions.py: load_unpromotable_papers`.
 
 The benchmark ranks with the production code: the same screening function `collect` calls computes the signals, the
 same gathering step computes the pool-dependent signals and percentiles, and each configuration is ordered by the
-same fusion and the same diversity step promotion uses. Only `pipeline/evaluation/ranking_scoring_adapter.py`
+same fusion and the same near-duplicate rule promotion uses. Only `pipeline/evaluation/ranking_scoring_adapter.py`
 touches that code (a test checks this). It needs no model server and no network access.
 
 ```
@@ -110,14 +105,13 @@ and the weight setting of each signal in `WEIGHT_SETTING_BY_SIGNAL`); the benchm
 | Row | What it measures |
 | --- | --- |
 | `configured` | the ranker exactly as `[screening]` configures it: the headline row |
-| `fusion:<mode>` | every signal, fused by that mode, diversity off |
-| `fusion:<mode>+diversity` | the same with diversity on (the configured level, or 0.3 when it is off) |
-| `only:<signal>` | that signal alone (its weight 1, the others 0), diversity off |
+| `fusion:<mode>` | every signal, fused by that mode |
+| `only:<signal>` | that signal alone (its weight 1, the others 0) |
 | `without:<signal>` | the configured ranker without that signal (its weight 0), for each signal in use |
 | `triage:oracle` | with `--oracle-triage` only: the configured ranker, then its first 90 places reordered by the grades as abstract ratings (minimum 2) |
 
-Diversity and the near-duplicate rule reorder only the top of the list (as many places as the deepest cutoff); the
-rest stays in score order.
+The near-duplicate rule reorders only the top of the list (as many places as the deepest cutoff); the rest stays in
+score order.
 
 ### The metrics (columns)
 
@@ -169,8 +163,9 @@ Three rankers, each measured with both embedders on the bundled corpus (three to
 * **first**: the first seven-signal defaults (0.35 / 0.4 / 0 / lexical 0.25, feedback 0.3, discovery 0.1, citations
   0.05; learned fusion; diversity 0.3);
 * **tuned**: today's default weights (0.25 / 0.5 / 0 / lexical 0.25, feedback 0.25, discovery 0.1, citations 0.05;
-  learned fusion) with diversity 0.3, the default when these were measured. Diversity is 0 now: on real pools of
-  thousands of candidates it pushed the best papers out ("Selection on large pools" below).
+  learned fusion) with diversity 0.3, the default when these were measured. Diversity, a step that traded the fused
+  score for dissimilarity to the papers already chosen, is gone: on real pools of thousands of candidates it pushed
+  the best papers out ("Selection on large pools" below).
 
 The `configured` row of each:
 
@@ -194,7 +189,7 @@ nDCG@10 per topic:
 | | first | 0.699 | 0.653 | 0.804 |
 | | tuned | 0.726 | 0.664 | 0.852 |
 
-Fusion and diversity at the tuned weights:
+Fusion and diversity at the tuned weights (`evaluate ranking` has no `+diversity` rows any more):
 
 | Embedder | Row | recall@10 | recall@30 | MRR | nDCG@10 | nDCG@30 |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -232,9 +227,9 @@ with both embedders.
     model-uncertainty +0.016, battery-health -0.002).
   * With the hashing embedder it raises every headline metric.
   * Lower levels (0.1-0.25) cost more nDCG@10 with the real model than 0.3 does.
-  * It was kept at 0.3 on these numbers. The corpus has no near-duplicates, which is the case diversity exists for,
-    so they show its cost, not its benefit. The real pools later showed the cost to be large, and the default is
-    now 0 with a near-duplicate rule instead ("Selection on large pools").
+  * It was kept at 0.3 on these numbers. The corpus has no near-duplicates, which is the case diversity existed for,
+    so they show its cost, not its benefit. The real pools later showed the cost to be large, and a near-duplicate
+    rule replaced it ("Selection on large pools").
 * Feedback, discovery evidence and citations keep modest weights the corpus cannot test. Feedback is your own
   judgement and weighs as much as the question. The other two are weak priors, kept low against popularity bias.
 
@@ -387,9 +382,12 @@ and 98 %. The abstract grader is about one grade more generous. Promoted set of 
 | as built before (diversity 0.3, new-release share, near-cutoff picks) | 0.700 / 15 / 7 | 0.859 / 21 / 3 |
 | diversity 0 | 0.747 / 17 / 4 | 0.909 / 24 / 2 |
 | best 30 by fused score (no rule added) | 0.839 / 21 / 1 | 0.960 / 27 / 0 |
-| defaults now, triage off (diversity 0, near-duplicates 0.98, new releases within 2 x the share) | 0.839 / 21 / 1 | 0.960 / 27 / 0 |
+| diversity 0, near-duplicates at 0.98, new releases only from the best 2 x the share | 0.839 / 21 / 1 | 0.960 / 27 / 0 |
 | the same with near-duplicates at 0.97 | 0.825 / 20 / 1 | 0.960 / 27 / 0 |
-| defaults now, triage on, a perfect rater (the grades as ratings) | 1.000 / 30 / 0 | 1.000 / 30 / 0 |
+| today's selection: rated abstracts first, a perfect rater (the grades as ratings) | 1.000 / 30 / 0 | 1.000 / 30 / 0 |
+
+The rows above the last chose without rated abstracts. Diversity, the near-cutoff picks and the rank window for new
+releases are gone with that way of choosing.
 
 Why diversity did that (pool 1, 5,669 candidates): the selection value weighed the pool percentile, which is flat at
 the top of a large pool (rank 1 0.9999, rank 131 about 0.977), against the redundancy of on-topic papers with each
@@ -460,9 +458,8 @@ silent.
 **Not read, noted.** A title alone is not text a reading can use. A title-only candidate takes a reading slot only
 if text can be read for it: an extracted full text, or a file waiting for extraction, a matching file in the local
 sources folder, or an arXiv edition while downloads are allowed (and fewer than three attempts failed), with the
-extractor ready. Otherwise the selection notes it where it reaches it (rating first with triage, fused order without,
-the usual near-duplicate and new-release rules), the note takes no slot, and the selection goes on to the next
-candidate. At most `[screening] title_only_notes_per_topic` (5) notes per topic and day; candidates reached beyond that
+extractor ready. Otherwise the selection notes it where it reaches it (rating first, the usual near-duplicate and
+new-release rules), the note takes no slot, and the selection goes on to the next candidate. At most `[screening] title_only_notes_per_topic` (5) notes per topic and day; candidates reached beyond that
 are skipped and stay in the pool; 0 turns notes off (every such candidate is skipped). A noted paper leaves the pool
 and comes back as an ordinary candidate when an abstract or a readable text arrives. The reading queue refuses any
 reading whose only passage is the title, whichever path asks; a promoted title-only paper waits for its full text
@@ -471,8 +468,8 @@ without a job and is noted (`text_did_not_arrive`) when the text does not come w
 model call. The report lists the notes per topic after the read papers, under "Relevant by title, not read (no
 abstract or open text)".
 
-**Measured** on copies of the three pools, offline, triage off, five simulated days (each day's promotion and note
-times moved back one day before the next run). Day 1, the promoted set of 30 (nDCG@30 / grade 3 / grade 0 or 1):
+**Measured** on copies of the three pools, offline, by the fused order alone (no rated abstracts), five simulated days
+(each day's promotion and note times moved back one day before the next run). Day 1, the promoted set of 30 (nDCG@30 / grade 3 / grade 0 or 1):
 pool 1 0.839 / 21 / 1, pool 2 0.960 / 27 / 0, the same as the best 30 readable candidates before this change; pool
 3 0.916 / 25 / 0 (best 30 by fused score 0.918). No title-only paper was promoted on any day (no pool had a text to
 read for one). The first title-only candidate now ranks 6th (pool 1), 1st (pool 2) and 19th (pool 3); the best 150
@@ -489,7 +486,7 @@ Semantic Scholar had one for 4 of 40 and Crossref for 4 of 37.
 **Limits.** The rule assumes a title-only candidate near the top of its class is about as likely to be relevant as
 a candidate with an abstract at the same place; on pool 1 a third of the notes were grade 1, so this holds less well
 where titles are vague. A class is decided per pool, not per signal source; papers with a very short abstract count
-as having one. With triage on, a title-only candidate is rated from its title (never above 2), so it is reached only
+as having one. A title-only candidate is rated from its title (never above 2), so it is reached only
 after the papers rated 3 and 4 and few notes appear. Retention's raw-score rule still compares raw scores, so an old
 title-only candidate that was never noted may be removed earlier than one with an abstract (a noted paper is kept).
 
@@ -510,12 +507,11 @@ still promotable: the best `shortlist_multiple` (3) x the topic's daily slots by
 One `abstract_triage` job per topic with unrated papers lets the worker rate them, as many abstracts per call as the
 model's context and the role's output limit allow (at most `maximum_batch_size`, 40; 30 with 4,096 output tokens).
 A paper is promoted only with a current rating of at least `minimum_rating` (2), the rating first; new releases take
-their reserved share only when rated at least 3; there are no near-cutoff picks (the rated exploration sample shows
-what the cutoff misses); a slot no well-rated paper fills stays empty. If short-listed papers wait unrated longer
+their reserved share only when rated at least 3; the rated exploration sample shows what the short list misses; a slot
+no well-rated paper fills stays empty. If short-listed papers wait unrated longer
 than `max_wait_hours` (6), the topic's unrated papers follow the rated ones in fused order; a paper rated below the
 minimum is never read. A rating counts only under the topic's current definition and the current prompt version.
-With `[screening.triage] enabled = false`, promotion is by fused score alone and nothing of triage is read or
-written. The ratings are also labels of the learned fusion (3-4 relevant, 0-1 not, 2 none; weight 0.5, the weakest).
+The ratings are also labels of the learned fusion (3-4 relevant, 0-1 not, 2 none; weight 0.5, the weakest).
 
 **The list keeps moving.** A paper rated below the minimum leaves the topic's short list, and the next best paper by
 fused score takes its place, so the list works its way down the pool. A paper the model gave no usable answer for
@@ -581,8 +577,8 @@ or old:
   run) and is stored as having no provider record after three answers without it. Deleted with its paper by
   retention.
 
-**Replayed offline** on the three real pools from recorded OpenAlex answers, first day, triage off (the promoted
-set of 30 as in "Candidates without an abstract"):
+**Replayed offline** on the three real pools from recorded OpenAlex answers, first day, by the fused order alone (the
+promoted set of 30 as in "Candidates without an abstract"):
 
 | Pool | works added | added works in the best 30 | promoted nDCG@30 before / after | best 30, existing candidates only, before / after |
 | --- | ---: | ---: | --- | --- |
@@ -625,9 +621,8 @@ diversity 0.3 (the default at the time):
 | 20,000 | 6.98 s | 0.45 s | 1.80 s |
 | 100,000 | 40.5 s | 2.78 s | 10.0 s |
 
-The whole promotion also became faster. Word counts for BM25 are made once per distinct word, the diversity scan
-stops once no later candidate can win, and the screened-out papers are marked in one statement. These give the same
-results as before. Scoring the candidates' text (`collect`'s screening, before promotion) is not included: it
+The whole promotion also became faster. Word counts for BM25 are made once per distinct word, and the screened-out
+papers are marked in one statement. These give the same results as before. Scoring the candidates' text (`collect`'s screening, before promotion) is not included: it
 depends on the embedding model and caches its scores.
 
 The near-duplicate rule needs a paper's similarity to every paper already read, promoted or chosen. Computing it for
@@ -655,8 +650,8 @@ A second test runs the same benchmark on a large pool: the corpus plus 2,000 fil
 (`pipeline/evaluation/filler_corpus.py`: word salad drawn deterministically from the corpus's own abstracts, graded 0
 for every topic, never a new release). In a pool that large the fused scores at the top lie close together as in a
 real pool of thousands, so a selection rule that reaches far down the ranking fails there even where it helps on the
-72-paper pools: diversity 0.3 measures nDCG@30 0.118 on the large pool against 0.672 for the defaults. The guard
-keeps floors for the `configured` row on both pools. One thing the large pool shows that the real pools did not:
-there, standard scores rank worse than percentiles (nDCG@10 0.464 against 0.733), most likely because the corpus's
+72-paper pools: the former diversity step measured nDCG@30 0.118 on the large pool against 0.672 for the defaults.
+The guard keeps floors for the `configured` row on both pools. One thing the large pool shows that the real pools did
+not: there, standard scores rank worse than percentiles (nDCG@10 0.464 against 0.733), most likely because the corpus's
 relevant papers stand so far above word-salad filler that the clip at 3 standard deviations ties them; real pools,
 whose candidates come from topic searches, have no such gap. It is recorded, not acted on.

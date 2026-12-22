@@ -2,9 +2,10 @@
 
 A RankingCase is one ranking problem with its answer key: one topic's pool, gathered once by the production ranking
 path (ranking_scoring_adapter), and the grade each paper deserves. For each configuration (ranking_configurations) the
-benchmark orders the pool as promotion would under that configuration's settings (ranking_scoring_adapter.order_pool:
-the production fusion, then the diversity step over the top places) and measures the order (ranking_metrics). A topic may have several cases (the folds of a held-out run); its metrics are their mean, and the
-benchmark's headline numbers are the mean over topics, so every topic counts the same.
+benchmark orders the pool under that configuration's settings (ranking_scoring_adapter.order_pool: the production
+fusion, then the near-duplicate rule over the top places) and measures the order (ranking_metrics). A topic may have
+several cases (the folds of a held-out run); its metrics are their mean, and the benchmark's headline numbers are the
+mean over topics, so every topic counts the same.
 
 Ties are broken by a hash of the paper's stable name, which is deterministic and unrelated to relevance. Breaking
 ties by the order papers were stored would reward a ranker that cannot tell papers apart whenever relevant papers
@@ -139,7 +140,7 @@ def compute_settings_fingerprint(
 
 
 def rank_case(case: RankingCase, screening_settings: ScreeningSettings, *, diverse_prefix_length: int) -> list[str]:
-    """The case's papers, best first, under `screening_settings`; diversity reorders the first
+    """The case's papers, best first, under `screening_settings`; the near-duplicate rule applies to the first
     `diverse_prefix_length` places (the deepest cutoff measured)."""
 
     def tie_break(paper_id: str) -> str:

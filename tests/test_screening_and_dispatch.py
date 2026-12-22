@@ -3,7 +3,7 @@
 Check from the plan: feed in 500 candidates with known nearest seeds, inspect scores and promotions; put all four job
 types in the queue and verify claim order; drain the queue and check that the model request count stays constant.
 Also covered: the formula (omitted signals, renormalized weights, max(0, cosine)), exact phrase matching, topic
-shares, spare slots, and near-cutoff picks; the daily limit across runs and days; rescoring only when the profile
+shares and spare slots; the daily limit across runs and days; rescoring only when the profile
 changes; the seven-day fresh window; moving a job up (never down) a class; new text of a promoted paper; a missing
 embedding model; and, when the pinned model is installed, the real ONNX embedder.
 
@@ -23,7 +23,14 @@ from typing import Any
 
 import numpy as np
 import pytest
-from conftest import RECORDED_PAPER_FIXTURE, PaperwatchHome, apply_test_topics, build_in_process_app, topic_id_by_key
+from conftest import (
+    RECORDED_PAPER_FIXTURE,
+    PaperwatchHome,
+    apply_test_topics,
+    build_in_process_app,
+    promotion_without_ratings,
+    topic_id_by_key,
+)
 
 from paperwatch.app.context import AppContext
 from paperwatch.app.worker.work_cycle import WorkCycleOutcome, run_single_work_cycle
@@ -48,7 +55,10 @@ from paperwatch.pipeline.screening.promotion_selection import (
     PromotionCandidate,
     PromotionReason,
     compute_slots_available,
-    select_papers_for_promotion,
+)
+from paperwatch.pipeline.screening.rated_promotion_selection import (
+    TriageSelectionRules,
+    select_rated_papers_for_promotion,
 )
 from paperwatch.pipeline.screening.review_promotion import count_screening_promotions_today
 from paperwatch.pipeline.screening.screening_score import (
@@ -192,9 +202,9 @@ def candidate_record(
     )
 
 
-# The three-signal ranker: its weights 0.5 / 0.3 / 0.2, the four additional signal weights at 0, diversity, the
-# near-duplicate rule and the new-release share off. With these settings (and the
-# default fusion, which without labels is the weighted fusion) every score and promotion is the three-signal one.
+# The three-signal ranker: its weights 0.5 / 0.3 / 0.2, the four additional signal weights at 0, the near-duplicate
+# rule and the new-release share off. With these settings (and the default fusion, which without labels is the
+# weighted fusion) every score is the three-signal one.
 THREE_SIGNAL_RANKER = {
     "question_similarity_weight = 0.25": "question_similarity_weight = 0.5",
     "seed_similarity_weight = 0.5": "seed_similarity_weight = 0.3",
@@ -214,8 +224,9 @@ def five_hundred_candidates(tmp_path):
     """Two seed topics (alpha: seeds 0-4; beta: seeds 5-9 plus a question and a phrase) and 500 candidates whose
     nearest seed is seed (n % 10), at varying strength. Every 20th beta candidate contains the exact phrase. The
     ranker is the three-signal one (THREE_SIGNAL_RANKER), whose scores these tests recompute by hand."""
+    slots = {"daily_promotion_limit = 30": "daily_promotion_limit = 31"}  # 15 for each of the two topics, and one spare
     app = build_in_process_app(
-        tmp_path / "home", topics_toml=TWO_TOPICS_WITH_SEEDS, config_replacements=THREE_SIGNAL_RANKER
+        tmp_path / "home", topics_toml=TWO_TOPICS_WITH_SEEDS, config_replacements=THREE_SIGNAL_RANKER | slots
     )
     random_generator = np.random.default_rng(6)
     seed_directions, _ = np.linalg.qr(random_generator.normal(size=(VECTOR_DIMENSIONS, VECTOR_DIMENSIONS)))
@@ -254,17 +265,20 @@ def five_hundred_candidates(tmp_path):
 
 
 def screen(app: AppContext, embedder_factory, moment: datetime = SCREENING_MOMENT):
-    return run_screening_and_promotion(
-        app.connection,
-        app.load_active_topics(),
-        app.config.screening,
-        embedding_model_dir=app.config.embedding_model_dir,
-        max_attempts_per_job=app.config.worker.max_attempts_per_job,
-        active_seed_paper_ids=load_active_seed_library_paper_ids(app.connection, app.load_active_topics()),
-        report_timezone=app.config.report_timezone,
-        moment=moment,
-        build_embedder=embedder_factory,
-    )
+    """One screening that promotes by the ranking alone: no model has rated these papers."""
+    with promotion_without_ratings():
+        return run_screening_and_promotion(
+            app.connection,
+            app.load_active_topics(),
+            app.config.screening,
+            embedding_model_dir=app.config.embedding_model_dir,
+            max_attempts_per_job=app.config.worker.max_attempts_per_job,
+            active_seed_paper_ids=load_active_seed_library_paper_ids(app.connection, app.load_active_topics()),
+            report_timezone=app.config.report_timezone,
+            triage_settings=app.config.triage,
+            moment=moment,
+            build_embedder=embedder_factory,
+        )
 
 
 def expected_pool_normalized_scores(score_rows) -> dict[str, dict[str, float]]:
@@ -362,7 +376,7 @@ def test_a_phrase_match_no_longer_outweighs_the_question_signal():
 # --------------------------------------------------------------------------------------------------------------------
 
 
-def test_five_hundred_candidates_get_known_nearest_seeds_and_thirty_fair_promotions(five_hundred_candidates):
+def test_five_hundred_candidates_get_known_nearest_seeds_and_fair_promotions(five_hundred_candidates):
     app, embedder, expected = five_hundred_candidates
     embedder_factory = EmbedderFactory(embedder)
     stage_result = screen(app, embedder_factory)
@@ -417,38 +431,33 @@ def test_five_hundred_candidates_get_known_nearest_seeds_and_thirty_fair_promoti
         (row["paper_id"] for row in alpha_by_raw), key=lambda paper_id: (-normalized[paper_id]["alpha"], paper_id)
     )
 
-    # Promotions: 27 regular slots = 13 per topic share + 1 spare by score; then 3 near the cutoff.
+    # Promotions: 31 slots = 15 per topic share + 1 spare by score.
     promotions = rows_with_topic_keys(app, "SELECT * FROM paper_promotions")
     reasons = [row["promotion_reason"] for row in promotions]
-    assert len(promotions) == 30
-    assert reasons.count("topic_share") == 26 and reasons.count("spare_slot") == 1 and reasons.count("near_cutoff") == 3
+    assert len(promotions) == 31
+    assert reasons.count("topic_share") == 30 and reasons.count("spare_slot") == 1
     for topic_id in ("alpha", "beta"):
         share_ids = {
             row["paper_id"]
             for row in promotions
             if row["promotion_reason"] == "topic_share" and row["topic_id"] == topic_id
         }
-        assert len(share_ids) == 13
+        assert len(share_ids) == 15
         topic_ranking = rank_papers_for_topic(normalized, topic_id)
         other_shares = {
             row["paper_id"]
             for row in promotions
             if row["promotion_reason"] == "topic_share" and row["topic_id"] != topic_id
         }
-        assert share_ids == set([paper_id for paper_id in topic_ranking if paper_id not in other_shares][:13])
+        assert share_ids == set([paper_id for paper_id in topic_ranking if paper_id not in other_shares][:15])
     best_scores = {paper_id: max(scores.values()) for paper_id, scores in normalized.items()}
-    regular_ids = {row["paper_id"] for row in promotions if row["promotion_reason"] != "near_cutoff"}
-    best_unselected = sorted(
-        (paper_id for paper_id in best_scores if paper_id not in regular_ids),
-        key=lambda paper_id: (-best_scores[paper_id], paper_id),
-    )
-    assert {row["paper_id"] for row in promotions if row["promotion_reason"] == "near_cutoff"} == set(
-        best_unselected[:3]
-    )
+    share_ids = {row["paper_id"] for row in promotions if row["promotion_reason"] == "topic_share"}
+    [spare_id] = [row["paper_id"] for row in promotions if row["promotion_reason"] == "spare_slot"]
+    assert spare_id == min(set(best_scores) - share_ids, key=lambda paper_id: (-best_scores[paper_id], paper_id))
 
     # Each promoted paper has one queued reading in its class; fresh releases are class 1, the rest class 2.
-    job_rows = app.connection.execute("SELECT * FROM jobs").fetchall()
-    assert len(job_rows) == 30 and {row["status"] for row in job_rows} == {"queued"}
+    job_rows = app.connection.execute("SELECT * FROM jobs WHERE kind = 'review_paper'").fetchall()
+    assert len(job_rows) == 31 and {row["status"] for row in job_rows} == {"queued"}
     for job_row in job_rows:
         published = expected[job_row["paper_id"]][3]
         assert job_row["priority"] == (1 if published == "2026-11-17" else 2)
@@ -467,7 +476,7 @@ def test_five_hundred_candidates_get_known_nearest_seeds_and_thirty_fair_promoti
             "GROUP BY status"
         ).fetchall()
     )
-    assert status_counts == {"queued": 30, "screened_out": 470}
+    assert status_counts == {"queued": 31, "screened_out": 469}
 
     # The same day again: every score is current (no embedder built) and the daily limit is used up.
     embedded_before = len(embedder.embedded_texts)
@@ -475,11 +484,11 @@ def test_five_hundred_candidates_get_known_nearest_seeds_and_thirty_fair_promoti
     assert embedder_factory.build_count == 1 and len(embedder.embedded_texts) == embedded_before
     assert "Promotion: 0 papers queued" in repeat_result.report_lines[1]
 
-    # The next day: 30 more from the remaining pool, still without embedding anything.
+    # The next day: 31 more from the remaining pool, still without embedding anything.
     screen(app, embedder_factory, SCREENING_MOMENT + timedelta(days=1))
     assert embedder_factory.build_count == 1
-    assert app.connection.execute("SELECT COUNT(*) FROM paper_promotions").fetchone()[0] == 60
-    assert app.connection.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 60
+    assert app.connection.execute("SELECT COUNT(*) FROM paper_promotions").fetchone()[0] == 62
+    assert app.connection.execute("SELECT COUNT(*) FROM jobs WHERE kind = 'review_paper'").fetchone()[0] == 62
 
 
 def test_a_changed_profile_rescores_unpromoted_candidates_only(five_hundred_candidates):
@@ -502,7 +511,7 @@ def test_a_changed_profile_rescores_unpromoted_candidates_only(five_hundred_cand
 
     # Only the new question was embedded: candidate and seed vectors came from the cache.
     assert embedder.embedded_texts[embedded_before:] == [changed_question]
-    assert f"{count_noun(CANDIDATE_COUNT - 30, 'topic score')} computed now" in rescore_result.report_lines[0]
+    assert f"{count_noun(CANDIDATE_COUNT - 31, 'topic score')} computed now" in rescore_result.report_lines[0]
     assert {
         row["paper_id"]: row["scored_at"]
         for row in changed_app.connection.execute(
@@ -518,37 +527,34 @@ def test_promotion_selection_divides_slots_across_topics_before_score():
     candidates = [
         PromotionCandidate(f"p{n:02d}", {"loud": 0.9 - n * 0.01, "quiet": 0.3 - n * 0.01}) for n in range(10)
     ] + [PromotionCandidate("q-only", {"quiet": 0.25})]
+    rated_alike = {candidate.paper_id: dict.fromkeys(candidate.score_by_topic_id, 3) for candidate in candidates}
+    rules = TriageSelectionRules(minimum_rating=2)
     slots = compute_slots_available(
         active_topic_ids=("loud", "quiet"),
-        daily_promotion_limit=7,
-        near_cutoff_promotions=1,
-        regular_promotions_today=0,
-        near_cutoff_promotions_today=0,
+        daily_promotion_limit=6,
+        promotions_today=0,
         topic_share_promotions_today_by_topic_id={},
     )
-    decisions = select_papers_for_promotion(candidates, slots, minimum_screening_score=0.0)
-    by_reason = {reason: [d.paper_id for d in decisions if d.promotion_reason == reason] for reason in PromotionReason}
-    assert by_reason[PromotionReason.TOPIC_SHARE] == ["p00", "p01", "p02", "p03", "p04", "p05"]  # turns: loud, quiet
-    assert [d.selecting_topic_id for d in decisions][:6] == ["loud", "quiet"] * 3
-    assert by_reason[PromotionReason.SPARE_SLOT] == [] and by_reason[PromotionReason.NEAR_CUTOFF] == ["p06"]
+    decisions = select_rated_papers_for_promotion(candidates, slots, 0.0, ratings=rated_alike, rules=rules)
+    assert [d.paper_id for d in decisions] == ["p00", "p01", "p02", "p03", "p04", "p05"]
+    assert [d.selecting_topic_id for d in decisions] == ["loud", "quiet"] * 3  # in turns
+    assert {d.promotion_reason for d in decisions} == {PromotionReason.TOPIC_SHARE}
 
     # A minimum score leaves a topic without qualifying candidates; its share becomes spare slots by best score.
-    strict = select_papers_for_promotion(candidates, slots, minimum_screening_score=0.5)
+    strict = select_rated_papers_for_promotion(candidates, slots, 0.5, ratings=rated_alike, rules=rules)
     assert [d.promotion_reason for d in strict].count(PromotionReason.TOPIC_SHARE) == 3
     assert [d.promotion_reason for d in strict].count(PromotionReason.SPARE_SLOT) == 3
-    assert all(d.selecting_topic_id == "loud" for d in strict if d.promotion_reason != PromotionReason.NEAR_CUTOFF)
+    assert all(d.selecting_topic_id == "loud" for d in strict)
 
-    # Earlier promotions today reduce each topic's share and the regular slots.
+    # Earlier promotions today reduce each topic's share and the day's slots.
     later_slots = compute_slots_available(
         active_topic_ids=("loud", "quiet"),
-        daily_promotion_limit=7,
-        near_cutoff_promotions=1,
-        regular_promotions_today=5,
-        near_cutoff_promotions_today=1,
+        daily_promotion_limit=6,
+        promotions_today=5,
         topic_share_promotions_today_by_topic_id={"loud": 3, "quiet": 2},
     )
     assert later_slots.remaining_share_by_topic_id == {"loud": 0, "quiet": 1}
-    later = select_papers_for_promotion(candidates, later_slots, minimum_screening_score=0.0)
+    later = select_rated_papers_for_promotion(candidates, later_slots, 0.0, ratings=rated_alike, rules=rules)
     assert [(d.paper_id, d.promotion_reason) for d in later] == [("p00", PromotionReason.TOPIC_SHARE)]
 
 
@@ -715,12 +721,13 @@ def test_a_queued_job_moves_up_to_a_higher_class_but_never_down(tmp_path):
 
 def test_draining_the_queue_then_idling_makes_no_further_model_requests(tmp_path):
     app = build_in_process_app(tmp_path / "home")
-    run_collect_command(app, argparse.Namespace(fixture_paths=[RECORDED_PAPER_FIXTURE]))
-    assert app.connection.execute("SELECT COUNT(*) FROM jobs WHERE status = 'queued'").fetchone()[0] == 1
-    while run_single_work_cycle(app, probe_paused_model_now=True).outcome != WorkCycleOutcome.NO_JOB_DUE:
-        pass
+    for requests_so_far in (1, 3):  # the rating of the one abstract; then the reviewer and the topic assessor
+        run_collect_command(app, argparse.Namespace(fixture_paths=[RECORDED_PAPER_FIXTURE]))
+        assert app.connection.execute("SELECT COUNT(*) FROM jobs WHERE status = 'queued'").fetchone()[0] == 1
+        while run_single_work_cycle(app, probe_paused_model_now=True).outcome != WorkCycleOutcome.NO_JOB_DUE:
+            pass
+        assert len(app.model_backend.received_requests) == requests_so_far
     model_requests_after_drain = len(app.model_backend.received_requests)
-    assert model_requests_after_drain == 2  # reviewer + topic assessor for the one paper
     run_collect_command(app, argparse.Namespace(fixture_paths=[RECORDED_PAPER_FIXTURE]))  # nothing new to read
     for _idle_cycle in range(5):
         assert run_single_work_cycle(app, probe_paused_model_now=True).outcome == WorkCycleOutcome.NO_JOB_DUE
@@ -751,8 +758,7 @@ def test_new_text_of_a_promoted_paper_is_queued_without_spending_a_slot(tmp_path
     promoted_id = record_collected_paper(app.connection, arxiv_version("2401.00001v1", "First text.")).paper_id
     waiting_id = record_collected_paper(app.connection, arxiv_version("2401.00002v1", "Other text.")).paper_id
     assert promote_paper_directly_and_queue_review(app.connection, promoted_id, max_attempts=3)
-    today = count_screening_promotions_today(app.connection, datetime.now(UTC), app.config.report_timezone)
-    assert today["regular_count"] == 0
+    assert count_screening_promotions_today(app.connection, datetime.now(UTC), app.config.report_timezone) == 0
 
     page_result = ingest_records_with_checkpoints(
         app.connection,
@@ -790,7 +796,7 @@ def test_missing_embedding_model_fails_screening_visibly_and_keeps_candidates_wa
     initialized_home.use_hashing_test_embedder()
     recovered_result = initialized_home.run_cli("collect", "--fixture", str(RECORDED_PAPER_FIXTURE))
     assert recovered_result.exit_code == 0, recovered_result.stderr
-    assert "Promotion: 1 paper queued for review now" in recovered_result.stdout
+    assert "Promotion: 1 paper queued for review now" in initialized_home.rate_and_promote().stdout
     status_output = initialized_home.run_cli("status", "--all").stdout
     # The fixture's release date is fixed, so its class depends on today's date: class 1 inside the window, else 2.
     assert re.search(
@@ -809,7 +815,7 @@ def test_altered_model_file_is_refused(tmp_path):
 
 def test_screening_settings_are_validated(tmp_path):
     for bad_line, good_line in (
-        ("near_cutoff_promotions = 3", "near_cutoff_promotions = 31"),
+        ("daily_promotion_limit = 30", "daily_promotion_limit = -1"),
         ('embedding_backend = "onnx"', 'embedding_backend = "remote"'),
         ("minimum_screening_score = 0.0", "minimum_screening_score = 1.5"),
     ):
@@ -857,6 +863,7 @@ def test_real_onnx_embedder_ranks_a_related_abstract_first(tmp_path):
         max_attempts_per_job=app.config.worker.max_attempts_per_job,
         active_seed_paper_ids=frozenset(),
         report_timezone=app.config.report_timezone,
+        triage_settings=app.config.triage,
         moment=SCREENING_MOMENT,
     )
     ranked = app.connection.execute(
@@ -873,9 +880,8 @@ def test_real_onnx_embedder_ranks_a_related_abstract_first(tmp_path):
 
 
 def test_a_raw_score_floor_keeps_the_top_of_a_weak_pool_from_being_read():
-    """The pool-normalized score ranks a paper among TODAY's candidates, so a day without a relevant paper still
-    filled every slot, though none of those papers would reach the report. The raw floor stops that; a
-    near-cutoff pick still explores below it, so the floor can be recalibrated."""
+    """The pool-normalized score ranks a paper among TODAY's candidates, so on a day without a relevant paper some
+    still stand at the top. The raw floor keeps them out, also while no model rates abstracts (the fallback)."""
     candidates = [
         PromotionCandidate("strong", {"t": 0.80}, {"t": 0.60}),
         PromotionCandidate("top-of-a-weak-pool", {"t": 0.95}, {"t": 0.50}),
@@ -884,17 +890,13 @@ def test_a_raw_score_floor_keeps_the_top_of_a_weak_pool_from_being_read():
     slots = compute_slots_available(
         active_topic_ids=("t",),
         daily_promotion_limit=3,
-        near_cutoff_promotions=1,
-        regular_promotions_today=0,
-        near_cutoff_promotions_today=0,
+        promotions_today=0,
         topic_share_promotions_today_by_topic_id={},
     )
-    with_floor = select_papers_for_promotion(candidates, slots, 0.0, minimum_unnormalized_score=0.55)
-    assert [(decision.paper_id, decision.promotion_reason) for decision in with_floor] == [
-        ("strong", PromotionReason.TOPIC_SHARE),
-        ("top-of-a-weak-pool", PromotionReason.NEAR_CUTOFF),
-    ]
-    without_floor = select_papers_for_promotion(candidates, slots, 0.0)
+    in_fallback = TriageSelectionRules(minimum_rating=2, fallback_topic_ids=frozenset({"t"}))
+    with_floor = select_rated_papers_for_promotion(candidates, slots, 0.0, 0.55, ratings={}, rules=in_fallback)
+    assert [decision.paper_id for decision in with_floor] == ["strong"]
+    without_floor = select_rated_papers_for_promotion(candidates, slots, 0.0, ratings={}, rules=in_fallback)
     assert [decision.paper_id for decision in without_floor] == ["top-of-a-weak-pool", "also-weak", "strong"]
 
 

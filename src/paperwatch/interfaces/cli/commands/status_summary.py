@@ -82,8 +82,7 @@ def _funnel_lines(app: AppContext) -> list[str]:
     connection, now = app.connection, utc_now()
     screening_settings = app.config.screening
     papers = sum(count for _status, count in count_papers_by_status(connection))
-    promotions = count_screening_promotions_today(connection, now, app.config.report_timezone)
-    promoted_today = promotions["regular_count"] + promotions["near_cutoff_count"]
+    promoted_today = count_screening_promotions_today(connection, now, app.config.report_timezone)
     reviews = sum(count for _coverage, count in count_reviews_by_coverage(connection))
     minimum_priority = app.config.report.minimum_reading_priority
     priorities = summarize_reading_priorities(connection, minimum_priority)

@@ -2,9 +2,9 @@
 
     load      the bundled graded corpus goes into the database (paperwatch.app.corpus_loading), its few full texts
               into the local sources folder
-    collect   `run_collection` without searches: it screens and ranks the loaded papers and queues the best readings
-              (with abstract triage on: it marks each topic's short list and queues the triage jobs; the stand-in
-              model rates the abstracts, and a second collect promotes the papers rated well)
+    collect   `run_collection` without searches: it screens and ranks the loaded papers, marks each topic's short list
+              and queues the rating of its abstracts; the stand-in model rates them, and a second collect queues the
+              readings of the papers rated well
     work      `run_single_work_cycle` until no job is due: the fake model reads every queued paper
     report    `publish_daily_report`, early, for today
 
@@ -85,18 +85,17 @@ def run_demo_pipeline(
         )
         if screening_failure is not None:
             raise screening_failure
-        if app.config.triage.enabled:
-            say("      Rating: the stand-in model rates each short-listed abstract against its topic ...")
-            _work_until_no_job_is_due(app, say)
-            screening_failure = run_collection(
-                app,
-                fixture_paths=[],
-                run_live_searches=False,
-                run_mode="skip_searches",
-                report_line=lambda line: _say_collect_line(line, say),
-            )
-            if screening_failure is not None:
-                raise screening_failure
+        say("      Rating: the stand-in model rates each short-listed abstract against its topic ...")
+        _work_until_no_job_is_due(app, say)
+        screening_failure = run_collection(
+            app,
+            fixture_paths=[],
+            run_live_searches=False,
+            run_mode="skip_searches",
+            report_line=lambda line: _say_collect_line(line, say),
+        )
+        if screening_failure is not None:
+            raise screening_failure
 
         queued_reading_count = count_jobs_due_at(app.connection, utc_now())
         say(f"[3/4] Reading: the stand-in model works through {queued_reading_count} queued reading jobs ...")

@@ -249,7 +249,6 @@ def rank_candidates(
     fusion_mode: FusionMode | None = None,
     reuse_stored_fits: bool = True,
     unpromotable_paper_ids: frozenset[str] = frozenset(),
-    with_triage_labels: bool = False,
 ) -> CandidateRanking:
     """Rank every active topic's pool (module docstring). `excluded_paper_ids` leave the pool (papers promoted or
     queued meanwhile); `fusion_mode` overrides `[screening] fusion` (a benchmark compares the modes); with
@@ -267,7 +266,6 @@ def rank_candidates(
         with_labels=chosen_fusion == FusionMode.LEARNED,
         with_stored_fits=reuse_stored_fits,
         unpromotable_paper_ids=unpromotable_paper_ids,
-        with_triage_labels=with_triage_labels,
     )
     return fuse_ranking_inputs(inputs, screening_settings, fusion_mode=chosen_fusion)
 
@@ -284,13 +282,11 @@ def gather_ranking_inputs(
     with_labels: bool,
     with_stored_fits: bool = True,
     unpromotable_paper_ids: frozenset[str] = frozenset(),
-    with_triage_labels: bool = False,
 ) -> RankingInputs:
     """Steps 1-3 of the module docstring for every active topic with a pool: reads the database, never writes.
     `with_labels` gathers the learned fusion's labels (needed only for "learned"); `with_stored_fits` reads the
     stored fits so an unchanged label set is not fitted again. `unpromotable_paper_ids`
-    (storage/promotion_exclusions.py) are neither in a pool nor a label. `with_triage_labels` (abstract triage on)
-    adds the current abstract ratings as the weakest labels."""
+    (storage/promotion_exclusions.py) are neither in a pool nor a label."""
     excluded_paper_ids = frozenset(excluded_paper_ids) | unpromotable_paper_ids
     profiles = [profile for profile in topic_profiles if profile.topic_id in active_topic_ids]
     pool_by_topic: dict[str, dict[str, ScreeningSignals]] = {profile.topic_id: {} for profile in profiles}
@@ -306,9 +302,7 @@ def gather_ranking_inputs(
     if with_labels:
         labels_by_topic = {
             topic_id: {paper_id: label for paper_id, label in labels.items() if paper_id not in unpromotable_paper_ids}
-            for topic_id, labels in _gather_labels(
-                connection, screening_settings, profiles, with_triage_labels=with_triage_labels
-            ).items()
+            for topic_id, labels in _gather_labels(connection, screening_settings, profiles).items()
         }
         labelled_pairs = {(paper_id, topic_id) for topic_id, labels in labels_by_topic.items() for paper_id in labels}
         for stored in load_stored_topic_scores(connection):
@@ -411,18 +405,11 @@ def _gather_labels(
     connection: sqlite3.Connection,
     screening_settings: ScreeningSettings,
     profiles: list[TopicScreeningProfile],
-    *,
-    with_triage_labels: bool = False,
 ) -> dict[str, dict[str, tuple[bool, LabelSource]]]:
-    """Per topic {paper id: (relevant, source)}: current abstract ratings (with `with_triage_labels`: 3-4 relevant,
-    0-1 not, 2 none), then assessments of the current definition, then scored seeds, then the user's verdicts, each
-    overriding the one before. Only the topic's own id counts, so a replaced or archived topic lends no label to
-    another."""
-    ratings = (
-        load_current_ratings(connection, {profile.topic_id: profile.relevance_sha256 for profile in profiles})
-        if with_triage_labels
-        else {}
-    )
+    """Per topic {paper id: (relevant, source)}: current abstract ratings (3-4 relevant, 0-1 not, 2 none), then
+    assessments of the current definition, then scored seeds, then the user's verdicts, each overriding the one
+    before. Only the topic's own id counts, so a replaced or archived topic lends no label to another."""
+    ratings = load_current_ratings(connection, {profile.topic_id: profile.relevance_sha256 for profile in profiles})
     feedback_by_topic: dict[str, list[tuple[str, FeedbackVerdict]]] = {}
     for feedback in load_effective_feedback(connection, tuple(profile.topic_id for profile in profiles)):
         feedback_by_topic.setdefault(feedback.topic_id, []).append((feedback.paper_id, feedback.verdict))

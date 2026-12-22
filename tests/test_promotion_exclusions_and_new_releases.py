@@ -1,4 +1,4 @@
-"""Possible copies are never ranked or promoted, and a share of each topic's slots goes first to new releases."""
+"""Possible copies are never ranked or promoted, and a share of each topic's slots goes first to its new releases."""
 
 from __future__ import annotations
 
@@ -8,23 +8,27 @@ from dataclasses import replace
 
 import numpy as np
 from conftest import build_in_process_app
+from test_near_duplicates import rate
 from test_ranking_signals_and_fusion import (
     RANKING_MOMENT,
     TOPIC_TOML,
     catalogue_candidates,
     screen_now,
-    unit_vector,
 )
 
 from paperwatch.interfaces.cli.commands.explain_command import run_explain_command
 from paperwatch.pipeline.admission_filter import AdmissionFilter
-from paperwatch.pipeline.screening.promotion_diversity import RedundancyTracker
+from paperwatch.pipeline.screening.near_duplicates import RedundancyTracker
 from paperwatch.pipeline.screening.promotion_selection import (
     PromotionCandidate,
+    PromotionDecision,
     PromotionReason,
     SlotsAvailable,
     compute_slots_available,
-    select_papers_for_promotion,
+)
+from paperwatch.pipeline.screening.rated_promotion_selection import (
+    TriageSelectionRules,
+    select_rated_papers_for_promotion,
 )
 from paperwatch.pipeline.screening.screening_stage import run_screening_and_promotion
 from paperwatch.storage.promotion_exclusions import (
@@ -37,19 +41,30 @@ from paperwatch.topics.research_profile import load_active_seed_library_paper_id
 
 SMALL_DAY = {
     "daily_promotion_limit = 30": "daily_promotion_limit = 3",
-    "near_cutoff_promotions = 3": "near_cutoff_promotions = 0",
 }
 
 
-def slots_for(regular: int, *, new_release_share: float = 0.0, near_cutoff: int = 0, topics=("t",)) -> SlotsAvailable:
+def slots_for(count: int, *, new_release_share: float = 0.0, topics=("t",)) -> SlotsAvailable:
     return compute_slots_available(
         active_topic_ids=topics,
-        daily_promotion_limit=regular + near_cutoff,
-        near_cutoff_promotions=near_cutoff,
-        regular_promotions_today=0,
-        near_cutoff_promotions_today=0,
+        daily_promotion_limit=count,
+        promotions_today=0,
         topic_share_promotions_today_by_topic_id={},
         new_release_share=new_release_share,
+    )
+
+
+def select(
+    candidates: list[PromotionCandidate], slots: SlotsAvailable, rating_by_paper_id: dict[str, int], **options
+) -> list[PromotionDecision]:
+    """The selection with one rating per paper, the same for each of its topics."""
+    ratings = {
+        candidate.paper_id: dict.fromkeys(candidate.score_by_topic_id, rating_by_paper_id[candidate.paper_id])
+        for candidate in candidates
+        if candidate.paper_id in rating_by_paper_id
+    }
+    return select_rated_papers_for_promotion(
+        candidates, slots, 0.0, ratings=ratings, rules=TriageSelectionRules(minimum_rating=2), **options
     )
 
 
@@ -185,6 +200,7 @@ def test_a_catalogued_work_of_an_excluded_type_or_language_is_not_ranked_and_exp
     )
     connection.commit()
     topics = app.load_active_topics()
+    rate(app, dict.fromkeys(paper_ids, 3))
     stage_result = run_screening_and_promotion(
         connection,
         topics,
@@ -193,6 +209,7 @@ def test_a_catalogued_work_of_an_excluded_type_or_language_is_not_ranked_and_exp
         max_attempts_per_job=app.config.worker.max_attempts_per_job,
         active_seed_paper_ids=load_active_seed_library_paper_ids(connection, topics),
         report_timezone=app.config.report_timezone,
+        triage_settings=app.config.triage,
         moment=RANKING_MOMENT,
         admission_filter=AdmissionFilter(frozenset({"dataset"}), frozenset({"en"})),
     )
@@ -237,16 +254,9 @@ def test_of_two_candidates_that_may_be_the_same_work_only_the_better_ranked_is_c
         PromotionCandidate("c-other", {"t": 0.5}),
     ]
     partners = {"a-best": frozenset({"b-copy-of-best"}), "b-copy-of-best": frozenset({"a-best"})}
-    for diversity, tracker in ((0.0, None), (0.3, RedundancyTracker(lambda _paper_id: None, {}))):
-        decisions = select_papers_for_promotion(
-            candidates,
-            slots_for(2, near_cutoff=1),
-            0.0,
-            diversity=diversity,
-            redundancy_tracker=tracker,
-            possible_match_partners=partners,
-        )
-        assert [decision.paper_id for decision in decisions] == ["a-best", "c-other"]  # not even near the cutoff
+    ratings = {"a-best": 4, "b-copy-of-best": 4, "c-other": 2}
+    decisions = select(candidates, slots_for(3), ratings, possible_match_partners=partners)
+    assert [decision.paper_id for decision in decisions] == ["a-best", "c-other"]
 
 
 def test_possible_match_partners_are_found_among_the_given_candidates_only(tmp_path):
@@ -265,69 +275,49 @@ def test_possible_match_partners_are_found_among_the_given_candidates_only(tmp_p
 # --------------------------------------------------------------------------------------------------------------------
 
 
-def random_candidates(seed: int, count: int = 40, topics=("t", "u")) -> list[PromotionCandidate]:
-    rng = random.Random(seed)
-    return [
-        PromotionCandidate(
-            f"p{index:03d}",
-            {topic: round(rng.random(), 3) for topic in topics if rng.random() < 0.8} or {topics[0]: rng.random()},
-            is_new_release=rng.random() < 0.3,
-        )
-        for index in range(count)
-    ]
-
-
-def test_with_the_new_release_share_at_zero_the_selection_is_exactly_the_old_one():
+def test_with_the_new_release_share_at_zero_a_new_release_is_chosen_like_any_other_paper():
     for seed in range(20):
-        candidates = random_candidates(seed)
-        without_flags = [replace(candidate, is_new_release=False) for candidate in candidates]
-        slots = slots_for(9, new_release_share=0.0, near_cutoff=2, topics=("t", "u"))
+        rng = random.Random(seed)
+        candidates = [
+            PromotionCandidate(
+                f"p{index:03d}",
+                {topic: round(rng.random(), 3) for topic in ("t", "u") if rng.random() < 0.8} or {"t": rng.random()},
+                is_new_release=rng.random() < 0.3,
+            )
+            for index in range(40)
+        ]
+        ratings = {candidate.paper_id: rng.randint(0, 4) for candidate in candidates}
+        slots = slots_for(9, new_release_share=0.0, topics=("t", "u"))
         assert set(slots.remaining_new_release_by_topic_id.values()) == {0}  # nothing reserved
-        old_slots = SlotsAvailable(slots.remaining_share_by_topic_id, slots.remaining_regular_slots, 2)
-        for diversity in (0.0, 0.3):
-            vectors = {c.paper_id: unit_vector(1.0, (int(c.paper_id[1:]) % 5) / 5.0) for c in candidates}
-
-            def select(cands, slots_given, diversity=diversity, vectors=vectors):
-                return select_papers_for_promotion(
-                    cands,
-                    slots_given,
-                    0.2,
-                    diversity=diversity,
-                    redundancy_tracker=RedundancyTracker(vectors.get, {}) if diversity else None,
-                    new_release_minimum_score=0.0,
-                )
-
-            # The selection is the one made without any new-release flag and without the new field (as before).
-            assert select(candidates, slots) == select(without_flags, old_slots)
+        without_flags = [replace(candidate, is_new_release=False) for candidate in candidates]
+        assert select(candidates, slots, ratings) == select(without_flags, slots, ratings)
 
 
-def test_new_releases_take_their_reserved_share_first_and_unused_reserved_slots_return_to_the_ranking():
+def test_new_releases_take_their_reserved_share_first_and_unused_reserved_slots_return_to_the_other_papers():
     candidates = [PromotionCandidate(f"old-{n}", {"t": 0.99 - n / 100}) for n in range(10)] + [
         PromotionCandidate("new-good", {"t": 0.93}, is_new_release=True),
-        PromotionCandidate("new-weak", {"t": 0.5}, is_new_release=True),
+        PromotionCandidate("new-background", {"t": 0.5}, is_new_release=True),
     ]
+    ratings = {f"old-{n}": 4 for n in range(10)} | {"new-good": 3, "new-background": 2}
     slots = slots_for(6, new_release_share=0.5)  # 3 slots reserved
     assert slots.remaining_new_release_by_topic_id == {"t": 3}
-    decisions = select_papers_for_promotion(candidates, slots, 0.0, new_release_minimum_score=0.9)
+    decisions = select(candidates, slots, ratings)
     assert [(d.paper_id, d.promotion_reason) for d in decisions][:1] == [("new-good", PromotionReason.NEW_RELEASE)]
-    # new-weak is below the minimum: its two reserved slots return to the ranking.
+    # new-background is rated below 3: the two reserved slots it does not take go to the other papers.
     assert [d.paper_id for d in decisions[1:]] == ["old-0", "old-1", "old-2", "old-3", "old-4"]
     assert all(d.promotion_reason == PromotionReason.TOPIC_SHARE for d in decisions[1:])
 
 
 def test_new_releases_never_exceed_the_topic_share_or_the_days_slots():
     candidates = [PromotionCandidate(f"new-{n}", {"t": 0.99 - n / 100}, is_new_release=True) for n in range(10)]
-    slots = slots_for(4, new_release_share=0.5)
-    decisions = select_papers_for_promotion(candidates, slots, 0.0, new_release_minimum_score=0.0)
+    decisions = select(candidates, slots_for(4, new_release_share=0.5), {f"new-{n}": 4 for n in range(10)})
     reasons = [d.promotion_reason for d in decisions]
     assert len(decisions) == 4 and reasons.count(PromotionReason.NEW_RELEASE) == 2
     # Promoted earlier today as new releases: nothing is reserved any more.
     used_up = compute_slots_available(
         active_topic_ids=("t",),
         daily_promotion_limit=4,
-        near_cutoff_promotions=0,
-        regular_promotions_today=2,
-        near_cutoff_promotions_today=0,
+        promotions_today=2,
         topic_share_promotions_today_by_topic_id={"t": 2},
         new_release_share=0.5,
         new_release_promotions_today_by_topic_id={"t": 2},
@@ -335,21 +325,19 @@ def test_new_releases_never_exceed_the_topic_share_or_the_days_slots():
     assert used_up.remaining_new_release_by_topic_id == {"t": 0} and used_up.remaining_share_by_topic_id == {"t": 2}
 
 
-def test_diversity_applies_to_the_new_release_picks_too():
-    same, other = unit_vector(1.0, 0.0), unit_vector(0.0, 1.0)
+def test_a_near_duplicate_takes_no_reserved_slot_either():
     candidates = [
         PromotionCandidate("new-a", {"t": 0.99}, is_new_release=True),
         PromotionCandidate("new-a-again", {"t": 0.98}, is_new_release=True),
         PromotionCandidate("new-b", {"t": 0.95}, is_new_release=True),
     ]
-    vectors: dict[str, np.ndarray] = {"new-a": same, "new-a-again": same, "new-b": other}
-    decisions = select_papers_for_promotion(
+    vectors = {"new-a": np.array([1.0, 0.0]), "new-a-again": np.array([1.0, 0.0]), "new-b": np.array([0.0, 1.0])}
+    decisions = select(
         candidates,
         slots_for(2, new_release_share=1.0),
-        0.0,
-        diversity=0.5,
+        dict.fromkeys(vectors, 3),
         redundancy_tracker=RedundancyTracker(vectors.get, {}),
-        new_release_minimum_score=0.9,
+        duplicate_similarity=0.98,
     )
     assert [(d.paper_id, d.promotion_reason) for d in decisions] == [
         ("new-a", PromotionReason.NEW_RELEASE),
@@ -361,13 +349,10 @@ def test_a_new_release_promotion_is_recorded_with_its_reason_and_counted_in_the_
     app = build_in_process_app(
         tmp_path / "home",
         topics_toml=TOPIC_TOML,
-        config_replacements={
-            **SMALL_DAY,
-            "new_release_share = 0.33": "new_release_share = 1.0",
-            "new_release_minimum_score = 0.9": "new_release_minimum_score = 0.0",
-        },
+        config_replacements={**SMALL_DAY, "new_release_share = 0.33": "new_release_share = 1.0"},
     )
-    catalogue_candidates(app, published="2026-12-08")  # two days before the ranking moment: new releases
+    paper_ids = catalogue_candidates(app, published="2026-12-08")  # two days before the ranking moment: new releases
+    rate(app, dict.fromkeys(paper_ids, 3))
     stage_result = screen_now(app)
     reasons = [row[0] for row in app.connection.execute("SELECT promotion_reason FROM paper_promotions")]
     assert reasons == ["new_release"] * 3

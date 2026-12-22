@@ -1,6 +1,5 @@
 """Abstract triage: the role's checks of untrusted answers, the stored ratings, the call plan, the job, promotion by
-rating, the fallback when the model is away, and that triage switched off changes nothing.
-"""
+rating, and the fallback when the model is away."""
 
 from __future__ import annotations
 
@@ -156,7 +155,6 @@ def test_nothing_is_read_before_it_is_rated_and_then_only_well_rated_papers_are(
         explanation = json.loads(promotion["explanation_json"])
         rating = ratings[promotion["paper_id"]][promotion["topic_id"]]
         assert rating >= 2 and explanation["triage_rating"] == rating and explanation["triage_reason"]
-        assert promotion["promotion_reason"] != "near_cutoff"
     states = load_triage_state_by_topic(app.connection)
     assert set(states) == {topic.topic_id for topic in topics}
     assert all(state.listed_count > 0 for state in states.values())
@@ -252,54 +250,6 @@ def test_a_changed_question_makes_every_rating_stale(tmp_path):
     app.close()
 
 
-# Switched off: promotion is exactly the fused-score promotion
-
-
-def test_with_triage_off_ratings_change_nothing_and_nothing_of_triage_is_written(tmp_path):
-    def promoted_titles(home: str, plant_ratings: bool) -> list[tuple[str, str]]:
-        app = triage_home(tmp_path / home, enabled=False)
-        if plant_ratings:
-            topics = load_active_topics(app.connection)
-            paper_ids = [row[0] for row in app.connection.execute("SELECT paper_id FROM papers ORDER BY paper_id")]
-            with write_transaction(app.connection):
-                for index, topic in enumerate(topics):
-                    record_triage_answers(
-                        app.connection,
-                        topic_id=topic.topic_id,
-                        relevance_sha256=topic.relevance_sha256,
-                        ratings=[
-                            TriageRatingRecord(paper_id, (position + index) % 5, "planted")
-                            for position, paper_id in enumerate(paper_ids)
-                        ],
-                        unanswered_paper_ids=[],
-                        model_name=None,
-                        model_identity=None,
-                        job_id=None,
-                        moment="2026-01-01T00:00:00Z",
-                    )
-        lines = collect(app)
-        assert not any(line.startswith("Abstract triage:") for line in lines)
-        assert app.connection.execute("SELECT COUNT(*) FROM abstract_triage_shortlist").fetchone()[0] == 0
-        assert (
-            app.connection.execute("SELECT COUNT(*) FROM jobs WHERE kind = ?", (ABSTRACT_TRIAGE_JOB_KIND,)).fetchone()[
-                0
-            ]
-            == 0
-        )
-        result = [
-            (row["title"], row["promotion_reason"])
-            for row in app.connection.execute(
-                """SELECT papers.title, promotion_reason FROM paper_promotions JOIN papers USING (paper_id)
-                   ORDER BY papers.title"""
-            )
-        ]
-        app.close()
-        return result
-
-    plain = promoted_titles("plain", False)
-    assert plain and plain == promoted_titles("planted", True)
-
-
 # The short list and the call plan
 
 
@@ -364,7 +314,7 @@ def test_a_small_context_gets_smaller_calls_and_papers_left_unrated_go_into_ever
 # The ratings teach the ranking, and the benchmark's ceiling
 
 
-def test_ratings_become_the_weakest_labels_of_the_learned_fusion_and_only_with_triage_on(tmp_path):
+def test_ratings_become_the_weakest_labels_of_the_learned_fusion(tmp_path):
     from paperwatch.pipeline.screening.candidate_ranking import _gather_labels
     from paperwatch.pipeline.screening.learned_fusion import LABEL_WEIGHT_BY_SOURCE, LabelSource
     from paperwatch.pipeline.screening.topic_screening_profiles import build_topic_screening_profiles
@@ -394,12 +344,10 @@ def test_ratings_become_the_weakest_labels_of_the_learned_fusion_and_only_with_t
             job_id=None,
             moment="2026-01-01T00:00:00Z",
         )
-    labels = _gather_labels(app.connection, app.config.screening, [profile], with_triage_labels=True)[topic.topic_id]
+    labels = _gather_labels(app.connection, app.config.screening, [profile])[topic.topic_id]
     assert labels[paper_ids[0]] == (True, LabelSource.TRIAGE)
     assert labels[paper_ids[1]] == (False, LabelSource.TRIAGE)
     assert paper_ids[2] not in labels  # 2: background, no label
-    off = _gather_labels(app.connection, app.config.screening, [profile])[topic.topic_id]
-    assert not any(source == LabelSource.TRIAGE for _, source in off.values())
     assert LABEL_WEIGHT_BY_SOURCE[LabelSource.TRIAGE] < LABEL_WEIGHT_BY_SOURCE[LabelSource.ASSESSMENT]
     app.close()
 

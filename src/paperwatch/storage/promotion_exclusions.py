@@ -1,7 +1,7 @@
 """Which papers are kept out of the ranking pools, and why: the one place that answers it.
 
 A paper listed by `load_unpromotable_papers` is never ranked, never promoted, never a label or a weak negative of
-the learned fusion, and never a redundancy anchor of diversity. Each rule is one `ExclusionRule`: a SELECT returning
+the learned fusion, and never a paper that near-duplicates are recognized by. Each rule is one `ExclusionRule`: a SELECT returning
 `(paper_id, related_paper_id, related_role)` and the text that says why. To add a condition, append one rule to
 `EXCLUSION_RULES`. A rule that depends on settings is built per call instead, like the one for works of an
 excluded type or language (`_not_admitted_work_rule`, from storage/admission_rules.not_promotable_condition): a paper

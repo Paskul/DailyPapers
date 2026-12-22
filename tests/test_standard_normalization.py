@@ -36,7 +36,7 @@ TEXT_ONLY = {
 
 def settings_with(normalization: str, fusion: str = "weighted", **overrides: object) -> ScreeningSettings:
     values: dict[str, object] = {**TEXT_ONLY, **overrides}
-    return replace(ScreeningSettings(), normalization=normalization, fusion=fusion, diversity=0.0, **values)  # type: ignore[arg-type]
+    return replace(ScreeningSettings(), normalization=normalization, fusion=fusion, **values)  # type: ignore[arg-type]
 
 
 def signals(question: float | None, seed: float | None) -> ScreeningSignals:

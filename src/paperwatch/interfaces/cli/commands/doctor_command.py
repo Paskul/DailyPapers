@@ -25,6 +25,7 @@ import time
 
 from paperwatch.app.context import AppContext
 from paperwatch.config import REASONING_EFFORT_SERVER_DEFAULT
+from paperwatch.config.removed_settings import describe_retired_settings
 from paperwatch.core.errors import PaperwatchError
 from paperwatch.core.plurals import count_noun
 from paperwatch.interfaces.cli.commands.api_key_file_check import check_api_key_files
@@ -102,6 +103,10 @@ def _check_extractor(app: AppContext) -> list[CheckResult]:
 def _check_configuration_and_paths(app: AppContext) -> list[CheckResult]:
     app_config = app.config
     results = [CheckResult("config", "load", PASS, f"{app_config.home_dir / 'config.toml'} is valid")]
+    if app_config.retired_settings:
+        results.append(
+            CheckResult("config", "old settings", PASS, describe_retired_settings(app_config.retired_settings))
+        )
     results.append(
         CheckResult(
             "config",

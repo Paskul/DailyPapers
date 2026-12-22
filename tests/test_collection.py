@@ -72,6 +72,8 @@ from paperwatch.storage.source_checkpoints import (
 from paperwatch.topics.research_profile import load_active_seed_library_paper_ids
 from paperwatch.topics.topic_operations import TopicContent, add_operator_phrase, replace_topic, retire_phrase
 
+pytestmark = pytest.mark.usefixtures("every_topic_in_fallback")  # one collect promotes at once
+
 PHRASE = "runtime assurance"
 PRIVATE_QUESTION = "PRIVATE-QUESTION: Can a runtime monitor reject a joint robot plan before it blocks a human exit?"
 TOPICS = f"""

@@ -324,14 +324,12 @@ def _print_screening_summary(app: AppContext, topic_keys: dict[str, str]) -> Non
         "the embedding model)"
     )
     moment, report_timezone = utc_now(), app.config.report_timezone
-    today_counts = count_screening_promotions_today(connection, moment, report_timezone)
     promotion_groups = count_promotions_by_reason_and_topic_since(
         connection, day_start_timestamp_at(moment, report_timezone)
     )
     print(
-        f"  promoted today: {today_counts['regular_count'] + today_counts['near_cutoff_count']} of "
-        f"{screening_settings.daily_promotion_limit} ({today_counts['near_cutoff_count']} of "
-        f"{screening_settings.near_cutoff_promotions} near the cutoff); minimum score "
+        f"  promoted today: {count_screening_promotions_today(connection, moment, report_timezone)} of "
+        f"{screening_settings.daily_promotion_limit}; minimum score "
         f"{screening_settings.minimum_screening_score:g} (pool percentile), raw-score floor "
         f"{screening_settings.minimum_unnormalized_score:g}"
         + (

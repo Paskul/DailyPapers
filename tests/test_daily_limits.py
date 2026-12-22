@@ -120,7 +120,7 @@ def test_every_daily_limit_counts_from_local_midnight(two_days_connection):
     triage_inputs = load_triage_inputs(connection, {"t": "r"}, TriageSettings(), MORNING, CHICAGO)
     used_today = {
         "new candidates": budget.admitted_today,
-        "promotions": count_screening_promotions_today(connection, MORNING, CHICAGO)["regular_count"],
+        "promotions": count_screening_promotions_today(connection, MORNING, CHICAGO),
         "reference readings": count_reference_admissions_today(connection, MORNING, CHICAGO),
         "gap searches": count_branches_requested_today(connection, MORNING, CHICAGO),
         "comparisons": count_comparison_jobs_created_today(connection, MORNING, CHICAGO),
@@ -154,7 +154,6 @@ def test_the_evening_collect_does_not_spend_the_slots_of_the_night(tmp_path):
         config_replacements={
             'timezone = "America/New_York"': 'timezone = "America/Chicago"',
             "daily_promotion_limit = 30": "daily_promotion_limit = 2",
-            "near_cutoff_promotions = 3": "near_cutoff_promotions = 0",
         },
         topics_toml="""
 [[topics]]

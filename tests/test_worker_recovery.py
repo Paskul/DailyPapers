@@ -47,23 +47,27 @@ def prepare_home(home: PaperwatchHome, *fixture_paths) -> None:
     for fixture_path in fixture_paths:
         collect_result = home.run_cli("collect", "--fixture", str(fixture_path))
         assert collect_result.exit_code == 0, collect_result.stderr
+    if fixture_paths:
+        promotion_result = home.rate_and_promote()
+        assert promotion_result.exit_code == 0, promotion_result.stderr
 
 
 def job_status(home: PaperwatchHome) -> str:
-    return home.query("SELECT status FROM jobs")[0]["status"]
+    return home.query("SELECT status FROM jobs WHERE kind = 'review_paper'")[0]["status"]
 
 
 def test_paper_imported_by_two_routes_is_one_canonical_paper_with_one_review(initialized_home):
     prepare_home(initialized_home)
     arxiv_result = initialized_home.run_cli("collect", "--fixture", str(ARXIV_ROUTE_FIXTURE))
-    openalex_result = initialized_home.run_cli("collect", "--fixture", str(OPENALEX_ROUTE_FIXTURE))
     assert "1 new, 0 already known" in arxiv_result.stdout
-    assert "Promotion: 1 paper queued for review now" in arxiv_result.stdout
+    assert "Promotion: 1 paper queued for review now" in initialized_home.rate_and_promote().stdout
+    assert "completed review_paper" in initialized_home.run_cli("work", "--once").stdout
+    openalex_result = initialized_home.run_cli("collect", "--fixture", str(OPENALEX_ROUTE_FIXTURE))
     # The linked record joins the arXiv paper (same text: no new job); the look-alike is new and flagged. It shares
     # the title but no author, so the pair is only suspected: it keeps nobody out, and the look-alike is ranked and
     # promoted on its own.
     assert "2 records, 1 new, 1 already known, 0 new readings of promoted papers queued" in openalex_result.stdout
-    assert "Promotion: 1 paper queued for review now" in openalex_result.stdout
+    assert "Promotion: 1 paper queued for review now" in initialized_home.rate_and_promote().stdout
     assert "not ranked (possible copy)" not in openalex_result.stdout
     assert "1 possible duplicate flagged" in openalex_result.stdout
 
@@ -74,8 +78,7 @@ def test_paper_imported_by_two_routes_is_one_canonical_paper_with_one_review(ini
     linked_paper_id = linked_papers[0]["paper_id"]
     assert len(initialized_home.query("SELECT * FROM paper_discoveries WHERE paper_id = ?", (linked_paper_id,))) == 2
 
-    assert initialized_home.run_cli("work", "--once").exit_code == 0
-    assert initialized_home.run_cli("work", "--once").exit_code == 0
+    assert "completed review_paper" in initialized_home.run_cli("work", "--once").stdout
     assert len(initialized_home.query("SELECT * FROM reviews WHERE paper_id = ?", (linked_paper_id,))) == 1
     assert "Possible duplicate papers (not merged): 1 unresolved" in initialized_home.run_cli("status", "--all").stdout
 
@@ -101,7 +104,7 @@ def test_worker_killed_after_claim_is_reclaimed_and_completes_once(initialized_h
     recovery_result = initialized_home.run_cli("work", "--once")
     assert recovery_result.exit_code == 0 and "completed review_paper" in recovery_result.stdout
 
-    [job_row] = initialized_home.query("SELECT status, attempts, lease_token FROM jobs")
+    [job_row] = initialized_home.query("SELECT status, attempts, lease_token FROM jobs WHERE kind = 'review_paper'")
     assert (job_row["status"], job_row["attempts"], job_row["lease_token"]) == ("done", 2, None)
     assert len(initialized_home.query("SELECT * FROM reviews")) == 1
     assert initialized_home.query("SELECT status FROM papers")[0]["status"] == "complete"
@@ -158,7 +161,7 @@ def test_two_concurrent_workers_share_the_queue_without_duplicate_reviews(initia
     prepare_home(initialized_home, RECORDED_PAPER_FIXTURE, ARXIV_ROUTE_FIXTURE, OPENALEX_ROUTE_FIXTURE)
     # Three readings: the OpenAlex look-alike shares the arXiv paper's title but no author, so the pair is only
     # suspected and the look-alike is promoted on its own.
-    assert len(initialized_home.query("SELECT * FROM jobs WHERE status = 'queued'")) == 3
+    assert len(initialized_home.query("SELECT * FROM jobs WHERE status = 'queued' AND kind = 'review_paper'")) == 3
     slow_model = {FAKE_MODEL_DELAY_ENVIRONMENT_VARIABLE: "1"}
     workers = [initialized_home.start_cli("work", environment_overrides=slow_model) for _ in range(2)]
     try:
@@ -194,7 +197,7 @@ def test_live_worker_renews_its_lease_so_a_second_worker_cannot_steal_the_job(in
 
     slow_stdout, slow_stderr = slow_worker.communicate(timeout=30)
     assert slow_worker.returncode == 0 and "completed review_paper" in slow_stdout, slow_stderr
-    [job_row] = initialized_home.query("SELECT status, attempts FROM jobs")
+    [job_row] = initialized_home.query("SELECT status, attempts FROM jobs WHERE kind = 'review_paper'")
     assert (job_row["status"], job_row["attempts"]) == ("done", 1)
     assert len(initialized_home.query("SELECT * FROM reviews")) == 1
 

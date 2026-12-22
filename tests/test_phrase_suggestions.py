@@ -3,6 +3,7 @@ as `proposed` and sent nowhere until approved (or at once with discovery.auto_ap
 
 from __future__ import annotations
 
+import pytest
 from conftest import RECORDED_PAPER_FIXTURE, build_in_process_app, topic_id_by_key
 
 from paperwatch.app.collect_run import run_collection
@@ -53,6 +54,7 @@ def suggested_phrases(app, topic_key: str = "team-safety") -> list:
     return [stored for stored in load_topic_queries(app.connection, topic_id) if stored.origin == "suggested"]
 
 
+@pytest.mark.usefixtures("every_topic_in_fallback")
 def test_a_suggestion_is_stored_as_proposed_sent_nowhere_and_asked_once_per_interval(tmp_path):
     app = app_with_a_well_rated_reading(tmp_path)
     try:
@@ -71,6 +73,7 @@ def test_a_suggestion_is_stored_as_proposed_sent_nowhere_and_asked_once_per_inte
         app.close()
 
 
+@pytest.mark.usefixtures("every_topic_in_fallback")
 def test_auto_approval_makes_a_suggestion_searchable_and_says_so(tmp_path):
     app = app_with_a_well_rated_reading(
         tmp_path, {"auto_approve_suggested_phrases = false": "auto_approve_suggested_phrases = true"}

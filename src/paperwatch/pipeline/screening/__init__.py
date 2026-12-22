@@ -16,8 +16,10 @@ Modules, in the order one `collect` run uses them (screening_stage.py drives the
     signal_fusion             weighted and reciprocal rank fusion
     learned_fusion            per-topic weights fitted on labels, behind an evidence gate
     candidate_ranking         every topic's pool: all signals, percentiles, the fused score
-    promotion_diversity       maximal marginal relevance over the cached embeddings
-    promotion_selection       the pure slot rule: topic shares first, spare slots by score, a few near the cutoff
+    near_duplicates           how similar a candidate is to the papers already taken, over the cached embeddings
+    promotion_selection       the day's reading slots, divided across the topics
+    rated_promotion_selection the pure rule that fills them: the abstract's rating first, then the fused score
     review_promotion          promotion in the database: the daily limit, queueing the reading in its priority class
-Ordinary Python code owns all of it; no model call is made, and nothing leaves the machine.
+Ordinary Python code owns all of it; no model call is made, and nothing leaves the machine. The model's part, rating
+the abstracts of each topic's short list, has its own modules (abstract_triage describes the flow).
 """

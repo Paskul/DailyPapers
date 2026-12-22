@@ -334,7 +334,6 @@ seed_similarity_weight = 0.5
 phrase_match_weight = 0.0
 closest_seed_count = 3
 daily_promotion_limit = 30      # readings promoted per day; slots are divided across topics first
-near_cutoff_promotions = 3      # of those, the best candidates just below the cutoff (to see what it misses)
 minimum_screening_score = 0.0   # a pool percentile (0.8 = top fifth); 0 = promote by rank only
 minimum_unnormalized_score = 0.0  # an absolute floor on the raw score; 0 = off. `paperwatch screening-calibration`
                                   #   recommends one from the topic assessor's verdicts on the papers already read
@@ -358,11 +357,9 @@ normalization = "standard"  # how weighted and learned fusion scale the signals:
                             #   signal's pool percentile)
 duplicate_similarity = 0.98  # a candidate this similar to a paper read or chosen is a near-duplicate, not promoted
                              #   (cosine of the screening embeddings; 1 = off)
-diversity = 0.0      # 0 = off; higher: trade fused score for dissimilarity to the papers already chosen (below 1)
-new_release_share = 0.33          # of each topic's daily share, up to this part goes first to its best new releases
-                                  #   (first published at most 7 days ago); unused slots return to the ranking; 0 = off
-new_release_minimum_score = 0.9   # a new release takes a reserved slot only from this fused score (pool percentile)
-new_release_rank_window = 2.0     # ... and only within the best 2 x the topic's daily share by fused score (0 = off)
+new_release_share = 0.33          # of each topic's daily share, up to this part goes first to its new releases
+                                  #   (first published at most 7 days ago) that the model rated 3 or 4; unused slots
+                                  #   go to the other papers; 0 = off
 learned_minimum_labels = 30             # labels a topic needs before its learned weights may be used
 learned_minimum_labels_per_class = 8    # of them, at least this many relevant and this many not relevant
 learned_relevant_assessment_score = 65  # an assessed reading at or above this (0-100) is a "relevant" label
@@ -375,7 +372,6 @@ learned_relevant_assessment_score = 65  # an assessed reading at or above this (
 # first, the fused score orders papers of one rating.
 # Slots that no well-rated paper fills stay empty; if the model is away, promotion falls back to the fused order.
 [screening.triage]
-enabled = true                  # false: promote by fused score alone, exactly as without triage
 minimum_rating = 2              # 4 answers the question, 3 likely changes a conclusion, 2 background, 1 in passing
 shortlist_multiple = 3          # short list = this x the topic's daily slots, best fused score first
 new_release_window = 3.0        # new releases are also rated down to this many short lists from the top

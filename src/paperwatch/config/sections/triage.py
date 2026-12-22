@@ -19,11 +19,8 @@ from paperwatch.core.errors import ConfigurationError
 
 @dataclass(frozen=True)
 class TriageSettings:
-    """Whether promotion waits for the model's abstract ratings, and how large the rated short lists are.
+    """How well a paper must be rated, how large the rated short lists are, and how long promotion waits for ratings."""
 
-    With `enabled = false` promotion is exactly the fused-score promotion without any rating."""
-
-    enabled: bool = True
     # Promoted by screening only with a current rating of at least this: 2 = "on the wider subject, useful as
     # background"; 3 = only papers likely to change what a reader concludes (fewer, sharper readings).
     minimum_rating: int = 2

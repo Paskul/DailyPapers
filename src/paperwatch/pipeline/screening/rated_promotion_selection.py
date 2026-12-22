@@ -1,20 +1,25 @@
-"""Which candidates get today's reading slots when abstract triage is on: a pure function of ratings, scores and slots.
+"""Which candidates get today's reading slots: a pure function of ratings, scores and slots.
 
-The rules of promotion_selection.py apply, with the model's rating put in front of the fused score:
-  * A paper may be chosen for a topic only with a current rating for that topic of at least `minimum_rating` (and
-    the usual minimum screening score and raw-score floor). Among those the order is the rating first, then the
-    fused score, then the paper id. Nothing else reorders them: the rating is never traded against similarity.
+The slots are divided across the active topics before anything else decides (promotion_selection.py). Then:
+  * A paper may be chosen for a topic only with a current rating of its abstract for that topic of at least
+    `minimum_rating`, a fused score for the topic of at least `minimum_screening_score` (a relative position), and a
+    raw score of at least `minimum_unnormalized_score` (an absolute floor; 0 = off). Among those the order is the
+    rating first, then the fused score, then the paper id, so the same inputs always give the same selection. Nothing
+    else reorders them: neither the score nor similarity is traded against the rating.
   * 0. New releases: up to the topic's reserved share goes first to its new releases rated at least
        NEW_RELEASE_MINIMUM_RATING (3, "likely to change what a reader concludes"; never below `minimum_rating`), best
        rating first. A new release rated lower competes with every other paper by rating (which new releases are
-       rated at all is the short list's new-release window).
-    1. Topic shares in turns, 2. spare slots by each paper's best (rating, fused score) over its topics.
+       rated at all is the short list's new-release window). A reserved slot without such a paper returns to the
+       topic's share.
+    1. Topic shares: the topics pick in turns, each its best remaining paper, so a paper wanted by two topics is
+       taken by the first to reach it, not counted twice. What a topic cannot use becomes spare.
+    2. Spare slots, by each paper's best (rating, fused score) over its topics.
   * Near-duplicates: a candidate whose similarity to a paper already read, promoted or chosen in this run reaches
-    `duplicate_similarity` is skipped (two records of the same text, or two papers saying the same thing), and of
-    two possible copies (`possible_match_partners`) only the first chosen is promoted.
-  * No near-cutoff picks: the abstract triage's exploration sample, rated and promoted only when rated well, shows
-    what the cutoff misses instead. So nothing the model rated below the minimum is ever read in full.
-  * The daily limit is a ceiling, not a quota: a slot no sufficiently rated paper can fill stays empty.
+    `duplicate_similarity` is skipped (two records of the same text, or two papers saying the same thing;
+    near_duplicates.py), and of two possible copies (`possible_match_partners`, storage/promotion_exclusions.py) only
+    the first chosen is promoted.
+  * The daily limit is a ceiling, not a quota: a slot no sufficiently rated paper can fill stays empty. What the
+    short lists miss shows in their exploration sample, which is rated and promoted like any other paper.
   * A candidate without an abstract and without a text to read is noted where a step reaches it, never chosen
     (title_only_notes.py): it takes no slot and the step goes on.
   * Fallback (`fallback_topic_ids`): for a topic whose short-listed papers waited unrated too long (the model is
@@ -27,7 +32,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from paperwatch.pipeline.screening.promotion_diversity import RedundancyTracker
+from paperwatch.pipeline.screening.near_duplicates import RedundancyTracker
 from paperwatch.pipeline.screening.promotion_selection import (
     PromotionCandidate,
     PromotionDecision,
@@ -134,7 +139,7 @@ def select_rated_papers_for_promotion(
             ),
         )
     share_left = dict(slots.remaining_share_by_topic_id)
-    regular_slots_left = slots.remaining_regular_slots
+    slots_left = slots.remaining_slots
 
     # 0. New releases with a sufficient rating, in turns, within each topic's share.
     new_release_left = {
@@ -150,9 +155,9 @@ def select_rated_papers_for_promotion(
         ]
         for topic_id, ranking in ranked_by_topic.items()
     }
-    while regular_slots_left > 0 and any(left > 0 for left in new_release_left.values()):
+    while slots_left > 0 and any(left > 0 for left in new_release_left.values()):
         for topic_id, topic_new_releases in new_releases_by_topic.items():
-            if new_release_left[topic_id] == 0 or regular_slots_left == 0:
+            if new_release_left[topic_id] == 0 or slots_left == 0:
                 continue
             new_pick = first_available(topic_new_releases, topic_id)
             if new_pick is None:
@@ -161,13 +166,13 @@ def select_rated_papers_for_promotion(
             select(new_pick, PromotionReason.NEW_RELEASE, topic_id)
             new_release_left[topic_id] -= 1
             share_left[topic_id] -= 1
-            regular_slots_left -= 1
+            slots_left -= 1
 
     # 1. Topic shares, in turns.
-    while regular_slots_left > 0:
+    while slots_left > 0:
         picked_in_this_turn = False
         for topic_id, ranking in ranked_by_topic.items():
-            if share_left[topic_id] == 0 or regular_slots_left == 0:
+            if share_left[topic_id] == 0 or slots_left == 0:
                 continue
             topic_pick = first_available(ranking, topic_id)
             if topic_pick is None:
@@ -175,7 +180,7 @@ def select_rated_papers_for_promotion(
                 continue
             select(topic_pick, PromotionReason.TOPIC_SHARE, topic_id)
             share_left[topic_id] -= 1
-            regular_slots_left -= 1
+            slots_left -= 1
             picked_in_this_turn = True
         if not picked_in_this_turn:
             break
@@ -192,9 +197,9 @@ def select_rated_papers_for_promotion(
             best_option = min(options)
             spare_order.append(((best_option[0], best_option[1], candidate.paper_id), best_option[2], candidate))
     for _key, topic_id, candidate in sorted(spare_order, key=lambda item: item[0]):
-        if regular_slots_left == 0:
+        if slots_left == 0:
             break
         if available(candidate, topic_id):
             select(candidate, PromotionReason.SPARE_SLOT, topic_id)
-            regular_slots_left -= 1
+            slots_left -= 1
     return decisions

@@ -8,7 +8,7 @@ import argparse
 from datetime import UTC, datetime
 
 import pytest
-from conftest import apply_test_topics, build_in_process_app, topic_id_by_key
+from conftest import apply_test_topics, build_in_process_app, promotion_without_ratings, topic_id_by_key
 
 from paperwatch.app.context import AppContext
 from paperwatch.core.errors import TopicChangeRejected
@@ -16,6 +16,7 @@ from paperwatch.core.paper_records import CollectedPaperRecord
 from paperwatch.interfaces.cli.commands.explain_command import run_explain_command
 from paperwatch.interfaces.cli.commands.feedback_command import run_feedback_command
 from paperwatch.interfaces.cli.main import build_argument_parser
+from paperwatch.pipeline.screening.review_promotion import count_screening_promotions_today
 from paperwatch.pipeline.screening.screening_stage import run_screening_and_promotion
 from paperwatch.storage.catalog import record_collected_paper
 from paperwatch.storage.paper_feedback import FeedbackVerdict, load_effective_feedback
@@ -69,17 +70,20 @@ def relevance_hash(app: AppContext, topic_key: str) -> str:
 
 
 def screen(app: AppContext, moment: datetime = datetime(2026, 12, 10, tzinfo=UTC)) -> None:
+    """One screening that promotes by the ranking alone: no model has rated these papers."""
     topics = app.load_active_topics()
-    run_screening_and_promotion(
-        app.connection,
-        topics,
-        app.config.screening,
-        embedding_model_dir=app.config.embedding_model_dir,
-        max_attempts_per_job=app.config.worker.max_attempts_per_job,
-        active_seed_paper_ids=load_active_seed_library_paper_ids(app.connection, topics),
-        report_timezone=app.config.report_timezone,
-        moment=moment,
-    )
+    with promotion_without_ratings():
+        run_screening_and_promotion(
+            app.connection,
+            topics,
+            app.config.screening,
+            embedding_model_dir=app.config.embedding_model_dir,
+            max_attempts_per_job=app.config.worker.max_attempts_per_job,
+            active_seed_paper_ids=load_active_seed_library_paper_ids(app.connection, topics),
+            report_timezone=app.config.report_timezone,
+            triage_settings=app.config.triage,
+            moment=moment,
+        )
 
 
 @pytest.fixture
@@ -89,7 +93,6 @@ def app(tmp_path):
         topics_toml=TWO_TOPICS,
         config_replacements={
             "daily_promotion_limit = 30": "daily_promotion_limit = 0",
-            "near_cutoff_promotions = 3": "near_cutoff_promotions = 0",
         },
     )
     yield app
@@ -181,6 +184,31 @@ def test_explain_prints_the_stored_signals_fusion_and_promotion(tmp_path, capsys
         assert signal_name in output
     assert "learned fusion: weighted (too few labels" in output
     assert "Promotion: topic_share" in output and "pool %" in output
+    app.close()
+
+
+def test_a_near_cutoff_promotion_of_an_earlier_version_is_explained_and_counts_against_the_day(tmp_path, capsys):
+    app = build_in_process_app(tmp_path / "home", topics_toml=TWO_TOPICS)
+    paper_ids = catalogue(app)
+    moment = datetime(2026, 12, 10, 12, tzinfo=UTC)
+    screen(app, moment)
+    promoted_today = count_screening_promotions_today(app.connection, moment, app.config.report_timezone)
+    app.connection.execute(
+        """UPDATE paper_promotions SET promotion_reason = 'near_cutoff', explanation_json = json_set(explanation_json,
+               '$.diversity', 0.3, '$.redundancy', 0.25, '$.selection_value', 0.625) WHERE paper_id = ?""",
+        (paper_ids[0],),
+    )
+    app.connection.commit()
+    assert (
+        promoted_today
+        == len(paper_ids)
+        == count_screening_promotions_today(app.connection, moment, app.config.report_timezone)
+    )
+    capsys.readouterr()
+    assert run_explain_command(app, argparse.Namespace(paper_reference=paper_ids[0], topic_key=None)) == 0
+    output = capsys.readouterr().out
+    assert "Promotion: near_cutoff at " in output
+    assert "diversity 0.300: redundancy 0.250" in output and "selection value 0.625" in output
     app.close()
 
 

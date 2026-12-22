@@ -293,7 +293,6 @@ def open_app(tmp_path, **replacements):
         topics_toml=TOPICS,
         config_replacements={
             "daily_promotion_limit = 30": "daily_promotion_limit = 1",
-            "near_cutoff_promotions = 3": "near_cutoff_promotions = 0",
             **replacements,
         },
     )
@@ -473,6 +472,7 @@ def test_a_budget_used_up_mid_stage_stops_the_stage_cleanly_and_keeps_the_lists(
         app.close()
 
 
+@pytest.mark.usefixtures("every_topic_in_fallback")
 def test_a_provider_outage_skips_the_stage_and_the_run_finishes(tmp_path, providers):
     app = open_app(tmp_path)
     try:
@@ -509,6 +509,7 @@ def httpx_mock(respond):
     return httpx.MockTransport(respond)
 
 
+@pytest.mark.usefixtures("every_topic_in_fallback")
 def test_a_work_removed_by_retention_is_never_looked_up_again(tmp_path, providers, test_clock):
     app = open_app(tmp_path)
     try:

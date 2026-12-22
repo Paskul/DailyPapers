@@ -1,5 +1,5 @@
 """The ranker beyond text similarity: the four additional signals, the three fusions, the learned fusion's safety
-rules, diversity in promotion, and determinism.
+rules, the near-duplicate rule in promotion, and determinism.
 
 Pure functions are tested with hand-made values. End-to-end tests build a home in this process with the hashing test
 embedder, so nothing depends on which embedding model is installed.
@@ -13,7 +13,7 @@ from datetime import UTC, date, datetime
 
 import numpy as np
 import pytest
-from conftest import build_in_process_app, topic_id_by_key
+from conftest import build_in_process_app, promotion_without_ratings, topic_id_by_key
 
 from paperwatch.app.context import AppContext
 from paperwatch.config import load_app_config
@@ -43,14 +43,6 @@ from paperwatch.pipeline.screening.lexical_relevance import (
     build_topic_query_terms,
     compute_lexical_relevance,
     count_document_words,
-)
-from paperwatch.pipeline.screening.promotion_diversity import RedundancyTracker
-from paperwatch.pipeline.screening.promotion_selection import (
-    PromotionCandidate,
-    PromotionReason,
-    SlotsAvailable,
-    compute_slots_available,
-    select_papers_for_promotion,
 )
 from paperwatch.pipeline.screening.screening_score import ScreeningSignals, SignalWeights
 from paperwatch.pipeline.screening.screening_stage import run_screening_and_promotion, score_active_topic_candidates
@@ -92,9 +84,8 @@ def test_signal_and_fusion_names_are_listed_in_one_place_and_match_the_signal_fi
 def test_ranking_settings_are_validated(tmp_path):
     for good_line, bad_line in (
         ('fusion = "learned"', 'fusion = "magic"'),
-        ("diversity = 0.0", "diversity = 1.0"),
         ("duplicate_similarity = 0.98", "duplicate_similarity = 1.5"),
-        ("new_release_rank_window = 2.0", "new_release_rank_window = -1"),
+        ("new_release_share = 0.33", "new_release_share = 1.5"),
         ("citation_prior_weight = 0.05", "citation_prior_weight = -0.1"),
         ("learned_minimum_labels = 30", "learned_minimum_labels = 10"),  # below twice the per-class minimum
     ):
@@ -388,82 +379,6 @@ def test_learned_fusion_training_is_deterministic():
 
 
 # --------------------------------------------------------------------------------------------------------------------
-# Diversity in promotion
-# --------------------------------------------------------------------------------------------------------------------
-
-
-def unit_vector(*components: float) -> np.ndarray:
-    vector = np.array(components, dtype=np.float32)
-    return vector / np.linalg.norm(vector)
-
-
-def one_topic_slots(regular: int) -> SlotsAvailable:
-    return compute_slots_available(
-        active_topic_ids=("t",),
-        daily_promotion_limit=regular,
-        near_cutoff_promotions=0,
-        regular_promotions_today=0,
-        near_cutoff_promotions_today=0,
-        topic_share_promotions_today_by_topic_id={},
-    )
-
-
-def test_diversity_makes_a_near_duplicate_of_a_paper_chosen_in_the_same_run_yield_its_slot():
-    candidates = [
-        PromotionCandidate("a-original", {"t": 0.95}),
-        PromotionCandidate("b-near-duplicate", {"t": 0.94}),
-        PromotionCandidate("c-different", {"t": 0.90}),
-    ]
-    vectors = {
-        "a-original": unit_vector(1, 0, 0),
-        "b-near-duplicate": unit_vector(1, 0.05, 0),
-        "c-different": unit_vector(0, 1, 0),
-    }
-    by_score = select_papers_for_promotion(candidates, one_topic_slots(2), 0.0)
-    assert [decision.paper_id for decision in by_score] == ["a-original", "b-near-duplicate"]
-    diverse = select_papers_for_promotion(
-        candidates, one_topic_slots(2), 0.0, diversity=0.3, redundancy_tracker=RedundancyTracker(vectors.get, {})
-    )
-    assert [decision.paper_id for decision in diverse] == ["a-original", "c-different"]
-    assert diverse[1].redundancy == pytest.approx(0.0) and diverse[1].selection_value == pytest.approx(0.7 * 0.90)
-    # Diversity 0 selects exactly by score, tracker or not.
-    assert (
-        select_papers_for_promotion(
-            candidates, one_topic_slots(2), 0.0, diversity=0.0, redundancy_tracker=RedundancyTracker(vectors.get, {})
-        )
-        == by_score
-    )
-
-
-def test_diversity_makes_a_near_duplicate_of_an_already_read_paper_yield_its_slot_and_names_it():
-    candidates = [PromotionCandidate("copy-of-read", {"t": 0.95}), PromotionCandidate("new-idea", {"t": 0.85})]
-    vectors = {"copy-of-read": unit_vector(1, 0.02), "new-idea": unit_vector(0, 1)}
-    tracker = RedundancyTracker(vectors.get, {"p_read_before": unit_vector(1, 0)})
-    [decision] = select_papers_for_promotion(
-        candidates, one_topic_slots(1), 0.0, diversity=0.3, redundancy_tracker=tracker
-    )
-    assert decision.paper_id == "new-idea" and decision.promotion_reason == PromotionReason.TOPIC_SHARE
-
-
-def test_diversity_keeps_every_topics_share():
-    candidates = [PromotionCandidate(f"loud{index}", {"loud": 0.9 - index / 100, "quiet": 0.1}) for index in range(4)]
-    candidates += [PromotionCandidate(f"quiet{index}", {"quiet": 0.5 - index / 100}) for index in range(4)]
-    vectors = {candidate.paper_id: unit_vector(1, index / 10) for index, candidate in enumerate(candidates)}
-    slots = compute_slots_available(
-        active_topic_ids=("loud", "quiet"),
-        daily_promotion_limit=4,
-        near_cutoff_promotions=0,
-        regular_promotions_today=0,
-        near_cutoff_promotions_today=0,
-        topic_share_promotions_today_by_topic_id={},
-    )
-    decisions = select_papers_for_promotion(
-        candidates, slots, 0.0, diversity=0.5, redundancy_tracker=RedundancyTracker(vectors.get, {})
-    )
-    assert [decision.selecting_topic_id for decision in decisions] == ["loud", "quiet", "loud", "quiet"]
-
-
-# --------------------------------------------------------------------------------------------------------------------
 # End to end: stored signals, neutral signals, determinism, explanation
 # --------------------------------------------------------------------------------------------------------------------
 
@@ -511,17 +426,20 @@ def catalogue_candidates(
 
 
 def screen_now(app: AppContext):
+    """One screening that promotes by the ranking alone: no model has rated these papers."""
     topics = app.load_active_topics()
-    return run_screening_and_promotion(
-        app.connection,
-        topics,
-        app.config.screening,
-        embedding_model_dir=app.config.embedding_model_dir,
-        max_attempts_per_job=app.config.worker.max_attempts_per_job,
-        active_seed_paper_ids=load_active_seed_library_paper_ids(app.connection, topics),
-        report_timezone=app.config.report_timezone,
-        moment=RANKING_MOMENT,
-    )
+    with promotion_without_ratings():
+        return run_screening_and_promotion(
+            app.connection,
+            topics,
+            app.config.screening,
+            embedding_model_dir=app.config.embedding_model_dir,
+            max_attempts_per_job=app.config.worker.max_attempts_per_job,
+            active_seed_paper_ids=load_active_seed_library_paper_ids(app.connection, topics),
+            report_timezone=app.config.report_timezone,
+            triage_settings=app.config.triage,
+            moment=RANKING_MOMENT,
+        )
 
 
 def test_every_signal_and_the_fused_score_are_stored_and_a_promotion_records_why(tmp_path):
@@ -530,7 +448,6 @@ def test_every_signal_and_the_fused_score_are_stored_and_a_promotion_records_why
         topics_toml=TOPIC_TOML,
         config_replacements={
             "daily_promotion_limit = 30": "daily_promotion_limit = 3",
-            "near_cutoff_promotions = 3": "near_cutoff_promotions = 0",
         },
     )
     catalogue_candidates(app)
@@ -560,7 +477,7 @@ def test_every_signal_and_the_fused_score_are_stored_and_a_promotion_records_why
         assert set(explanation["signals"]) == {signal.value for signal in RANKING_SIGNALS}
         assert explanation["pool_size"] == 6 and 1 <= explanation["rank_in_topic"] <= 6
         assert explanation["fused_score"] == pytest.approx(promotion["screening_score"])
-        assert explanation["diversity"] == 0.0 and explanation["duplicate_similarity"] == 0.98
+        assert explanation["duplicate_similarity"] == 0.98
     fit = app.connection.execute("SELECT * FROM topic_fusion_fits").fetchone()
     assert fit["decision"] == "weighted" and fit["relevant_labels"] == 0
     app.close()
@@ -647,18 +564,15 @@ def test_the_scoring_entry_point_ranks_every_fusion_mode_without_promoting(tmp_p
 
 
 def test_a_near_duplicate_of_a_paper_chosen_in_the_same_run_yields_its_slot_end_to_end(tmp_path):
-    """Over the cached embeddings, with two slots, the copy of the best paper yields to a different one: by the
-    near-duplicate rule (the default), and by diversity when the rule is off."""
+    """Over the cached embeddings, with two slots, the copy of the best paper yields to a different one."""
 
-    def promoted_titles(diversity: str, duplicate_similarity: str = "1.0") -> set[str]:
+    def promoted_titles(duplicate_similarity: str) -> set[str]:
         replacements = {
             "daily_promotion_limit = 30": "daily_promotion_limit = 2",
-            "near_cutoff_promotions = 3": "near_cutoff_promotions = 0",
-            "diversity = 0.0": f"diversity = {diversity}",
             "duplicate_similarity = 0.98": f"duplicate_similarity = {duplicate_similarity}",
         }
         app = build_in_process_app(
-            tmp_path / f"{diversity}-{duplicate_similarity}", topics_toml=TOPIC_TOML, config_replacements=replacements
+            tmp_path / duplicate_similarity, topics_toml=TOPIC_TOML, config_replacements=replacements
         )
         catalogue_candidates(app)
         record_collected_paper(
@@ -685,11 +599,9 @@ def test_a_near_duplicate_of_a_paper_chosen_in_the_same_run_yields_its_slot_end_
         app.close()
         return titles
 
-    by_score = promoted_titles("0.0")
+    by_score = promoted_titles("1.0")
     assert by_score == {"Candidate 0", "Candidate copy"}  # the two copies score best
-    with_diversity = promoted_titles("0.3")
-    assert len(with_diversity) == 2 and len(with_diversity & {"Candidate 0", "Candidate copy"}) == 1
-    with_the_duplicate_rule = promoted_titles("0.0", "0.9")  # the hashing stand-in: the copy differs in its title
+    with_the_duplicate_rule = promoted_titles("0.9")  # the hashing stand-in: the copy differs in its title
     assert len(with_the_duplicate_rule) == 2 and len(with_the_duplicate_rule & {"Candidate 0", "Candidate copy"}) == 1
 
 
@@ -703,7 +615,6 @@ def test_promotion_ranks_before_its_write_transaction_and_again_only_after_a_con
         topics_toml=TOPIC_TOML,
         config_replacements={
             "daily_promotion_limit = 30": "daily_promotion_limit = 3",
-            "near_cutoff_promotions = 3": "near_cutoff_promotions = 0",
         },
     )
     catalogue_candidates(app)

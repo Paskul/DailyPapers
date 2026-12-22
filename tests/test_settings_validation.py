@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import argparse
 import math
 import os
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -51,6 +53,70 @@ def test_the_example_settings_file_loads_unchanged_through_setup_staging(tmp_pat
 
     stage_settings(EXAMPLE_PATH, tmp_path / "stage")
     assert load_app_config(tmp_path / "stage").report.timezone
+
+
+# ---- Settings of earlier versions that no longer have an effect ----------------------------------------------------
+
+LINES_OF_THE_EARLIER_EXAMPLE = {  # every settings file made before their removal has them
+    "[screening]\n": """[screening]
+near_cutoff_promotions = 3
+diversity = 0.0
+new_release_minimum_score = 0.9
+new_release_rank_window = 2.0
+""",
+    "[screening.triage]\n": "[screening.triage]\nenabled = true\n",
+}
+
+
+def test_the_retired_lines_of_an_earlier_settings_file_change_nothing_and_are_known(tmp_path):
+    from paperwatch.config.removed_settings import RETIRED_SETTINGS
+
+    app_config = load_template_with(tmp_path)
+    assert app_config.retired_settings == ()
+    earlier_config = load_template_with(tmp_path, LINES_OF_THE_EARLIER_EXAMPLE)
+    assert earlier_config.retired_settings == RETIRED_SETTINGS
+    assert replace(earlier_config, retired_settings=()) == app_config
+    # Not even a value that an earlier version refused stops the file.
+    odd_values = {"[screening]\n": "[screening]\nnear_cutoff_promotions = 99\ndiversity = 5\n"}
+    assert load_template_with(tmp_path, odd_values).screening == app_config.screening
+
+
+def test_triage_switched_off_is_refused_and_the_message_says_how_papers_are_chosen_now(tmp_path):
+    message = refusal_message(tmp_path, {"[screening.triage]\n": "[screening.triage]\nenabled = false\n"})
+    assert "`screening.triage.enabled = false` is not possible any more" in message
+    assert "chosen by the model's rating of its abstract" in message and "Delete the line" in message
+    assert "`screening.triage.max_wait_hours`" in message  # what happens without a model
+
+
+def test_init_and_doctor_name_the_lines_that_can_go_and_other_commands_do_not(tmp_path, capsys):
+    from paperwatch.app.context import AppContext
+    from paperwatch.config.removed_settings import RETIRED_SETTINGS
+    from paperwatch.interfaces.cli.commands.doctor_command import run_doctor_command
+    from paperwatch.interfaces.cli.commands.init_command import run_init_command
+    from paperwatch.interfaces.cli.commands.status_command import run_status_command
+    from paperwatch.roles.fake_answers import build_fake_model_client
+
+    def times_named(text: str) -> list[int]:
+        return [text.count(setting) for setting in RETIRED_SETTINGS]
+
+    home_dir = tmp_path / "home"
+    run_init_command(home_dir)
+    assert times_named(capsys.readouterr().out) == [0] * 5
+    config_path = home_dir / "config.toml"
+    config_text = config_path.read_text()
+    for section_header, with_the_lines in LINES_OF_THE_EARLIER_EXAMPLE.items():
+        config_text = config_text.replace(section_header, with_the_lines)
+    config_path.write_text(config_text)
+
+    run_init_command(home_dir)
+    assert times_named(capsys.readouterr().out) == [1] * 5
+    app = AppContext.load(home_dir, model_backend=build_fake_model_client())
+    run_doctor_command(app, argparse.Namespace())
+    assert times_named(capsys.readouterr().out) == [1] * 5
+    run_status_command(app, argparse.Namespace(show_everything=True))
+    shown = capsys.readouterr()
+    assert times_named(shown.out + shown.err) == [0] * 5
+    app.close()
 
 
 # ---- Unknown tables and keys ---------------------------------------------------------------------------------------
@@ -390,12 +456,12 @@ def test_the_five_keys_of_the_first_version_are_reported_together_in_one_run(tmp
     assert len(REMOVED_SETTINGS) == 5
 
 
-def test_the_upgrade_guide_names_every_removed_setting_and_its_successor():
-    from paperwatch.config.removed_settings import REMOVED_SETTINGS
+def test_the_upgrade_guide_names_every_removed_and_retired_setting_and_what_replaced_it():
+    from paperwatch.config.removed_settings import REMOVED_SETTINGS, RETIRED_SETTINGS
 
     guide_text = (Path(__file__).parent.parent / "docs" / "UPGRADING.md").read_text()
-    for removed_key in REMOVED_SETTINGS:
-        assert f"`{removed_key}`" in guide_text
+    for old_key in (*REMOVED_SETTINGS, *RETIRED_SETTINGS):
+        assert f"`{old_key}`" in guide_text
     assert "`collection.candidate_safety_limit_per_run`" in guide_text
     assert "`model.context_window_tokens`" in guide_text
 

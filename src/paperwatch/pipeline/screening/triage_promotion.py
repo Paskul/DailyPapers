@@ -1,4 +1,4 @@
-"""Promotion with abstract triage on: what promotion reads before choosing, and what it marks after.
+"""Abstract triage in promotion: what promotion reads before choosing, and what it marks after.
 
 Before choosing (inside promotion's write transaction): the current ratings of every topic (rated under the topic's
 present relevance hash and the role's present prompt version) and the topics in FALLBACK, whose short-listed papers
@@ -145,7 +145,7 @@ RatedSelector = Callable[[SlotsAvailable], list[PromotionDecision]]
 class RatedChoice:
     decisions: list[PromotionDecision]
     awaiting_topic_ids: frozenset[str] = frozenset()
-    slots_awaiting_ratings: int = 0  # regular slots kept open for the follow-up pass
+    slots_awaiting_ratings: int = 0  # slots kept open for the follow-up pass
 
 
 def choose_rated_promotions(
@@ -184,7 +184,7 @@ def choose_rated_promotions(
     return RatedChoice(
         select(selection_slots),
         awaiting,
-        slots.remaining_regular_slots - selection_slots.remaining_regular_slots,
+        slots.remaining_slots - selection_slots.remaining_slots,
     )
 
 
@@ -210,7 +210,7 @@ def withhold_slots_of_topics(slots: SlotsAvailable, topic_ids: frozenset[str]) -
     return replace(
         slots,
         remaining_share_by_topic_id=shares,
-        remaining_regular_slots=min(slots.remaining_regular_slots, sum(shares.values())),
+        remaining_slots=min(slots.remaining_slots, sum(shares.values())),
         remaining_new_release_by_topic_id={
             topic_id: reserved
             for topic_id, reserved in slots.remaining_new_release_by_topic_id.items()
@@ -271,7 +271,7 @@ def mark_shortlists_and_queue_triage(
     *,
     ranking: CandidateRanking,
     candidates: Sequence[PromotionCandidate],
-    decisions: Sequence[PromotionDecision],
+    choice: RatedChoice,
     slots: SlotsAvailable,
     inputs: TriageInputs,
     relevance_by_topic_id: Mapping[str, str],
@@ -279,14 +279,13 @@ def mark_shortlists_and_queue_triage(
     triage_settings: TriageSettings,
     max_attempts_per_job: int,
     moment: datetime,
-    awaiting: RatedChoice | None = None,
 ) -> TriageRunSummary:
     """Mark every ranked topic's short list among the papers still promotable, store its run summary, and queue a
-    triage job where a listed paper waits for a rating. Call inside promotion's write transaction. `awaiting`: the
-    choice that kept slots open for the follow-up pass (recorded per topic, so the scheduler knows one is owed)."""
+    triage job where a listed paper waits for a rating. Call inside promotion's write transaction. `choice`: what this
+    run promoted, and the slots it kept open for the follow-up pass (recorded per topic, so the scheduler knows one is
+    owed)."""
     summary = TriageRunSummary(fallback_topic_ids=sorted(inputs.rules.fallback_topic_ids))
-    awaiting_topic_ids = awaiting.awaiting_topic_ids if awaiting is not None else frozenset()
-    held_slots = awaiting.slots_awaiting_ratings if awaiting is not None else 0
+    decisions, held_slots = choice.decisions, choice.slots_awaiting_ratings
     marked_at = format_utc_timestamp(moment)
     promoted_count_by_topic: dict[str, int] = {}
     for decision in decisions:
@@ -312,7 +311,7 @@ def mark_shortlists_and_queue_triage(
         open_share = max(
             0, slots.remaining_share_by_topic_id.get(topic_id, 0) - promoted_count_by_topic.get(topic_id, 0)
         )
-        topic_awaits = topic_id in awaiting_topic_ids
+        topic_awaits = topic_id in choice.awaiting_topic_ids
         store_topic_triage_run(
             connection,
             TopicTriageRun(
@@ -335,8 +334,8 @@ def mark_shortlists_and_queue_triage(
         if waiting:
             topics_to_queue.append((topic_id, relevance))
     clear_shortlists_except(connection, ranking.topics)
-    summary.empty_slots = max(0, slots.remaining_regular_slots - len(decisions) - held_slots)
-    summary.awaiting_topic_count = len(awaiting_topic_ids) if held_slots else 0
+    summary.empty_slots = max(0, slots.remaining_slots - len(decisions) - held_slots)
+    summary.awaiting_topic_count = len(choice.awaiting_topic_ids) if held_slots else 0
     summary.slots_awaiting_ratings = held_slots
     summary.jobs_queued = queue_abstract_triage_jobs(
         connection, topics_to_queue, max_attempts_per_job=max_attempts_per_job, moment=moment

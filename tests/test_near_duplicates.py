@@ -15,7 +15,7 @@ from paperwatch.config import TriageSettings
 from paperwatch.core.paper_records import CollectedPaperRecord
 from paperwatch.core.text_normalization import build_screening_document_text
 from paperwatch.pipeline.screening import review_promotion
-from paperwatch.pipeline.screening.promotion_diversity import RedundancyTracker
+from paperwatch.pipeline.screening.near_duplicates import RedundancyTracker
 from paperwatch.pipeline.screening.screening_stage import run_screening_and_promotion
 from paperwatch.storage.abstract_triage_store import TriageRatingRecord, record_triage_answers
 from paperwatch.storage.catalog import record_collected_paper

@@ -239,11 +239,11 @@ def describe_daily_budgets(
             }
         )
 
-    def promotions_today() -> int:
-        counts = count_screening_promotions_today(connection, now, report_timezone)
-        return int(counts["regular_count"]) + int(counts["near_cutoff_count"])
-
-    add("Readings promoted", promotions_today, app_config.screening.daily_promotion_limit)
+    add(
+        "Readings promoted",
+        lambda: count_screening_promotions_today(connection, now, report_timezone),
+        app_config.screening.daily_promotion_limit,
+    )
     add(
         "Full-text downloads",
         lambda: count_source_text_downloads_since(connection, day_start_timestamp_at(now, report_timezone)),

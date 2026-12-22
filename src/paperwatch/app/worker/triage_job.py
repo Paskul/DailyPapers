@@ -29,9 +29,5 @@ def handle_abstract_triage_job(app: AppContext, claimed_job: ClaimedJob) -> JobH
         return JobHandlerResult(
             lambda connection: None, f"abstract triage of {job_input.topic_id}: the topic is not active; no model call"
         )
-    if not app.config.triage.enabled:
-        return JobHandlerResult(
-            lambda connection: None, f"abstract triage of topic {topic.topic_key}: triage is off; no model call"
-        )
     outcome = run_abstract_triage(app, topic, app.config.triage, job_id=claimed_job.job_id)
     return JobHandlerResult(lambda connection: None, outcome.describe())
