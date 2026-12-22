@@ -40,7 +40,6 @@ from paperwatch.pipeline.evaluation.ranking_benchmark import (
 from paperwatch.pipeline.evaluation.ranking_cases import build_seed_folds
 from paperwatch.pipeline.evaluation.ranking_configurations import (
     CONFIGURED_RANKER_NAME,
-    DIVERSITY_PROBE,
     ConfigurationKind,
     RankingConfiguration,
     build_ranking_configurations,
@@ -85,19 +84,14 @@ def test_the_signals_are_the_rankers_own_list_each_with_the_setting_of_its_weigh
     assert len(set(weight_settings.values())) == len(RANKING_SIGNALS)
 
 
-def test_the_configurations_are_every_fusion_with_and_without_diversity_each_signal_alone_and_left_out() -> None:
+def test_the_configurations_are_every_fusion_and_each_signal_alone_and_left_out() -> None:
     settings = _with(HASHING_SETTINGS, {setting: 0.1 for setting in signal_weight_settings().values()})
     configurations = build_ranking_configurations(settings)
     names = [configuration.name for configuration in configurations]
     assert names[0] == CONFIGURED_RANKER_NAME and configurations[0].apply_to(settings) == settings
     for mode in FUSION_MODES:
-        off = next(c for c in configurations if c.name == f"fusion:{mode}")
-        on = next(c for c in configurations if c.name == f"fusion:{mode}+diversity")
-        assert (off.apply_to(settings).fusion, off.apply_to(settings).diversity) == (mode, 0.0)
-        assert (on.apply_to(settings).fusion, on.apply_to(settings).diversity) == (
-            mode,
-            settings.diversity or DIVERSITY_PROBE,
-        )
+        [fusion_row] = [c for c in configurations if c.name == f"fusion:{mode}"]
+        assert fusion_row.apply_to(settings) == replace(settings, fusion=mode)
     weight_settings = signal_weight_settings()
     signals = list(weight_settings)
     assert {f"only:{signal}" for signal in signals} <= set(names)
@@ -111,13 +105,6 @@ def test_the_configurations_are_every_fusion_with_and_without_diversity_each_sig
     assert {c.kind for c in configurations} == set(ConfigurationKind) - {ConfigurationKind.ORACLE_TRIAGE}
     with_oracle = build_ranking_configurations(settings, oracle_triage=True)
     assert {c.kind for c in with_oracle} == set(ConfigurationKind)  # the triage:oracle row only when asked for
-
-
-def test_with_diversity_off_the_diversity_rows_probe_a_fixed_level() -> None:
-    settings = replace(HASHING_SETTINGS, diversity=0.0)
-    on_rows = [c for c in build_ranking_configurations(settings) if c.name.endswith("+diversity")]
-    assert len(on_rows) == len(FUSION_MODES)
-    assert {c.apply_to(settings).diversity for c in on_rows} == {DIVERSITY_PROBE}
 
 
 def test_a_signal_with_weight_zero_has_no_left_out_row_and_a_lone_signal_has_none_either() -> None:
@@ -134,7 +121,7 @@ def test_a_signal_with_weight_zero_has_no_left_out_row_and_a_lone_signal_has_non
 def test_the_fusion_rows_can_be_limited_and_an_unknown_mode_is_refused_with_a_hint() -> None:
     chosen = FUSION_MODES[-1].value
     names = [c.name for c in build_ranking_configurations(HASHING_SETTINGS, [chosen])]
-    assert [name for name in names if name.startswith("fusion:")] == [f"fusion:{chosen}", f"fusion:{chosen}+diversity"]
+    assert [name for name in names if name.startswith("fusion:")] == [f"fusion:{chosen}"]
     with pytest.raises(ConfigurationError, match="unknown fusion mode 'nope'") as raised:
         build_ranking_configurations(HASHING_SETTINGS, ["nope"])
     assert all(mode.value in (raised.value.operator_hint or "") for mode in FUSION_MODES)
@@ -647,11 +634,11 @@ def test_topic_keys_are_shown_without_control_characters() -> None:
 
 
 # --------------------------------------------------------------------------------------------------------------------
-# The production ranking path: diversity, catalog signals, fusion modes
+# The production ranking path: near-duplicates, catalog signals, fusion modes
 # --------------------------------------------------------------------------------------------------------------------
 
 
-def test_diversity_moves_a_near_duplicate_below_a_different_paper_in_the_top_places() -> None:
+def test_the_near_duplicate_rule_moves_a_copy_below_a_different_paper_in_the_top_places() -> None:
     import numpy as np
 
     pool = pool_from_signals(
@@ -663,26 +650,12 @@ def test_diversity_moves_a_near_duplicate_below_a_different_paper_in_the_top_pla
     )
     same, other = np.array([1.0, 0.0]), np.array([0.0, 1.0])
     pool = RankablePool(pool.topic_id, pool.inputs, {"best": same, "copy-of-best": same, "different": other})
-    without = replace(HASHING_SETTINGS, diversity=0.0, duplicate_similarity=1.0)
-    with_diversity = replace(HASHING_SETTINGS, diversity=0.5, duplicate_similarity=1.0)
-    with_the_duplicate_rule = replace(HASHING_SETTINGS, diversity=0.0, duplicate_similarity=0.98)
-    assert order_pool(pool, without, tie_break=str, diverse_prefix_length=3) == ["best", "copy-of-best", "different"]
-    assert order_pool(pool, with_the_duplicate_rule, tie_break=str, diverse_prefix_length=3) == [
-        "best",
-        "different",
-        "copy-of-best",
-    ]
-    assert order_pool(pool, with_diversity, tie_break=str, diverse_prefix_length=3) == [
-        "best",
-        "different",
-        "copy-of-best",
-    ]
+    by_score, without_copies = ["best", "copy-of-best", "different"], ["best", "different", "copy-of-best"]
+    without_the_rule = replace(HASHING_SETTINGS, duplicate_similarity=1.0)
+    assert order_pool(pool, without_the_rule, tie_break=str, diverse_prefix_length=3) == by_score
+    assert order_pool(pool, HASHING_SETTINGS, tie_break=str, diverse_prefix_length=3) == without_copies
     # Only the first places are reordered; the rest stay in score order.
-    assert order_pool(pool, with_diversity, tie_break=str, diverse_prefix_length=1) == [
-        "best",
-        "copy-of-best",
-        "different",
-    ]
+    assert order_pool(pool, HASHING_SETTINGS, tie_break=str, diverse_prefix_length=1) == by_score
 
 
 def test_corpus_citation_counts_and_sightings_reach_the_catalog_signals(tmp_path: Path) -> None:
@@ -730,7 +703,7 @@ def test_every_fusion_mode_is_measured_and_learned_without_enough_labels_ranks_l
     result = evaluate_graded_corpus(HASHING_SETTINGS, UNUSED_MODEL_DIR)
     by_name = {c.configuration.name: c.mean.as_flat_dict() for c in result.configurations}
     for mode in FUSION_MODES:
-        assert f"fusion:{mode}" in by_name and f"fusion:{mode}+diversity" in by_name
+        assert f"fusion:{mode}" in by_name
     # Four seeds per topic are far below the learned fusion's evidence gate.
     assert by_name["fusion:learned"] == by_name["fusion:weighted"]
 

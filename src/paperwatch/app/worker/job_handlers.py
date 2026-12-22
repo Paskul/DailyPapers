@@ -258,6 +258,7 @@ def handle_select_references_job(app: AppContext, claimed_job: ClaimedJob) -> Jo
             citation_context_text=extracted_text_settings(app.config),
             active_seed_paper_ids=active_seed_paper_ids,
             moment=utc_now(),
+            report_timezone=app.config.report_timezone,
         )
     except LookupError as missing_review:
         raise SourceInputError(f"job {claimed_job.job_id}: {missing_review}") from None
@@ -284,6 +285,7 @@ def handle_select_references_job(app: AppContext, claimed_job: ClaimedJob) -> Jo
                 job_id=claimed_job.job_id,
                 active_seed_paper_ids=active_seed_paper_ids,
                 moment=utc_now(),
+                report_timezone=app.config.report_timezone,
             )
         )
 

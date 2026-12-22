@@ -58,7 +58,6 @@ def run_evaluate_command(app: AppContext, arguments: argparse.Namespace) -> int:
             app.config.screening,
             read_label_sheet(arguments.labels_path),
             options,
-            with_triage_labels=app.config.triage.enabled,
         )
         results = [] if grades_result is None else [grades_result]
     elif arguments.held_out_seeds:

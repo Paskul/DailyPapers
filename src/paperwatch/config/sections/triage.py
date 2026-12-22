@@ -4,7 +4,8 @@ After `collect` ranks the pools, each topic's short list is marked: its best `sh
 fused score, its new releases within `new_release_window` short lists of the top (at most
 `new_release_cap_per_run`), and an exploration sample of `exploration_per_topic` papers from just below the short
 list. The worker's `abstract_triage` job lets the model rate each unrated short-listed abstract 0-4 against the
-topic's question, and promotion reads in full only papers rated at least `minimum_rating`
+topic's question, and promotion reads in full only papers rated at least `minimum_rating`. A paper rated lower leaves
+the list and the next best one takes its place, at most two short lists of papers per topic and day
 (paperwatch.pipeline.screening.abstract_triage has the whole flow).
 """
 
@@ -18,11 +19,8 @@ from paperwatch.core.errors import ConfigurationError
 
 @dataclass(frozen=True)
 class TriageSettings:
-    """Whether promotion waits for the model's abstract ratings, and how large the rated short lists are.
+    """How well a paper must be rated, how large the rated short lists are, and how long promotion waits for ratings."""
 
-    With `enabled = false` promotion is exactly the fused-score promotion without any rating."""
-
-    enabled: bool = True
     # Promoted by screening only with a current rating of at least this: 2 = "on the wider subject, useful as
     # background"; 3 = only papers likely to change what a reader concludes (fewer, sharper readings).
     minimum_rating: int = 2
@@ -31,7 +29,7 @@ class TriageSettings:
     # A new release is short-listed when its fused rank is within this many short lists from the top.
     new_release_window: float = 3.0
     new_release_cap_per_run: int = 30  # per topic: new releases added beyond the short list in one run
-    # Papers sampled, per topic and UTC day, from the ranks just below the short list (to its fourfold depth).
+    # Papers sampled, per topic and day, from the ranks just below the short list (to its fourfold depth).
     exploration_per_topic: int = 5
     # Short-listed papers that wait unrated for longer than this (the model is down, the job keeps failing) let
     # promotion fall back to the fused order for the slots left open.

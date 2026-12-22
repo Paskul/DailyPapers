@@ -21,7 +21,7 @@ def print_triage_status(connection: sqlite3.Connection) -> None:
     """One line per topic with a short list: its size, the ratings so far, what waits, and empty slots or fallback."""
     states = load_triage_state_by_topic(connection)
     if not states:
-        return  # triage off, or no collect since it was switched on: no line
+        return  # before the first collect: no line
     print("Abstract triage (ratings 0-4 of the short-listed abstracts):")
     for state in sorted(states.values(), key=lambda state: state.topic_key):
         ratings = " ".join(f"{rating}:{count}" for rating, count in sorted(state.rated_count_by_rating.items()))

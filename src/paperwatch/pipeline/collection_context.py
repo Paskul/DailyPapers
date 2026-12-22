@@ -7,6 +7,7 @@ import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from paperwatch.config import CollectionSettings
 from paperwatch.core import clock
@@ -24,6 +25,7 @@ class CollectionContext:
     max_attempts_per_job: int  # for every job a collection stage queues
     build_gateway: Callable[[], ProviderGateway]
     started_at: datetime  # one "now" for the whole run: windows, gaps, and interval ends all agree
+    report_timezone: ZoneInfo  # decides when the day of the daily limits began
     candidate_budget: CandidateAdmissionBudget
     active_seed_paper_ids: frozenset[str] = frozenset()
     _gateway: ProviderGateway | None = field(default=None, repr=False)
@@ -42,6 +44,7 @@ class CollectionContext:
         *,
         max_attempts_per_job: int,
         build_gateway: Callable[[], ProviderGateway],
+        report_timezone: ZoneInfo,
         active_seed_paper_ids: frozenset[str] = frozenset(),
     ) -> CollectionContext:
         started_at = clock.utc_now()
@@ -52,7 +55,10 @@ class CollectionContext:
             max_attempts_per_job=max_attempts_per_job,
             build_gateway=build_gateway,
             started_at=started_at,
-            candidate_budget=CandidateAdmissionBudget.load_for_day(connection, collection_settings, started_at),
+            report_timezone=report_timezone,
+            candidate_budget=CandidateAdmissionBudget.load_for_day(
+                connection, collection_settings, started_at, report_timezone
+            ),
             active_seed_paper_ids=active_seed_paper_ids,
         )
 

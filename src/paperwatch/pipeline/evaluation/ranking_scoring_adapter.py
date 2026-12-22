@@ -4,9 +4,10 @@ The benchmark ranks candidates with the functions `collect` uses (paperwatch.pip
 
     score_topic_pools         screen_candidates (the text signals, as `collect` scores them), then
                               gather_ranking_inputs (the pool-dependent signals, the percentiles and the labels of the
-                              learned fusion, as promotion gathers them), plus the cached embeddings diversity uses
+                              learned fusion, as promotion gathers them), plus the cached embeddings that promotion
+                              finds near-duplicates with
     order_pool                fuse_ranking_inputs (the fusion promotion uses) under one configuration's settings, then
-                              the diversity step of promotion (maximal marginal relevance) over the top of the order
+                              the near-duplicate rule of promotion over the top of the order
     pool_from_signals         a pool from given raw signals (stored scores, or a test's invented ones)
     profile_without_seeds     a topic profile built from only part of the topic's seeds
 
@@ -35,7 +36,7 @@ from paperwatch.pipeline.screening.candidate_ranking import (
     gather_ranking_inputs,
 )
 from paperwatch.pipeline.screening.candidate_screening import CandidateScreeningOutcome, screen_candidates
-from paperwatch.pipeline.screening.promotion_diversity import RedundancyTracker, selection_value
+from paperwatch.pipeline.screening.near_duplicates import RedundancyTracker
 from paperwatch.pipeline.screening.screening_score import ScreeningSignals
 from paperwatch.pipeline.screening.signal_normalization import (
     normalize_topic_signals_within_pool,
@@ -56,7 +57,7 @@ _POOL_TOPIC_ID = "pool"  # the topic id of a pool built from given signals; fusi
 @dataclass(frozen=True)
 class RankablePool:
     """One topic's pool, ready to be ranked under any configuration: the gathered ranking inputs (which do not depend
-    on the weights or the fusion) and the cached embedding of every paper that has one (for diversity)."""
+    on the weights or the fusion) and the cached embedding of every paper that has one (for near-duplicates)."""
 
     topic_id: str
     inputs: RankingInputs
@@ -131,15 +132,13 @@ def stored_signal_pools(
     *,
     moment: datetime,
     with_labels: bool = False,
-    with_triage_labels: bool = False,
 ) -> dict[str, RankablePool]:
     """{topic id: pool} of the given papers per topic, from their STORED text signals (no screening runs), with the
     pool-dependent signals computed among them. Reads the database, never writes.
 
     By default no labels are gathered: the learned fusion falls back to the weighted one, so papers that are
     themselves labels (rated papers) never rank by a fit made on their labels. `with_labels` gathers the labels
-    promotion gathers (`with_triage_labels`: with abstract triage on) and reuses the stored fits, so the learned
-    fusion ranks as promotion would."""
+    promotion gathers and reuses the stored fits, so the learned fusion ranks as promotion would."""
     wanted_pairs = {
         (paper_id, topic_id) for topic_id, paper_ids in paper_ids_by_topic_id.items() for paper_id in paper_ids
     }
@@ -162,7 +161,6 @@ def stored_signal_pools(
         active_topic_ids=tuple(paper_ids_by_topic_id),
         moment=moment,
         with_labels=with_labels,
-        with_triage_labels=with_triage_labels,
     )
     texts = {
         record.paper_id: build_screening_document_text(record.title, record.abstract)
@@ -198,34 +196,15 @@ def order_pool(
     tie_break: Callable[[str], str],
     diverse_prefix_length: int,
 ) -> list[str]:
-    """The pool's papers, best first, as promotion would order them under `screening_settings`: by fused score (ties
-    by `tie_break`), and with `diversity` > 0 the first `diverse_prefix_length` places chosen one by one by
-    promotion's selection value against the papers already placed. Papers without a fused score come last."""
+    """The pool's papers, best first, as `screening_settings` rank them: by fused score (ties by `tie_break`), with
+    promotion's near-duplicate rule applied to the first `diverse_prefix_length` places. Papers without a fused score
+    come last."""
     ranking = fuse_ranking_inputs(pool.inputs, screening_settings)
     topic_ranking = ranking.topics.get(pool.topic_id)
     fused = topic_ranking.fused_scores() if topic_ranking is not None else {}
     scored = sorted(fused, key=lambda paper_id: (-fused[paper_id], tie_break(paper_id)))
     unscored = sorted((paper_id for paper_id in pool.paper_ids if paper_id not in fused), key=tie_break)
-    diversity = screening_settings.diversity
-    if diversity <= 0 or not pool.vectors or diverse_prefix_length <= 0:
-        return _without_near_duplicates(scored, pool, screening_settings, diverse_prefix_length) + unscored
-    tracker = RedundancyTracker(
-        {paper_id: pool.vectors[paper_id] for paper_id in scored if paper_id in pool.vectors}, {}
-    )
-    remaining = list(scored)
-    placed: list[str] = []
-    while remaining and len(placed) < diverse_prefix_length:
-        best_index = max(
-            range(len(remaining)),
-            key=lambda index: (
-                selection_value(fused[remaining[index]], tracker.redundancy(remaining[index]), diversity),
-                -index,
-            ),
-        )
-        chosen = remaining.pop(best_index)
-        tracker.take(chosen)
-        placed.append(chosen)
-    return _without_near_duplicates(placed + remaining, pool, screening_settings, diverse_prefix_length) + unscored
+    return _without_near_duplicates(scored, pool, screening_settings, diverse_prefix_length) + unscored
 
 
 def _without_near_duplicates(
@@ -235,9 +214,7 @@ def _without_near_duplicates(
     `duplicate_similarity` similar to one placed before it moves behind them (promotion would skip it)."""
     if screening_settings.duplicate_similarity >= 1.0 or not pool.vectors or prefix_length <= 0:
         return order
-    tracker = RedundancyTracker(
-        {paper_id: pool.vectors[paper_id] for paper_id in order if paper_id in pool.vectors}, {}
-    )
+    tracker = RedundancyTracker(pool.vectors.get, {})
     placed: list[str] = []
     skipped: list[str] = []
     for position, paper_id in enumerate(order):
@@ -273,7 +250,7 @@ def _cached_vectors(
     screening_settings: ScreeningSettings,
     texts: Mapping[str, str],
 ) -> dict[str, np.ndarray]:
-    """{paper id: cached screening embedding} of the given texts, as promotion's diversity step reads them."""
+    """{paper id: cached screening embedding} of the given texts, as promotion reads them to find near-duplicates."""
     embedder_identity = screening_outcome.embedder_identity or configured_embedder_identity(screening_settings)
     hash_by_paper_id = {paper_id: hash_model_input_text(text) for paper_id, text in texts.items()}
     cached = load_cached_vectors(connection, embedder_identity, set(hash_by_paper_id.values()))

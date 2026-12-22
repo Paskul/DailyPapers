@@ -7,7 +7,7 @@ nothing and can still continue. So the model can only point at a search that alr
 never writes a query, and the host checks the branch id against the list it offered.
   * Offered (worker): the unused units of the topics the parent review addresses, oldest windows first, at most
     references.branches_offered_per_selection, and none once references.research_branches_per_day were requested
-    today (UTC). A unit requested before is never offered again (no repeated searches).
+    today. A unit requested before is never offered again (no repeated searches).
   * Run (collector, `collect`): one page of each requested branch through the unit's own checkpoint, under the route
     research-branch:<query id>. Its new candidates count against the run's candidate safety limit
     (`collection.candidate_safety_limit_per_run`) like those of the historical search, but NOT against the plan's own
@@ -23,9 +23,10 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from paperwatch.config import CollectionSettings, ReferenceSettings
-from paperwatch.core.clock import format_utc_timestamp
+from paperwatch.core.clock import day_start_timestamp_at
 from paperwatch.core.discovery_routes import RouteKind, research_branch_route
 from paperwatch.core.errors import SourceAccessDenied
 from paperwatch.core.plurals import count_noun
@@ -93,9 +94,8 @@ class ResearchBranch:
         }
 
 
-def count_branches_requested_today(connection: sqlite3.Connection, moment: datetime) -> int:
-    day_start = format_utc_timestamp(moment.replace(hour=0, minute=0, second=0, microsecond=0))
-    return count_research_branches_requested_since(connection, day_start)
+def count_branches_requested_today(connection: sqlite3.Connection, moment: datetime, report_timezone: ZoneInfo) -> int:
+    return count_research_branches_requested_since(connection, day_start_timestamp_at(moment, report_timezone))
 
 
 def offer_unused_branches(
@@ -105,13 +105,15 @@ def offer_unused_branches(
     reference_settings: ReferenceSettings,
     topic_ids: list[str],
     moment: datetime,
+    report_timezone: ZoneInfo,
 ) -> list[ResearchBranch]:
     """Unused historical search windows of `topic_ids` (the collection settings define the windows) the research
     role may ask to run as gap searches, within the references section's daily and per-selection limits. None while
     the historical search is off."""
     if is_historical_search_off(collection_settings):
         return []
-    if count_branches_requested_today(connection, moment) >= reference_settings.research_branches_per_day:
+    requested_today = count_branches_requested_today(connection, moment, report_timezone)
+    if requested_today >= reference_settings.research_branches_per_day:
         return []
     requested_branch_keys = load_requested_research_branch_keys(connection)
     query_catalog = build_public_query_catalog(topics)

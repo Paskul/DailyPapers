@@ -77,6 +77,8 @@ from paperwatch.storage.source_checkpoints import (
 from paperwatch.topics.research_profile import load_active_seed_library_paper_ids
 from paperwatch.topics.topic_operations import TopicContent, add_operator_phrase, replace_topic, retire_phrase
 
+pytestmark = pytest.mark.usefixtures("every_topic_in_fallback")  # one collect promotes at once
+
 PHRASE = "runtime assurance"
 PRIVATE_QUESTION = "PRIVATE-QUESTION: Can a runtime monitor reject a joint robot plan before it blocks a human exit?"
 TOPICS = f"""
@@ -539,6 +541,7 @@ def test_zero_historical_candidates_switches_the_historical_search_and_gap_searc
                 app.config.references,
                 [topic_id],
                 START_OF_TEST_WEEK,
+                app.config.report_timezone,
             )
             == []
         )
@@ -1115,6 +1118,7 @@ def test_collection_context_counts_todays_candidates_from_the_catalog(app, provi
         app.config.collection,
         max_attempts_per_job=app.config.worker.max_attempts_per_job,
         build_gateway=refuse_provider_gateway,
+        report_timezone=app.config.report_timezone,
     )
     assert context.candidate_budget.admitted_today_by_current_releases == 1
 

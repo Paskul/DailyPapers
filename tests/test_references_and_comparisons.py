@@ -43,6 +43,8 @@ from paperwatch.storage.database import write_transaction
 from paperwatch.storage.dispatch_order import JobPriorityClass
 from paperwatch.storage.promotions import promote_paper_directly_and_queue_review
 
+pytestmark = pytest.mark.usefixtures("every_topic_in_fallback")  # one collect promotes at once
+
 TOPICS = """
 [[topics]]
 id = "team-safety"
@@ -54,7 +56,6 @@ public_queries = ["joint robot plans"]
 # the expansion routes that would reach the same works by other paths are off.
 NO_SCREENING_PROMOTIONS = {
     "daily_promotion_limit = 30": "daily_promotion_limit = 0",
-    "near_cutoff_promotions = 3": "near_cutoff_promotions = 0",
     "historical_pages_per_topic_per_run = 6": "historical_pages_per_topic_per_run = 0",
     # The expansion routes would find the same synthetic works by their words or citations; these tests are about
     # what the references and the research role's branches bring.
@@ -289,6 +290,7 @@ def test_a_choice_over_the_daily_limit_waits_and_is_admitted_the_next_day(tmp_pa
             max_attempts_per_job=app.config.worker.max_attempts_per_job,
             active_seed_paper_ids=frozenset(),
             moment=utc_now(),
+            report_timezone=app.config.report_timezone,
         ) == (0, 1, 0)
         assert admit_waiting_reference_selections(
             app.connection,
@@ -296,6 +298,7 @@ def test_a_choice_over_the_daily_limit_waits_and_is_admitted_the_next_day(tmp_pa
             max_attempts_per_job=app.config.worker.max_attempts_per_job,
             active_seed_paper_ids=frozenset(),
             moment=utc_now() + timedelta(days=1),
+            report_timezone=app.config.report_timezone,
         ) == (1, 0, 0)
 
 

@@ -209,11 +209,12 @@ deployment: see [Setup script](#setup-script-and-the-hardened-linux-deployment).
    ([docs/RANKING.md](docs/RANKING.md)).
 3. **Triage.** The model rates the abstracts of each topic's short list from 0 to 4 against the question. Only
    papers rated 2 or higher get a reading slot, the best ratings first. This step is called **promotion**: a promoted
-   paper is queued for a full reading. Slots that no well-rated paper fills stay empty. With abstract triage on,
-   `paperwatch run` and `run --once` start the collect that searches as `collect --await-ratings`. A topic whose newly
-   found papers still wait for a rating keeps its reading slots open, and the follow-up `collect --skip-searches`
-   fills them from all ratings, best rated first, so the day's best papers are read the same day. The follow-up runs
-   as soon as the ratings arrive, at the latest 60 minutes after the collect started.
+   paper is queued for a full reading. A paper rated lower leaves the short list and the next best one takes its place.
+   Slots that no well-rated paper fills stay empty. `paperwatch run` and `run --once` start the collect that searches
+   as `collect --await-ratings`. A topic whose newly found papers still wait for a rating keeps its reading slots
+   open, and the follow-up `collect --skip-searches` fills them from all ratings, best rated first, so the day's best
+   papers are read the same day. The follow-up runs as soon as the ratings arrive, at the latest 60 minutes after the
+   collect started.
 4. **Read.** The worker (`paperwatch work`) reads each promoted paper (its full text when the extractor can read it,
    else its abstract) in bounded sections, and writes a review in which every claim quotes the passage it comes from.
    Code checks every quotation, and the value of every number written in digits, against the passages the claim cites,
@@ -337,8 +338,9 @@ tokens). The provider requires 30-day data retention for `claude-opus-5-6`. The 
 paper takes about six calls; with the mean token counts measured on a local reasoning model
 ([docs/PERFORMANCE.md](docs/PERFORMANCE.md)), four section readings, a review and an assessment come to about 60,000
 input and 34,000 output tokens, which would cost about $0.46 at Sonnet prices. This is an estimate from local token
-counts, not a measurement against the API; a hosted model's answers may be shorter or longer. Abstract triage costs
-about 15,000 to 30,000 input and 3,000 to 4,000 output tokens per topic per day. With `batch = true` on a hosted
+counts, not a measurement against the API; a hosted model's answers may be shorter or longer. Abstract triage rates
+at most two short lists a day for each topic, plus its new releases: for a topic with 10 daily slots 60 to 90
+abstracts, an estimated 25,000 to 40,000 input and 4,000 to 7,000 output tokens. With `batch = true` on a hosted
 model, calls that can wait go through the provider's batch interface at half the price; their jobs wait (most batches
 end within an hour, all within 24 hours). The report writer is never batched.
 
@@ -391,9 +393,8 @@ in that run, and keeps the files that wait; nothing is marked failed.
 - Each command runs as its own child process with its own network policy: only `collect` may reach paper providers.
   `run` itself opens no connection.
 - With a local model, the worker is stopped while the report is written and started again afterwards.
-- With abstract triage on, the collect that searches runs as `collect --await-ratings`, and a follow-up `collect
-  --skip-searches` follows as soon as the ratings arrive, at the latest 60 minutes after it started: the day's best
-  papers are read the same day.
+- The collect that searches runs as `collect --await-ratings`, and a follow-up `collect --skip-searches` follows as
+  soon as the ratings arrive, at the latest 60 minutes after it started: the day's best papers are read the same day.
 - A command that exits unexpectedly is started again after a growing delay. A failed `collect` is retried up to 3
   times for one scheduled collect time. A `collect` that runs longer than 2 hours is stopped and counts as failed; so
   is a `report` that runs 20 minutes longer than `[report] writer_deadline_minutes` (50 minutes by default).
@@ -620,13 +621,13 @@ reports every problem in one run.
 | `[spend]` | hosted spending per day and month (0 = none) |
 | `[roles.<name>]` | per role: output limit, timeout, reasoning effort, `model`, `batch` |
 | `[worker]` | attempts, retry delay, leases, `concurrency` |
-| `[report]` | `timezone`, `publish_time` (the cutoff), papers per report, the minimum reading priority |
+| `[report]` | `timezone` (also the day that every daily limit counts), `publish_time` (the cutoff), papers per report, the minimum reading priority |
 | `[schedule]` | `collect_times` |
 | `[collector]` | credentials file, user agent, `allow_lookup_by_seed_identifier`, OpenAlex cost limit |
 | `[collection]` | per-run safety limit, retention, work types and languages, the historical search, full-text downloads |
 | `[discovery]` | citing works, semantic search, recommendations, related works, core references, phrase suggestions: each with its switch |
 | `[screening]` | the embedding model, signal weights, fusion, normalization, daily promotions, near-duplicates, new releases |
-| `[screening.triage]` | abstract triage: on or off, the minimum rating, the short list |
+| `[screening.triage]` | abstract triage: the minimum rating, the short list |
 | `[reading]` | section sizes, passages, comparison anchors, re-assessments |
 | `[references]` | following references of reviewed papers |
 | `[comparisons]` | comparisons of two reviews per day |

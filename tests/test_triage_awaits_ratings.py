@@ -58,17 +58,13 @@ class ScriptedRatings:
 
 
 def home_with_topics(tmp_path: Path, ratings: ScriptedRatings, topic_count: int, daily_limit: int) -> AppContext:
-    """The demo home with its graded corpus, abstract triage on, only the first `topic_count` topics active."""
+    """The demo home with its graded corpus, only the first `topic_count` topics active."""
     config = create_demo_home(tmp_path / "home")
     loader = AppContext.load(config.home_dir, model_backend=build_fake_model_client())
     load_corpus_into_database(loader.connection, load_graded_corpus())
     loader.close()
     app = AppContext.load(config.home_dir, model_backend=build_fake_model_client({"abstract_triage": ratings}))
-    app.config = replace(
-        app.config,
-        triage=replace(app.config.triage, enabled=True),
-        screening=replace(app.config.screening, daily_promotion_limit=daily_limit),
-    )
+    app.config = replace(app.config, screening=replace(app.config.screening, daily_promotion_limit=daily_limit))
     topic_rows = app.connection.execute(
         "SELECT topic_id FROM topics WHERE status = 'active' ORDER BY topic_key"
     ).fetchall()

@@ -65,7 +65,7 @@ def build_overview(request: ApiRequest, snapshot: Mapping[str, Any]) -> dict[str
         "batch_work": describe_batch_work(connection, now=now),
         "funnel": {
             **asdict(funnel),
-            # on the short lists now (as of the last promotion run), and abstracts rated today; None with triage off
+            # on the short lists now (as of the last promotion run), and abstracts rated today; None without a list
             "shortlisted": None if triage is None else triage["listed"],
             "triaged": None if triage is None else count_ratings_made_between(connection, day_start, next_day_start),
             # noted, not read today: relevant by title, but no abstract and no text to read

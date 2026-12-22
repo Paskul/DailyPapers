@@ -43,8 +43,8 @@ def _state_json(state: TopicTriageState) -> dict[str, Any]:
 
 
 def describe_triage_overview(states: Mapping[str, TopicTriageState]) -> dict[str, Any] | None:
-    """The sum over active topics, and each topic's line; None when no topic has a short list (triage off, or no
-    collect since it was switched on)."""
+    """The sum over active topics, and each topic's line; None when no topic has a short list (before the first
+    collect)."""
     if not states:
         return None
     topics = [{"topic_key": state.topic_key, **_state_json(state)} for state in states.values()]

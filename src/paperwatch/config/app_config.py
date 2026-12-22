@@ -25,6 +25,7 @@ from zoneinfo import ZoneInfo
 
 from paperwatch.config.loading import build_settings_section, read_toml_file
 from paperwatch.config.problems import InvalidSettings, SettingsProblems, suggestion_text
+from paperwatch.config.removed_settings import retired_settings_in
 from paperwatch.config.sections.access import AccessSettings
 from paperwatch.config.sections.batch import BatchSettings
 from paperwatch.config.sections.collection import CollectionSettings
@@ -115,6 +116,7 @@ class AppConfig:
     dashboard: DashboardSettings = field(default_factory=DashboardSettings)
     batch: BatchSettings = field(default_factory=BatchSettings)
     triage: TriageSettings = field(default_factory=TriageSettings)  # [screening.triage]
+    retired_settings: tuple[str, ...] = ()  # lines of the file that no longer have an effect (removed_settings.py)
 
     @property
     def models_by_name(self) -> dict[str, ModelSettings]:
@@ -298,6 +300,7 @@ def load_app_config(home_dir: Path) -> AppConfig:
             lambda: build_settings_section(TriageSettings, raw_triage, "screening.triage"),
             TriageSettings(),
         ),
+        retired_settings=retired_settings_in(raw_config),
     )
     try:
         validate_cross_section_rules(app_config, unusable_sections=failed_sections)

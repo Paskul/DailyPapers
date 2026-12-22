@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import date
 
+import pytest
 from conftest import build_in_process_app
 from fake_paper_providers import FeedItem
 from test_collection import (
@@ -104,6 +105,7 @@ def test_embedding_with_progress_caches_each_batch_as_it_goes_and_reports_after_
         app.close()
 
 
+@pytest.mark.usefixtures("every_topic_in_fallback")
 def test_the_source_text_stage_says_so_before_it_waits_for_a_paused_provider(
     app_with_extractor,  # noqa: F811
     providers,  # noqa: F811

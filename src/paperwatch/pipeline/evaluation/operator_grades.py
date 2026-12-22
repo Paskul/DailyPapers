@@ -85,13 +85,10 @@ def build_operator_grade_cases(
     topics: tuple[ActiveTopic, ...],
     screening_settings: ScreeningSettings,
     label_sheet: LabelSheet,
-    *,
-    with_triage_labels: bool,
 ) -> tuple[OperatorGrades, CaseSet]:
     """What the sheet holds for this database, and one case per topic with at least one yes and one no. The pool of a
     case is every paper screened for the topic, from the stored signals, so a graded paper stands where the ranking
-    puts it; only the graded papers are measured. Reads `connection`, never writes. `with_triage_labels`: as promotion
-    passes it (abstract triage on)."""
+    puts it; only the graded papers are measured. Reads `connection`, never writes."""
     topic_by_key = {topic.topic_key: topic for topic in topics}
     example_paper_ids = load_active_seed_library_paper_ids(connection, topics)
     graded_topic_ids = {
@@ -133,7 +130,6 @@ def build_operator_grade_cases(
             measurable,
             moment=utc_now(),
             with_labels=True,
-            with_triage_labels=with_triage_labels,
         )
         if measurable
         else {}

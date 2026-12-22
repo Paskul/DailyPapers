@@ -7,8 +7,9 @@ import socket
 import sqlite3
 import subprocess
 import sys
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -128,6 +129,13 @@ class PaperwatchHome:
             env={**os.environ, **(environment_overrides or {})},
         )
 
+    def rate_and_promote(self) -> CliResult:
+        """What follows a `collect` that short-listed papers: the worker has the model rate their abstracts, and the
+        next `collect` promotes the well-rated ones. Returns the result of that `collect`."""
+        rating_result = self.run_cli("work", "--once")
+        assert "completed abstract_triage" in rating_result.stdout, rating_result.stdout + rating_result.stderr
+        return self.run_cli("collect", "--skip-searches")
+
     def use_short_leases(self, lease_seconds: int = 2, renewal_interval_seconds: int = 1) -> None:
         self.replace_in_config("lease_seconds = 300", f"lease_seconds = {lease_seconds}")
         self.replace_in_config(
@@ -221,18 +229,11 @@ def open_test_database(database_path: Path) -> sqlite3.Connection:
     return open_initialized_database(database_path)
 
 
-# Abstract triage is on in the template; tests switch it off unless they ask for it (`triage_enabled=True`), so the
-# promotion they check is the fused-score one and no triage job waits in their queue.
-TRIAGE_ON_LINE = "[screening.triage]\nenabled = true "
-TRIAGE_OFF_LINE = "[screening.triage]\nenabled = false"
-
-
 def build_in_process_app(
     home_dir: Path,
     *,
     topics_toml: str = EXAMPLE_TOPIC_TOML,
     config_replacements: dict[str, str] | None = None,
-    triage_enabled: bool = False,
     model_client=None,
     use_configured_model_backend: bool = False,
     use_onnx_embedder: bool = False,
@@ -258,9 +259,6 @@ def build_in_process_app(
     config_text = config_path.read_text()
     if not use_onnx_embedder:
         config_text = config_text.replace(ONNX_EMBEDDING_BACKEND_LINE, HASHING_EMBEDDING_BACKEND_LINE)
-    if not triage_enabled:
-        assert TRIAGE_ON_LINE in config_text
-        config_text = config_text.replace(TRIAGE_ON_LINE, TRIAGE_OFF_LINE)
     for old_text, new_text in (config_replacements or {}).items():
         assert old_text in config_text, f"{old_text!r} not found in config.toml"
         config_text = config_text.replace(old_text, new_text)
@@ -283,8 +281,31 @@ def initialized_home(tmp_path: Path) -> PaperwatchHome:
     paperwatch_home = PaperwatchHome(tmp_path / "paperwatch-home")
     init_result = paperwatch_home.run_cli("init")
     assert init_result.exit_code == 0, init_result.stderr
-    paperwatch_home.replace_in_config(TRIAGE_ON_LINE, TRIAGE_OFF_LINE)
     return paperwatch_home
+
+
+@contextmanager
+def promotion_without_ratings() -> Iterator[None]:
+    """Promotion takes the best-ranked papers at once, as it does when no model has rated an abstract for
+    `[screening.triage] max_wait_hours`: for tests of what follows a promotion, whose papers nobody rates first."""
+    from paperwatch.pipeline.screening import review_promotion
+    from paperwatch.pipeline.screening.triage_promotion import load_triage_inputs
+
+    def load_with_every_topic_in_fallback(connection, relevance_by_topic_id, *arguments):
+        inputs = load_triage_inputs(connection, relevance_by_topic_id, *arguments)
+        rules = replace(inputs.rules, fallback_topic_ids=frozenset(relevance_by_topic_id))
+        return replace(inputs, rules=rules)
+
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr(review_promotion, "load_triage_inputs", load_with_every_topic_in_fallback)
+        yield
+
+
+@pytest.fixture
+def every_topic_in_fallback() -> Iterator[None]:
+    """The whole test runs with `promotion_without_ratings`."""
+    with promotion_without_ratings():
+        yield
 
 
 @pytest.fixture(autouse=True)

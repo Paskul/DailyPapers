@@ -322,7 +322,6 @@ def test_a_compromised_model_on_an_adversarial_day_cannot_steer_lookups_or_touch
             # directly below, so every cited work that gets read was chosen
             # by the (compromised) research role.
             "daily_promotion_limit = 30": "daily_promotion_limit = 0",
-            "near_cutoff_promotions = 3": "near_cutoff_promotions = 0",
         },
     )
     private_note = tmp_path / "private-notes" / "secret.md"

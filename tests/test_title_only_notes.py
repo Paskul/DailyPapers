@@ -11,7 +11,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
-from conftest import build_in_process_app
+from conftest import build_in_process_app, promotion_without_ratings
 from test_dashboard_api import get_json, start_server
 from test_ranking_signals_and_fusion import RANKING_MOMENT, TOPIC_TOML, catalogue_candidates
 
@@ -32,7 +32,6 @@ from paperwatch.pipeline.reporting.report_title_only_notes import (
 from paperwatch.pipeline.screening.promotion_selection import (
     PromotionCandidate,
     compute_slots_available,
-    select_papers_for_promotion,
 )
 from paperwatch.pipeline.screening.rated_promotion_selection import (
     TriageSelectionRules,
@@ -64,7 +63,6 @@ from paperwatch.topics.research_profile import load_active_seed_library_paper_id
 
 SMALL_DAY = {
     "daily_promotion_limit = 30": "daily_promotion_limit = 3",
-    "near_cutoff_promotions = 3": "near_cutoff_promotions = 0",
 }
 ON_TOPIC_TITLE = "Verified Dafny programs check robot plans before they run"
 TITLE_ONLY_RECORD = CollectedPaperRecord(
@@ -94,17 +92,21 @@ def notes_app(tmp_path, notes_per_topic: int = 5):
 
 
 def screen(app, moment=RANKING_MOMENT, **options):
+    """One screening that promotes by the ranking alone: no model has rated these papers."""
     topics = app.load_active_topics()
-    return run_screening_and_promotion(
-        app.connection,
-        topics,
-        app.config.screening,
-        embedding_model_dir=app.config.embedding_model_dir,
-        max_attempts_per_job=app.config.worker.max_attempts_per_job,
-        active_seed_paper_ids=load_active_seed_library_paper_ids(app.connection, topics),
-        moment=moment,
-        **options,
-    )
+    with promotion_without_ratings():
+        return run_screening_and_promotion(
+            app.connection,
+            topics,
+            app.config.screening,
+            embedding_model_dir=app.config.embedding_model_dir,
+            max_attempts_per_job=app.config.worker.max_attempts_per_job,
+            active_seed_paper_ids=load_active_seed_library_paper_ids(app.connection, topics),
+            report_timezone=app.config.report_timezone,
+            triage_settings=app.config.triage,
+            moment=moment,
+            **options,
+        )
 
 
 def promoted_ids(connection) -> set[str]:
@@ -184,23 +186,24 @@ def test_a_title_only_candidate_with_a_text_to_read_takes_a_slot_and_waits_for_i
     app.close()
 
 
-def slots(regular: int):
+def slots(count: int):
     return compute_slots_available(
         active_topic_ids=("t",),
-        daily_promotion_limit=regular,
-        near_cutoff_promotions=0,
-        regular_promotions_today=0,
-        near_cutoff_promotions_today=0,
+        daily_promotion_limit=count,
+        promotions_today=0,
         topic_share_promotions_today_by_topic_id={},
     )
 
 
 CANDIDATES = [PromotionCandidate(f"p{index}", {"t": 1.0 - index / 100}) for index in range(10)]
+IN_FALLBACK = TriageSelectionRules(minimum_rating=2, fallback_topic_ids=frozenset({"t"}))
 
 
 def test_the_selection_notes_unreadable_candidates_where_it_reaches_them_within_the_cap_and_fills_every_slot():
     notebook = TitleOnlyNotebook(frozenset({"p0", "p2", "p3"}), {"t": 2})
-    decisions = select_papers_for_promotion(CANDIDATES, slots(3), 0.0, notebook=notebook)
+    decisions = select_rated_papers_for_promotion(
+        CANDIDATES, slots(3), 0.0, ratings={}, rules=IN_FALLBACK, notebook=notebook
+    )
     assert [decision.paper_id for decision in decisions] == ["p1", "p4", "p5"]
     assert [note.paper_id for note in notebook.notes] == ["p0", "p2"]
     assert notebook.skipped_paper_ids == {"p3"}  # reached with no note left: stays in the pool
@@ -217,9 +220,11 @@ def test_the_rated_selection_notes_unreadable_candidates_in_rating_order_and_fil
 
 
 def test_without_a_notebook_the_selection_is_unchanged():
-    assert select_papers_for_promotion(CANDIDATES, slots(3), 0.0) == select_papers_for_promotion(
-        CANDIDATES, slots(3), 0.0, notebook=TitleOnlyNotebook(frozenset(), {"t": 5})
+    without, with_an_empty_one = (
+        select_rated_papers_for_promotion(CANDIDATES, slots(3), 0.0, ratings={}, rules=IN_FALLBACK, notebook=notebook)
+        for notebook in (None, TitleOnlyNotebook(frozenset(), {"t": 5}))
     )
+    assert without == with_an_empty_one
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -440,8 +445,8 @@ def test_the_report_collects_the_notes_of_its_window_status_counts_them_and_expl
     connection.execute("UPDATE title_only_notes SET noted_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')")
     connection.commit()
     capsys.readouterr()
-    print_title_only_notes_today(connection)
-    assert "Noted, not read today (UTC): 1 paper" in capsys.readouterr().out
+    print_title_only_notes_today(connection, app.config.report_timezone)
+    assert "Noted, not read today: 1 paper" in capsys.readouterr().out
 
     assert run_explain_command(app, argparse.Namespace(paper_reference=title_only_id, topic_key=None)) == 0
     explained = capsys.readouterr().out

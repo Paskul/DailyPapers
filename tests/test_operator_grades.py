@@ -276,7 +276,6 @@ def test_the_learned_fusion_gets_its_usual_labels_and_none_of_the_grades(corpus_
         load_active_topics(corpus_connection),
         HASHING_SETTINGS,
         _sheet_of(_graded_topic(corpus_connection, TOPIC_KEY, count=12)),
-        with_triage_labels=True,
     )
     (case,) = case_set.cases
     labels = case.pool.inputs.topics[topic.topic_id].labels

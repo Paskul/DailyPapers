@@ -14,7 +14,7 @@ from paperwatch.app.context import AppContext
 from paperwatch.app.operator_alerts import is_embedding_model_missing
 from paperwatch.app.unfinished_reports import describe_unfinished_report
 from paperwatch.config import TOPICS_FILE_NAME
-from paperwatch.core.clock import format_utc_timestamp, utc_now
+from paperwatch.core.clock import day_start_timestamp_at, format_utc_timestamp, utc_now
 from paperwatch.core.plurals import count_noun
 from paperwatch.core.topic_records import ActiveTopic, TopicStatus
 from paperwatch.interfaces.cli.commands.command_arguments import STATUS_SECTION_NAMES
@@ -52,7 +52,7 @@ from paperwatch.pipeline.discovery.research_branches import count_branches_reque
 from paperwatch.pipeline.fulltext.sandboxed_extractor import describe_extractor_readiness
 from paperwatch.pipeline.fulltext.source_cache_limit import measure_source_cache
 from paperwatch.pipeline.fulltext.source_text import print_full_text_availability
-from paperwatch.pipeline.screening.review_promotion import count_screening_promotions_today, utc_day_start_timestamp
+from paperwatch.pipeline.screening.review_promotion import count_screening_promotions_today
 from paperwatch.providers.public_query_catalog import build_public_query_catalog
 from paperwatch.storage.dispatch_order import PRIORITY_CLASS_LABELS
 from paperwatch.storage.example_papers import resolve_example_papers
@@ -171,7 +171,7 @@ def _print_papers_section(app: AppContext, topics: tuple[ActiveTopic, ...], topi
             + ", ".join(f"{count} {kind.replace('_', ' ')}" for kind, count in kept_out_by_kind.items())
             + " (`paperwatch explain PAPER` says why)"
         )
-    print_title_only_notes_today(connection)
+    print_title_only_notes_today(connection, app.config.report_timezone)
 
 
 def _print_jobs_section(app: AppContext, topics: tuple[ActiveTopic, ...], topic_keys: dict[str, str]) -> None:
@@ -332,12 +332,13 @@ def _print_screening_summary(app: AppContext, topic_keys: dict[str, str]) -> Non
         f"{count_noun(waiting_count, 'paper')} without a score (new since the last collect, seeds, or waiting for "
         "the embedding model)"
     )
-    today_counts = count_screening_promotions_today(connection, utc_now())
-    promotion_groups = count_promotions_by_reason_and_topic_since(connection, utc_day_start_timestamp(utc_now()))
+    moment, report_timezone = utc_now(), app.config.report_timezone
+    promotion_groups = count_promotions_by_reason_and_topic_since(
+        connection, day_start_timestamp_at(moment, report_timezone)
+    )
     print(
-        f"  promoted today (UTC): {today_counts['regular_count'] + today_counts['near_cutoff_count']} of "
-        f"{screening_settings.daily_promotion_limit} ({today_counts['near_cutoff_count']} of "
-        f"{screening_settings.near_cutoff_promotions} near the cutoff); minimum score "
+        f"  promoted today: {count_screening_promotions_today(connection, moment, report_timezone)} of "
+        f"{screening_settings.daily_promotion_limit}; minimum score "
         f"{screening_settings.minimum_screening_score:g} (pool percentile), raw-score floor "
         f"{screening_settings.minimum_unnormalized_score:g}"
         + (
@@ -480,7 +481,7 @@ def _print_reading_progress(app: AppContext) -> None:
 def _print_references_and_comparisons(app: AppContext) -> None:
     """Reference fetches, the research role's choices and today's admissions against the limit, gap
     searches, unresolved bibliography references, and comparisons with today's jobs against their limit."""
-    connection, moment = app.connection, utc_now()
+    connection, moment, report_timezone = app.connection, utc_now(), app.config.report_timezone
     fetch_counts = count_reference_fetches_by_status(connection)
     edge_counts = count_citation_edges(connection)
     unresolved_bibliography = count_unresolved_bibliography_identifiers(connection)
@@ -495,27 +496,31 @@ def _print_references_and_comparisons(app: AppContext) -> None:
     print(
         f"  Chosen references: {selection_counts.get('admitted', 0)} admitted, "
         f"{selection_counts.get('waiting_daily_cap', 0)} waiting for the daily limit, "
-        f"{selection_counts.get('skipped', 0)} skipped; {count_reference_admissions_today(connection, moment)} of "
-        f"{app.config.references.daily_reference_readings} admitted today (UTC)"
+        f"{selection_counts.get('skipped', 0)} skipped; "
+        f"{count_reference_admissions_today(connection, moment, report_timezone)} of "
+        f"{app.config.references.daily_reference_readings} admitted today"
     )
     branch_counts = count_research_branches_by_status(connection)
     if branch_counts:
         print(
             f"  Gap searches: {branch_counts.get('requested', 0)} requested, {branch_counts.get('done', 0)} done, "
-            f"{branch_counts.get('blocked', 0)} blocked; {count_branches_requested_today(connection, moment)} of "
+            f"{branch_counts.get('blocked', 0)} blocked; "
+            f"{count_branches_requested_today(connection, moment, report_timezone)} of "
             f"{app.config.references.research_branches_per_day} requested today"
         )
     comparison_count = count_comparisons(connection)
     print(
-        f"Comparisons: {comparison_count} saved; {count_comparison_jobs_created_today(connection, moment)} of "
-        f"{count_noun(app.config.comparisons.daily_comparison_jobs, 'comparison job')} queued today (UTC)"
+        f"Comparisons: {comparison_count} saved; "
+        f"{count_comparison_jobs_created_today(connection, moment, report_timezone)} of "
+        f"{count_noun(app.config.comparisons.daily_comparison_jobs, 'comparison job')} queued today"
     )
 
 
 def _print_collection_coverage(app: AppContext, topics: tuple[ActiveTopic, ...], topic_keys: dict[str, str]) -> None:
     """What each search covered, where it stopped and why, open gaps, budgets, and source text."""
     connection, collection_settings = app.connection, app.config.collection
-    candidate_budget = CandidateAdmissionBudget.load_for_day(connection, collection_settings, utc_now())
+    moment, report_timezone = utc_now(), app.config.report_timezone
+    candidate_budget = CandidateAdmissionBudget.load_for_day(connection, collection_settings, moment, report_timezone)
     print(f"Collection: {candidate_budget.describe()}")
 
     for feed_checkpoint in load_source_checkpoints_with_prefix(connection, ARXIV_FEED_CHECKPOINT_PREFIX):
@@ -590,8 +595,7 @@ def _print_collection_coverage(app: AppContext, topics: tuple[ActiveTopic, ...],
         _print_admitted_by_window(connection, topic.topic_id, started_plans[0])
 
     text_groups = count_source_texts_by_status(connection)
-    day_start = format_utc_timestamp(utc_now().replace(hour=0, minute=0, second=0, microsecond=0))
-    downloads_today = count_source_text_downloads_since(connection, day_start)
+    downloads_today = count_source_text_downloads_since(connection, day_start_timestamp_at(moment, report_timezone))
     print(
         "Source text: "
         + (

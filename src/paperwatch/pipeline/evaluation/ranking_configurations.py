@@ -10,14 +10,12 @@ Nothing here names a signal, a fusion mode or a normalization:
 The configurations, in this order:
 
     configured                 the ranker exactly as the settings configure it (the headline row)
-    fusion:<mode>              every fusion mode, with diversity off
-    fusion:<mode>+diversity    every fusion mode, with diversity on (the configured level, or DIVERSITY_PROBE when
-                               the settings turn it off), which reorders the top of the list
+    fusion:<mode>              every fusion mode
     normalization:<name>       the configured ranker with each signal normalization (SIGNAL_NORMALIZATIONS) that
                                is not the configured one
-    only:<signal>              each signal alone (its weight 1, the others 0), diversity off: the signal's own order
+    only:<signal>              each signal alone (its weight 1, the others 0): the signal's own order
     without:<signal>           the configured ranker without one signal (its weight 0), for each signal in use; it
-                               keeps the configured fusion and diversity, so it compares with the `configured` row
+                               keeps the configured fusion, so it compares with the `configured` row
     triage:oracle              (only when asked for) the configured ranker followed by abstract triage with a
                                perfect rater: the first ORACLE_TRIAGE_SHORTLIST places are reordered by the case's
                                own grades as ratings (rating first, the fused order within a rating), papers graded
@@ -37,9 +35,7 @@ from paperwatch.core.ranking_signals import FUSION_MODES, RANKING_SIGNALS, SIGNA
 
 CONFIGURED_RANKER_NAME = "configured"
 FUSION_SETTING = "fusion"
-DIVERSITY_SETTING = "diversity"
 NORMALIZATION_SETTING = "normalization"
-DIVERSITY_PROBE = 0.3  # the diversity the "+diversity" rows use when the settings turn diversity off
 ORACLE_TRIAGE_NAME = "triage:oracle"
 ORACLE_TRIAGE_SHORTLIST = 90  # the short list of a topic with the default 30 daily slots (3 x 30)
 ORACLE_TRIAGE_MINIMUM_RATING = 2  # [screening.triage] minimum_rating's default
@@ -96,12 +92,11 @@ def build_ranking_configurations(
             operator_hint=f"the ranker offers: {', '.join(offered_modes)}",
         )
     selected_modes = tuple(dict.fromkeys(fusion_modes)) or offered_modes
-    diversity_on = screening_settings.diversity if screening_settings.diversity > 0 else DIVERSITY_PROBE
 
     configurations = [
         RankingConfiguration(
             CONFIGURED_RANKER_NAME,
-            f"the ranker as configured ({screening_settings.fusion}, diversity {screening_settings.diversity:g})",
+            f"the ranker as configured ({screening_settings.fusion})",
             ConfigurationKind.FULL_RANKER,
         )
     ]
@@ -109,17 +104,9 @@ def build_ranking_configurations(
         configurations.append(
             RankingConfiguration(
                 f"fusion:{mode}",
-                f"every signal, fused by {mode}, diversity off",
+                f"every signal, fused by {mode}",
                 ConfigurationKind.FULL_RANKER,
-                {FUSION_SETTING: mode, DIVERSITY_SETTING: 0.0},
-            )
-        )
-        configurations.append(
-            RankingConfiguration(
-                f"fusion:{mode}+diversity",
-                f"every signal, fused by {mode}, diversity {diversity_on:g}",
-                ConfigurationKind.FULL_RANKER,
-                {FUSION_SETTING: mode, DIVERSITY_SETTING: diversity_on},
+                {FUSION_SETTING: mode},
             )
         )
     for normalization in SIGNAL_NORMALIZATIONS:
@@ -136,7 +123,6 @@ def build_ranking_configurations(
     for signal_name, weight_setting in weight_settings.items():
         overrides: dict[str, object] = {other: 0.0 for other in weight_settings.values()}
         overrides[weight_setting] = 1.0
-        overrides[DIVERSITY_SETTING] = 0.0
         configurations.append(
             RankingConfiguration(
                 f"only:{signal_name}", f"{signal_name} alone", ConfigurationKind.SINGLE_SIGNAL, overrides

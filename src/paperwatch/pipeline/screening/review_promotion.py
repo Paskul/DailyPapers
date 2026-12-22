@@ -4,23 +4,26 @@ How papers reach the reading queue:
   * page ingestion only catalogs records; a NEW paper waits for screening (status `waiting_input`);
   * after collection, screening scores every candidate. `promote_screened_candidates` ranks each topic's pool of
     still-unpromoted candidates (candidate_ranking.py: every signal as its percentile within the pool, fused by the
-    configured fusion), stores each pair's fused score (`candidate_topic_scores.fused_score`, the score promotion
-    orders by) and the learned fusion's fits, chooses today's papers from those scores with diversity
-    (promotion_selection.py), and queues each reading as class 1 (inside its seven-day fresh window) or class 2,
-    ordered by that score (paperwatch.storage.dispatch_order). The promotion row keeps the fused score, the raw
-    score, the pool size, the fusion, and an explanation (signals, weights, rank, redundancy) that is enough to say
-    why the paper was chosen without recomputing. The rest become `screened_out`: they stay searchable in SQLite,
-    are rescored when the profile changes, and can be promoted on a later day;
+    configured fusion), stores each pair's fused score (`candidate_topic_scores.fused_score`) and the learned
+    fusion's fits, chooses today's papers from the model's ratings of their abstracts and those scores
+    (rated_promotion_selection.py), marks each topic's new short list of abstracts to rate (triage_promotion.py), and
+    queues each reading as class 1 (inside its seven-day fresh window) or class 2, ordered by the fused score
+    (paperwatch.storage.dispatch_order). The promotion row keeps the fused score, the raw score, the pool size, the
+    fusion, and an explanation (rating, signals, weights, rank, redundancy) that is enough to say why the paper was
+    chosen without recomputing. The rest become `screened_out`: they stay searchable in SQLite, are rescored when the
+    profile changes, and can be promoted on a later day;
   * an already promoted paper whose text changes (a new arXiv version, an abstract appearing, or full text
     extracted by the source-text stage) gets its new reading queued without spending another slot: it was already
     chosen once;
   * `collect` holds the readings it promotes until its source-text stage has run (paperwatch.storage.reading_queue), so the
     worker reads the full text instead of the abstract when the PDF is fetched in the same run.
-The daily limit counts promotions per UTC day (like the candidate budget), and the selection plus its queueing commit
-in one write transaction, so two collectors running at once cannot exceed it. The ranking itself is computed before
-that transaction (it only reads, and takes seconds on a large pool); inside it, the promoted papers are read again
-and the pools ranked again only if a concurrent run promoted one of their papers meanwhile. Active seeds and withdrawn works are
-never promoted. Source text is then acquired for the promoted papers by the same `collect` run.
+The daily limit counts promotions per day of the report timezone, like every daily limit paperwatch sets itself, so the
+papers announced overnight find the new day's slots. The selection plus its queueing commit in one write transaction,
+so two collectors running at once cannot exceed the limit. The ranking itself is computed before that transaction (it
+only reads, and takes seconds on a large pool), and so are the vectors of the papers already taken loaded, against
+which near-duplicates are recognized (near_duplicates.py). Inside it, the promoted papers are read again and the
+pools ranked again only if a concurrent run promoted one of their papers meanwhile. Active seeds and withdrawn works
+are never promoted. Source text is then acquired for the promoted papers by the same `collect` run.
 """
 
 from __future__ import annotations
@@ -30,11 +33,13 @@ import sqlite3
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import partial
+from zoneinfo import ZoneInfo
 
 import numpy as np
 
 from paperwatch.config import ScreeningSettings, TriageSettings
-from paperwatch.core.clock import format_utc_timestamp, utc_now
+from paperwatch.core.clock import day_start_timestamp_at, format_utc_timestamp, utc_now
 from paperwatch.core.plurals import choose_by_count, count_noun
 from paperwatch.core.publication_dates import ReleaseClass, classify_release
 from paperwatch.core.ranking_signals import RankingSignal
@@ -42,14 +47,13 @@ from paperwatch.core.text_normalization import build_screening_document_text
 from paperwatch.pipeline.admission_filter import ADMIT_EVERYTHING, AdmissionFilter
 from paperwatch.pipeline.screening.candidate_ranking import CandidateRanking, TopicRanking, rank_candidates
 from paperwatch.pipeline.screening.candidate_screening import CandidateScreeningOutcome
-from paperwatch.pipeline.screening.promotion_diversity import RedundancyTracker
+from paperwatch.pipeline.screening.near_duplicates import RedundancyTracker
 from paperwatch.pipeline.screening.promotion_selection import (
     PromotionCandidate,
     PromotionDecision,
     PromotionReason,
     SlotsAvailable,
     compute_slots_available,
-    select_papers_for_promotion,
 )
 from paperwatch.pipeline.screening.rated_promotion_selection import select_rated_papers_for_promotion
 from paperwatch.pipeline.screening.title_only_notes import (
@@ -60,7 +64,6 @@ from paperwatch.pipeline.screening.title_only_notes import (
 )
 from paperwatch.pipeline.screening.topic_screening_profiles import TopicScreeningProfile
 from paperwatch.pipeline.screening.triage_promotion import (
-    RatedChoice,
     TriageInputs,
     TriageRunSummary,
     choose_rated_promotions,
@@ -103,7 +106,8 @@ from paperwatch.storage.title_only_notes import (
     record_title_only_note,
 )
 
-SCREENING_PROMOTION_REASONS = tuple(reason.value for reason in PromotionReason)
+# "near_cutoff" stands only in rows of older versions: on the day of an upgrade they count against the daily limit too.
+SCREENING_PROMOTION_REASONS = (*(reason.value for reason in PromotionReason), "near_cutoff")
 
 
 @dataclass
@@ -115,7 +119,7 @@ class PromotionRunOutcome:
     below_unnormalized_floor: int = 0  # candidates whose raw score reaches screening.minimum_unnormalized_score nowhere
     title_only_below_unnormalized_floor: int = 0  # ... of them, candidates without an abstract
     kept_out_by_kind: dict[str, int] = field(default_factory=dict)  # candidates kept out of the pools, per rule
-    triage: TriageRunSummary | None = None  # abstract triage on: what this run marked and queued
+    triage: TriageRunSummary = field(default_factory=TriageRunSummary)  # the short lists this run marked and queued
     title_only_noted: int = 0  # candidates without an abstract or a text to read, noted instead of promoted
     title_only_skipped: int = 0  # ... reached with no note left today (they stay in the pool)
     awaiting_text: int = 0  # promoted papers without an abstract whose full text is expected (no reading queued yet)
@@ -129,9 +133,8 @@ class PromotionRunOutcome:
             f"Promotion: {count_noun(len(self.promoted), 'paper')} queued for review now "
             f"({reason_counts[PromotionReason.NEW_RELEASE]} as new releases, "
             f"{reason_counts[PromotionReason.TOPIC_SHARE]} by topic share, "
-            f"{reason_counts[PromotionReason.SPARE_SLOT]} by spare slot, "
-            f"{reason_counts[PromotionReason.NEAR_CUTOFF]} near the cutoff); {promoted_today} of "
-            f"{self.daily_promotion_limit} promoted today (UTC); {self.newly_screened_out} newly screened out"
+            f"{reason_counts[PromotionReason.SPARE_SLOT]} by spare slot); {promoted_today} of "
+            f"{self.daily_promotion_limit} promoted today; {self.newly_screened_out} newly screened out"
             + (
                 f"; {count_noun(self.below_unnormalized_floor, 'candidate')} below the raw-score floor"
                 + (
@@ -164,14 +167,11 @@ class PromotionRunOutcome:
         )
 
 
-def utc_day_start_timestamp(moment: datetime) -> str:
-    return format_utc_timestamp(moment.replace(hour=0, minute=0, second=0, microsecond=0))
-
-
-def count_screening_promotions_today(connection: sqlite3.Connection, moment: datetime) -> dict[str, int]:
-    """Today's (UTC) screening promotions as {"regular_count": ..., "near_cutoff_count": ...}."""
-    counts = count_promotions_since(connection, utc_day_start_timestamp(moment), SCREENING_PROMOTION_REASONS)
-    return {"regular_count": counts.regular_count, "near_cutoff_count": counts.near_cutoff_count}
+def count_screening_promotions_today(
+    connection: sqlite3.Connection, moment: datetime, report_timezone: ZoneInfo
+) -> int:
+    day_start = day_start_timestamp_at(moment, report_timezone)
+    return count_promotions_since(connection, day_start, SCREENING_PROMOTION_REASONS)
 
 
 def promote_screened_candidates(
@@ -183,28 +183,27 @@ def promote_screened_candidates(
     max_attempts_per_job: int,
     topic_profiles: tuple[TopicScreeningProfile, ...],
     embedder_identity: str,
+    report_timezone: ZoneInfo,
+    triage_settings: TriageSettings,
     topic_priorities: dict[str, float] | None = None,
     moment: datetime | None = None,
     hold_new_readings_until: datetime | None = None,
     active_seed_paper_ids: frozenset[str] = frozenset(),
     admission_filter: AdmissionFilter = ADMIT_EVERYTHING,
-    triage_settings: TriageSettings | None = None,
     readable_text_finder: ReadableTextFinder = find_papers_with_extracted_text,
     await_ratings: bool = False,
 ) -> PromotionRunOutcome:
     """Rank the pools, store the ranking, choose and queue today's papers: one write transaction (module docstring).
-    `embedder_identity` names the cached vectors diversity compares (nothing is embedded here). Papers that
-    storage/promotion_exclusions.py lists are kept out of the pools: possible copies of `active_seed_paper_ids`
-    or of a paper already read or queued, and works of a type or language `admission_filter` leaves out.
-    With `triage_settings` enabled, the model's abstract ratings decide (triage_promotion.py); otherwise, or with
-    triage disabled, promotion is by fused score alone and touches nothing of abstract triage. A candidate without
-    an abstract for which `readable_text_finder` finds no text to read is noted where the selection reaches it, not
-    promoted (title_only_notes.py); a noted paper stays out of the pools while it still has nothing to read.
-    `await_ratings` (abstract triage on, a follow-up pass will come): a topic whose new short list waits for ratings
-    keeps its slots open for that pass (triage_promotion.py)."""
+    `embedder_identity` names the cached vectors that near-duplicates are found with (nothing is embedded here). The
+    daily limits count from midnight in `report_timezone`. The model's ratings of the abstracts decide what is chosen
+    (triage_promotion.py). Papers that storage/promotion_exclusions.py lists are kept out of the pools: possible
+    copies of `active_seed_paper_ids` or of a paper already read or queued, and works of a type or language
+    `admission_filter` leaves out. A candidate without an abstract for which `readable_text_finder` finds no text to
+    read is noted where the selection reaches it, not promoted (title_only_notes.py); a noted paper stays out of the
+    pools while it still has nothing to read. `await_ratings` (a follow-up pass will come): a topic whose new short
+    list waits for ratings keeps its slots open for that pass (triage_promotion.py)."""
     moment = moment or utc_now()
-    active_triage = triage_settings if triage_settings is not None and triage_settings.enabled else None
-    triage_inputs: TriageInputs | None = None
+    day_start = day_start_timestamp_at(moment, report_timezone)
     outcome = PromotionRunOutcome(daily_promotion_limit=screening_settings.daily_promotion_limit)
 
     def rank_without(taken_paper_ids: frozenset[str], unpromotable: frozenset[str]) -> CandidateRanking:
@@ -217,7 +216,6 @@ def promote_screened_candidates(
             moment=moment,
             excluded_paper_ids=taken_paper_ids,
             unpromotable_paper_ids=unpromotable,
-            with_triage_labels=active_triage is not None,
         )
 
     def load_unpromotable() -> dict[str, Unpromotable]:
@@ -240,6 +238,10 @@ def promote_screened_candidates(
     taken_when_ranked = load_taken()
     unpromotable_when_ranked = frozenset(load_unpromotable())
     ranking = rank_without(taken_when_ranked, unpromotable_when_ranked)
+    skips_near_duplicates = screening_settings.duplicate_similarity < 1.0
+    taken_papers = TakenPaperVectors(connection, embedder_identity)
+    if skips_near_duplicates:
+        taken_papers.load(screening_outcome)
     with write_transaction(connection):
         # Re-check inside the transaction: a concurrent collector may have promoted some of these meanwhile (which
         # also makes their possible copies unpromotable). Only then is the ranking computed again, under the lock
@@ -272,87 +274,74 @@ def promote_screened_candidates(
             for paper_id, scores_by_topic in sorted(ranking.fused_scores_by_paper().items())
         ]
 
-        today_counts = count_screening_promotions_today(connection, moment)
-        outcome.promoted_today_before_this_run = today_counts["regular_count"] + today_counts["near_cutoff_count"]
-        topic_share_counts = count_topic_share_promotions_by_topic_since(connection, utc_day_start_timestamp(moment))
-        new_release_counts = count_new_release_promotions_by_topic_since(connection, utc_day_start_timestamp(moment))
+        outcome.promoted_today_before_this_run = count_screening_promotions_today(connection, moment, report_timezone)
+        topic_share_counts = count_topic_share_promotions_by_topic_since(connection, day_start)
+        new_release_counts = count_new_release_promotions_by_topic_since(connection, day_start)
         slots = compute_slots_available(
             active_topic_ids=active_topic_ids,
             daily_promotion_limit=screening_settings.daily_promotion_limit,
-            # With triage on there are no near-cutoff picks: the rated exploration sample shows what the cutoff misses.
-            near_cutoff_promotions=0 if active_triage is not None else screening_settings.near_cutoff_promotions,
-            regular_promotions_today=today_counts["regular_count"],
-            near_cutoff_promotions_today=today_counts["near_cutoff_count"],
+            promotions_today=outcome.promoted_today_before_this_run,
             topic_share_promotions_today_by_topic_id=topic_share_counts,
             topic_priorities=topic_priorities,
             new_release_share=screening_settings.new_release_share,
             new_release_promotions_today_by_topic_id=new_release_counts,
         )
-        redundancy_tracker = (
-            _build_redundancy_tracker(
-                connection, screening_outcome, promotion_candidates, embedder_identity, frozenset(unpromotable)
+        redundancy_tracker: RedundancyTracker | None = None
+        if skips_near_duplicates:
+            taken_papers.load(screening_outcome)  # again: only what a concurrent run promoted meanwhile is new
+            redundancy_tracker = RedundancyTracker(
+                partial(_cached_vector_of_candidate, connection, embedder_identity, screening_outcome),
+                {
+                    paper_id: vector
+                    for paper_id, vector in taken_papers.vector_by_paper_id.items()
+                    if paper_id not in unpromotable  # a possible copy is no paper to compare with
+                },
             )
-            if (screening_settings.diversity > 0 or screening_settings.duplicate_similarity < 1.0)
-            and promotion_candidates
-            else None
-        )
+
+        def is_near_duplicate(paper_id: str) -> bool:
+            return (
+                redundancy_tracker is not None
+                and redundancy_tracker.redundancy(paper_id) >= screening_settings.duplicate_similarity
+            )
+
         possible_match_partners = load_possible_match_partners(
             connection, [candidate.paper_id for candidate in promotion_candidates]
         )
         relevance_by_topic_id = {profile.topic_id: profile.relevance_sha256 for profile in topic_profiles}
         notebook = _build_title_only_notebook(
-            connection, ranking, promotion_candidates, screening_settings, readable_text_finder, moment
+            connection, ranking, promotion_candidates, screening_settings, readable_text_finder, day_start
         )
-        rated_choice: RatedChoice | None = None
-        if active_triage is not None:
-            triage_inputs = load_triage_inputs(connection, relevance_by_topic_id, active_triage, moment)
-            inputs = triage_inputs
+        triage_inputs = load_triage_inputs(connection, relevance_by_topic_id, triage_settings, moment, report_timezone)
 
-            def select_rated(selection_slots: SlotsAvailable) -> list[PromotionDecision]:
-                return select_rated_papers_for_promotion(
-                    promotion_candidates,
-                    selection_slots,
-                    screening_settings.minimum_screening_score,
-                    screening_settings.minimum_unnormalized_score,
-                    ratings=inputs.ratings,
-                    rules=inputs.rules,
-                    duplicate_similarity=screening_settings.duplicate_similarity,
-                    redundancy_tracker=redundancy_tracker,
-                    possible_match_partners=possible_match_partners,
-                    notebook=notebook,
-                )
-
-            rated_choice = choose_rated_promotions(
-                select_rated,
-                ranking=ranking,
-                # A candidate with nothing to read is noted when reached, never read: its rating changes nothing.
-                candidates=[
-                    candidate
-                    for candidate in promotion_candidates
-                    if not notebook.has_nothing_to_read(candidate.paper_id)
-                ],
-                slots=slots,
-                inputs=triage_inputs,
-                screening_settings=screening_settings,
-                triage_settings=active_triage,
-                moment=moment,
-                await_ratings=await_ratings,
-            )
-            decisions = rated_choice.decisions
-        else:
-            decisions = select_papers_for_promotion(
+        def select(selection_slots: SlotsAvailable) -> list[PromotionDecision]:
+            return select_rated_papers_for_promotion(
                 promotion_candidates,
-                slots,
+                selection_slots,
                 screening_settings.minimum_screening_score,
                 screening_settings.minimum_unnormalized_score,
-                diversity=screening_settings.diversity,
-                redundancy_tracker=redundancy_tracker,
-                new_release_minimum_score=screening_settings.new_release_minimum_score,
-                new_release_rank_window=screening_settings.new_release_rank_window or None,
+                ratings=triage_inputs.ratings,
+                rules=triage_inputs.rules,
                 duplicate_similarity=screening_settings.duplicate_similarity,
+                redundancy_tracker=redundancy_tracker,
                 possible_match_partners=possible_match_partners,
                 notebook=notebook,
             )
+
+        choice = choose_rated_promotions(
+            select,
+            ranking=ranking,
+            # A candidate with nothing to read is noted when reached, never read: its rating changes nothing.
+            candidates=[
+                candidate for candidate in promotion_candidates if not notebook.has_nothing_to_read(candidate.paper_id)
+            ],
+            slots=slots,
+            inputs=triage_inputs,
+            screening_settings=screening_settings,
+            triage_settings=triage_settings,
+            is_near_duplicate=is_near_duplicate,
+            await_ratings=await_ratings,
+        )
+        decisions = choice.decisions
         below_floor = [
             candidate.paper_id
             for candidate in promotion_candidates
@@ -387,11 +376,7 @@ def promote_screened_candidates(
                 fusion=selecting_topic_ranking.fusion.value,
                 explanation_json=json.dumps(
                     _promotion_explanation(decision, selecting_topic_ranking, screening_settings)
-                    | (
-                        _triage_explanation(connection, decision, triage_inputs.rules.fallback_topic_ids)
-                        if triage_inputs is not None
-                        else {}
-                    ),
+                    | _triage_explanation(connection, decision, triage_inputs.rules.fallback_topic_ids),
                     sort_keys=True,
                 ),
             )
@@ -412,25 +397,22 @@ def promote_screened_candidates(
         outcome.title_only_noted = len(notebook.notes)
         outcome.title_only_skipped = len(notebook.skipped_paper_ids)
         promoted_paper_ids = {decision.paper_id for decision in decisions}
-        if active_triage is not None and triage_inputs is not None:
-            outcome.triage = mark_shortlists_and_queue_triage(
-                connection,
-                ranking=ranking,
-                candidates=[
-                    candidate
-                    for candidate in promotion_candidates
-                    if candidate.paper_id not in notebook.noted_paper_ids
-                ],
-                decisions=decisions,
-                slots=slots,
-                inputs=triage_inputs,
-                relevance_by_topic_id=relevance_by_topic_id,
-                screening_settings=screening_settings,
-                triage_settings=active_triage,
-                max_attempts_per_job=max_attempts_per_job,
-                moment=moment,
-                awaiting=rated_choice,
-            )
+        outcome.triage = mark_shortlists_and_queue_triage(
+            connection,
+            ranking=ranking,
+            candidates=[
+                candidate for candidate in promotion_candidates if candidate.paper_id not in notebook.noted_paper_ids
+            ],
+            choice=choice,
+            slots=slots,
+            inputs=triage_inputs,
+            relevance_by_topic_id=relevance_by_topic_id,
+            screening_settings=screening_settings,
+            triage_settings=triage_settings,
+            is_near_duplicate=is_near_duplicate,
+            max_attempts_per_job=max_attempts_per_job,
+            moment=moment,
+        )
         outcome.newly_screened_out = mark_waiting_papers_screened_out(
             connection,
             [candidate.paper_id for candidate in promotion_candidates if candidate.paper_id not in promoted_paper_ids],
@@ -445,7 +427,7 @@ def _build_title_only_notebook(
     promotion_candidates: list[PromotionCandidate],
     screening_settings: ScreeningSettings,
     readable_text_finder: ReadableTextFinder,
-    moment: datetime,
+    day_start: str,
 ) -> TitleOnlyNotebook:
     """The candidates without an abstract that have no text to read, and the notes each topic may still make today."""
     candidate_ids = {candidate.paper_id for candidate in promotion_candidates}
@@ -456,7 +438,7 @@ def _build_title_only_notebook(
         notes_left_by_topic_id=notes_left_today(
             ranking.topics,
             screening_settings.title_only_notes_per_topic,
-            count_selection_notes_by_topic_since(connection, utc_day_start_timestamp(moment)),
+            count_selection_notes_by_topic_since(connection, day_start),
         ),
     )
 
@@ -465,14 +447,14 @@ def _record_selected_notes(
     connection: sqlite3.Connection,
     notebook: TitleOnlyNotebook,
     ranking: CandidateRanking,
-    triage_inputs: TriageInputs | None,
+    triage_inputs: TriageInputs,
     moment: datetime,
 ) -> None:
     """Store each note the selection made, with why the paper ranked (its topic's signals) and its abstract rating."""
     for note in notebook.notes:
         topic_ranking = ranking.topics[note.topic_id]
         explanation = topic_ranking.explain(note.paper_id)
-        rating = triage_inputs.ratings.get(note.paper_id, {}).get(note.topic_id) if triage_inputs is not None else None
+        rating = triage_inputs.ratings.get(note.paper_id, {}).get(note.topic_id)
         record_title_only_note(
             connection,
             NewTitleOnlyNote(
@@ -540,45 +522,53 @@ def _store_ranking(connection: sqlite3.Connection, ranking: CandidateRanking, mo
             )
 
 
-def _build_redundancy_tracker(
-    connection: sqlite3.Connection,
-    screening_outcome: CandidateScreeningOutcome,
-    promotion_candidates: list[PromotionCandidate],
-    embedder_identity: str,
-    unpromotable_paper_ids: frozenset[str] = frozenset(),
-) -> RedundancyTracker:
-    """Cached vectors of today's candidates and of every paper already taken: read, or promoted and not yet read.
-    An unpromotable paper (a possible copy) is never an anchor."""
-    candidate_texts = {
-        candidate.paper_id: screening_outcome.candidates[candidate.paper_id].document_text
-        for candidate in promotion_candidates
-        if candidate.paper_id in screening_outcome.candidates
-    }
-    taken_texts = {
-        paper_id: paper.document_text
-        for paper_id, paper in screening_outcome.reviewed_papers.items()
-        if paper_id not in unpromotable_paper_ids
-    }
-    unread_promoted_ids = [
-        paper_id
-        for paper_id in load_promoted_unread_paper_ids(connection)
-        if paper_id not in taken_texts and paper_id not in unpromotable_paper_ids
-    ]
-    for record in load_preferred_editions(connection, unread_promoted_ids):
-        taken_texts[record.paper_id] = build_screening_document_text(record.title, record.abstract)
-    hash_by_paper_id = {
-        paper_id: hash_model_input_text(text) for paper_id, text in (candidate_texts | taken_texts).items()
-    }
-    cached_vectors = load_cached_vectors(connection, embedder_identity, set(hash_by_paper_id.values()))
+class TakenPaperVectors:
+    """The cached vectors of every paper already taken: read, or promoted and not yet read."""
 
-    def vectors_of(paper_ids: list[str]) -> dict[str, np.ndarray]:
-        return {
-            paper_id: cached_vectors[hash_by_paper_id[paper_id]]
-            for paper_id in paper_ids
-            if hash_by_paper_id[paper_id] in cached_vectors
+    def __init__(self, connection: sqlite3.Connection, embedder_identity: str) -> None:
+        self._connection = connection
+        self._embedder_identity = embedder_identity
+        self._looked_up: set[str] = set()
+        self.vector_by_paper_id: dict[str, np.ndarray] = {}
+
+    def load(self, screening_outcome: CandidateScreeningOutcome) -> None:
+        """Load what is not loaded yet, so a second call reads only the papers promoted since the first."""
+        text_by_paper_id = {
+            paper_id: paper.document_text
+            for paper_id, paper in screening_outcome.reviewed_papers.items()
+            if paper_id not in self._looked_up
         }
+        self._looked_up |= text_by_paper_id.keys()
+        promoted_paper_ids = set(load_promoted_unread_paper_ids(self._connection)) - self._looked_up
+        self._looked_up |= promoted_paper_ids
+        for record in load_preferred_editions(self._connection, promoted_paper_ids):
+            text_by_paper_id[record.paper_id] = build_screening_document_text(record.title, record.abstract)
+        self.vector_by_paper_id |= _cached_vectors_of_texts(self._connection, self._embedder_identity, text_by_paper_id)
 
-    return RedundancyTracker(vectors_of(sorted(candidate_texts)), vectors_of(sorted(taken_texts)))
+
+def _cached_vectors_of_texts(
+    connection: sqlite3.Connection, embedder_identity: str, text_by_paper_id: dict[str, str]
+) -> dict[str, np.ndarray]:
+    """{paper id: the cached vector of its text}; a paper whose text has none is left out."""
+    hash_by_paper_id = {paper_id: hash_model_input_text(text) for paper_id, text in text_by_paper_id.items()}
+    cached_vectors = load_cached_vectors(connection, embedder_identity, set(hash_by_paper_id.values()))
+    return {
+        paper_id: cached_vectors[text_hash]
+        for paper_id, text_hash in hash_by_paper_id.items()
+        if text_hash in cached_vectors
+    }
+
+
+def _cached_vector_of_candidate(
+    connection: sqlite3.Connection,
+    embedder_identity: str,
+    screening_outcome: CandidateScreeningOutcome,
+    paper_id: str,
+) -> np.ndarray | None:
+    candidate = screening_outcome.candidates.get(paper_id)
+    if candidate is None:
+        return None
+    return _cached_vectors_of_texts(connection, embedder_identity, {paper_id: candidate.document_text}).get(paper_id)
 
 
 def _triage_explanation(
@@ -598,16 +588,14 @@ def _triage_explanation(
 def _promotion_explanation(
     decision: PromotionDecision, topic_ranking: TopicRanking, screening_settings: ScreeningSettings
 ) -> dict[str, object]:
-    """Why this paper: the selecting topic's signals, weights, fusion and rank, and the diversity step."""
+    """Why this paper: the selecting topic's signals, weights, fusion and rank, and the closest paper already taken."""
     explanation = topic_ranking.explain(decision.paper_id)
     explanation.update(
         {
             "promotion_reason": decision.promotion_reason.value,
-            "diversity": screening_settings.diversity,
             "duplicate_similarity": screening_settings.duplicate_similarity,
             "redundancy": decision.redundancy,
             "most_similar_taken_paper_id": decision.most_similar_taken_paper_id,
-            "selection_value": decision.selection_value,
             "minimum_screening_score": screening_settings.minimum_screening_score,
             "minimum_unnormalized_score": screening_settings.minimum_unnormalized_score,
             "signal_order": [signal.value for signal in RankingSignal],

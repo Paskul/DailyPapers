@@ -204,19 +204,16 @@ def evaluate_operator_grades(
     screening_settings: ScreeningSettings,
     label_sheet: LabelSheet,
     options: RankingEvaluationOptions = RankingEvaluationOptions(),
-    *,
-    with_triage_labels: bool = False,
 ) -> tuple[OperatorGrades, BenchmarkResult | None]:
     """What the sheet's grades are, and every configuration measured against them (None when no topic has both a yes
-    and a no). `connection` is only read. `with_triage_labels`: abstract triage is on, so its ratings are labels of the
-    learned fusion here as in promotion; the grades never are."""
+    and a no). `connection` is only read. The abstract ratings are labels of the learned fusion here as in promotion;
+    the grades never are."""
     configurations = build_ranking_configurations(screening_settings, options.fusion_modes)
     grades, case_set = build_operator_grade_cases(
         connection,
         load_active_topics(connection),
         screening_settings,
         label_sheet,
-        with_triage_labels=with_triage_labels,
     )
     if not case_set.cases:
         return grades, None

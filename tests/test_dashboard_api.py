@@ -268,7 +268,7 @@ def test_the_overview_reports_the_funnel_queue_models_and_spend(day_server):
     server, _app = day_server
     _, overview = get_json(server, "overview")
     assert overview["funnel"]["found"] >= 1 and overview["funnel"]["read"] == 1
-    assert overview["funnel"]["triaged"] is None
+    assert overview["funnel"]["triaged"] == 0  # the day's paper was promoted without a rating
     assert overview["models"][0]["name"] == "default" and overview["models"][0]["state"] == "available"
     assert {"today_usd", "may_still_arrive_usd", "daily_limit_usd"} <= set(overview["spend"])
     assert "parked_jobs" in overview["batch_work"]

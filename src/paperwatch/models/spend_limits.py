@@ -29,11 +29,11 @@ import sqlite3
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import date, datetime, time, timedelta
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from paperwatch.config import BACKEND_ANTHROPIC, ModelSettings, SpendSettings
-from paperwatch.core.clock import format_utc_timestamp
+from paperwatch.core.clock import format_utc_timestamp, start_of_day
 from paperwatch.core.errors import SpendLimitReached
 from paperwatch.models.anthropic_models import refusal_fallback_price_bound
 from paperwatch.models.types import ModelPrice
@@ -79,15 +79,11 @@ def spend_periods_at(moment: datetime, report_timezone: ZoneInfo) -> SpendPeriod
     local_date = moment.astimezone(report_timezone).date()
     first_of_month = local_date.replace(day=1)
     first_of_next_month = (first_of_month + timedelta(days=32)).replace(day=1)
-
-    def local_midnight(day: date) -> datetime:
-        return datetime.combine(day, time(0, 0), tzinfo=report_timezone)
-
     return SpendPeriods(
-        day_start=local_midnight(local_date),
-        next_day_start=local_midnight(local_date + timedelta(days=1)),
-        month_start=local_midnight(first_of_month),
-        next_month_start=local_midnight(first_of_next_month),
+        day_start=start_of_day(local_date, report_timezone),
+        next_day_start=start_of_day(local_date + timedelta(days=1), report_timezone),
+        month_start=start_of_day(first_of_month, report_timezone),
+        next_month_start=start_of_day(first_of_next_month, report_timezone),
     )
 
 

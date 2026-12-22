@@ -589,6 +589,7 @@ def status_output(app, capsys) -> str:
     return capsys.readouterr().out
 
 
+@pytest.mark.usefixtures("every_topic_in_fallback")
 def test_coverage_reports_each_route_per_topic_with_new_records_plan_progress_and_idle_reasons(
     tmp_path, providers, capsys
 ):
@@ -618,7 +619,7 @@ def test_coverage_reports_each_route_per_topic_with_new_records_plan_progress_an
         assert "  team-safety:" in output and "  proof-tools:" in output
         assert "citing works: ran" in output and f'semantic search "{PHRASE}": ran' in output
         assert "plan " in output and ("candidate," in output or "candidates," in output)
-        proof_lines = output.split("  proof-tools:")[1]
+        proof_lines = output.split("Discovery coverage (")[1].split("  proof-tools:")[1]
         assert "citing works: idle" in proof_lines
         assert "set collector.allow_lookup_by_seed_identifier = true to use them" in proof_lines
         assert PRIVATE_QUESTION not in output

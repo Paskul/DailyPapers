@@ -6,11 +6,12 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
-from conftest import open_test_database
+from conftest import open_test_database, promotion_without_ratings
 
 from paperwatch.app.corpus_loading import load_corpus_into_database
-from paperwatch.config import ScreeningSettings
+from paperwatch.config import ScreeningSettings, TriageSettings
 from paperwatch.core.graded_corpus import load_graded_corpus
 from paperwatch.models.text_embedders import HashingTestEmbedder
 from paperwatch.pipeline.admission_filter import ADMIT_EVERYTHING, AdmissionFilter
@@ -27,7 +28,6 @@ SETTINGS = replace(
     ScreeningSettings(),
     embedding_backend="hashing",
     daily_promotion_limit=18,
-    near_cutoff_promotions=0,
     minimum_unnormalized_score=0.0,
 )
 TITLE_ONLY_WORK_TYPE = "title-only-stand-in"  # marks the same papers in the baseline, where they are kept out
@@ -58,19 +58,23 @@ def corpus_home(tmp_path: Path, name: str):
     return connection, title_only_ids, relevant_title_only_ids
 
 
-def promote(connection, admission_filter: AdmissionFilter | None = None):
+def promote(connection, admission_filter: AdmissionFilter | None = None, moment: datetime = MOMENT):
+    """One screening that promotes by the ranking alone: no model has rated these papers."""
     topics = load_active_topics(connection)
-    result = run_screening_and_promotion(
-        connection,
-        topics,
-        SETTINGS,
-        embedding_model_dir=Path("/nonexistent-model-dir"),
-        max_attempts_per_job=3,
-        active_seed_paper_ids=load_active_seed_library_paper_ids(connection, topics),
-        moment=MOMENT,
-        build_embedder=HashingTestEmbedder,
-        admission_filter=admission_filter or ADMIT_EVERYTHING,
-    )
+    with promotion_without_ratings():
+        result = run_screening_and_promotion(
+            connection,
+            topics,
+            SETTINGS,
+            embedding_model_dir=Path("/nonexistent-model-dir"),
+            max_attempts_per_job=3,
+            active_seed_paper_ids=load_active_seed_library_paper_ids(connection, topics),
+            report_timezone=ZoneInfo("UTC"),
+            triage_settings=TriageSettings(),
+            moment=moment,
+            build_embedder=HashingTestEmbedder,
+            admission_filter=admission_filter or ADMIT_EVERYTHING,
+        )
     promoted = {row[0] for row in connection.execute("SELECT paper_id FROM paper_promotions")}
     noted = {row[0] for row in connection.execute("SELECT paper_id FROM title_only_notes")}
     return result, promoted, noted
@@ -119,17 +123,7 @@ def test_relevant_papers_without_an_abstract_surface_as_notes_and_displace_no_re
 def test_the_notes_of_a_day_stay_out_of_the_next_days_pool(tmp_path):
     connection, _title_only_ids, _relevant = corpus_home(tmp_path, "two-days")
     _result, _promoted, noted = promote(connection)
-    topics = load_active_topics(connection)
-    run_screening_and_promotion(
-        connection,
-        topics,
-        SETTINGS,
-        embedding_model_dir=Path("/nonexistent-model-dir"),
-        max_attempts_per_job=3,
-        active_seed_paper_ids=load_active_seed_library_paper_ids(connection, topics),
-        moment=MOMENT + timedelta(days=1),
-        build_embedder=HashingTestEmbedder,
-    )
+    promote(connection, moment=MOMENT + timedelta(days=1))
     second_day = connection.execute("SELECT COUNT(*) FROM title_only_notes WHERE noted_at >= '2026-12-11'").fetchone()[
         0
     ]
@@ -138,5 +132,5 @@ def test_the_notes_of_a_day_stay_out_of_the_next_days_pool(tmp_path):
         tuple(noted),
     ).fetchone()[0]
     assert first_day_ids_noted_again == 0  # a note is written once; it would move to the second day otherwise
-    assert second_day <= 5 * len(topics)
+    assert second_day <= 5 * len(load_active_topics(connection))
     connection.close()

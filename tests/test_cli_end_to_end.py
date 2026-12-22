@@ -22,7 +22,8 @@ def test_recorded_paper_flows_through_cli_with_fake_model(initialized_home: Pape
 
     collect_result = initialized_home.run_cli("collect", "--fixture", str(RECORDED_PAPER_FIXTURE))
     assert collect_result.exit_code == 0, collect_result.stderr
-    assert "1 new" in collect_result.stdout and "Promotion: 1 paper queued for review now" in collect_result.stdout
+    assert "1 new" in collect_result.stdout and "Promotion: 0 papers queued for review now" in collect_result.stdout
+    assert "Promotion: 1 paper queued for review now" in initialized_home.rate_and_promote().stdout
 
     work_result = initialized_home.run_cli("work", "--once")
     assert work_result.exit_code == 0, work_result.stderr
@@ -52,7 +53,7 @@ def test_recorded_paper_flows_through_cli_with_fake_model(initialized_home: Pape
     recollect_result = initialized_home.run_cli("collect", "--fixture", str(RECORDED_PAPER_FIXTURE))
     assert "0 new, 1 already known, 0 new readings of promoted papers queued" in recollect_result.stdout
     assert "Promotion: 0 papers queued for review now" in recollect_result.stdout
-    assert len(initialized_home.query("SELECT * FROM jobs")) == 1
+    assert len(initialized_home.query("SELECT * FROM jobs WHERE kind = 'review_paper'")) == 1
 
     # Re-running the report for the same date changes nothing.
     report_bytes_before = report_path.read_bytes()
@@ -65,15 +66,17 @@ def test_recorded_paper_flows_through_cli_with_fake_model(initialized_home: Pape
 
 
 def test_unavailable_model_endpoint_names_component_and_preserves_input(initialized_home: PaperwatchHome) -> None:
-    initialized_home.use_unreachable_model_endpoint()
-    initialized_home.use_hashing_test_embedder()
+    initialized_home.use_fake_model()
     initialized_home.add_example_topic()
+    assert initialized_home.run_cli("collect", "--fixture", str(RECORDED_PAPER_FIXTURE)).exit_code == 0
+    assert initialized_home.rate_and_promote().exit_code == 0
 
+    # The model goes away while a paper waits for its reading.
+    initialized_home.replace_in_config('backend = "fake"', 'backend = "llama_cpp"')
+    initialized_home.use_unreachable_model_endpoint()
     doctor_result = initialized_home.run_cli("doctor")
     assert doctor_result.exit_code == 3
     assert "FAIL  model:default  health" in doctor_result.stdout
-
-    assert initialized_home.run_cli("collect", "--fixture", str(RECORDED_PAPER_FIXTURE)).exit_code == 0
 
     work_result = initialized_home.run_cli("work", "--once")
     assert work_result.exit_code == 3
@@ -82,7 +85,9 @@ def test_unavailable_model_endpoint_names_component_and_preserves_input(initiali
     assert "is preserved" in work_result.stderr
 
     [paper_row] = initialized_home.query("SELECT status, title, abstract FROM papers")
-    [job_row] = initialized_home.query("SELECT status, attempts, last_error_component FROM jobs")
+    [job_row] = initialized_home.query(
+        "SELECT status, attempts, last_error_component FROM jobs WHERE kind = 'review_paper'"
+    )
     assert paper_row["status"] == "queued" and paper_row["abstract"]
     assert (job_row["status"], job_row["attempts"], job_row["last_error_component"]) == ("queued", 0, "model")
     assert initialized_home.query("SELECT COUNT(*) FROM reviews")[0][0] == 0

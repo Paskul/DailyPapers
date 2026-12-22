@@ -5,7 +5,7 @@ schedule   every collect / report moment: those of the installed timers, or the 
            report moment whose date's report is already published is left out;
 queue      the jobs in the order the worker will claim them (the same ORDER BY as jobs.claim_next_due_job);
 estimate   how many of them fit before the next report, from the model minutes measured per completed reading;
-budgets    today's (UTC) counters against their daily limits.
+budgets    today's counters against their daily limits (the paper providers' requests: per UTC day).
 """
 
 from __future__ import annotations
@@ -18,14 +18,14 @@ from typing import Any
 
 from paperwatch.app.scheduler.schedule_keeper import ScheduleKeeper, load_schedule_keeping
 from paperwatch.config import AppConfig
-from paperwatch.core.clock import format_utc_timestamp, parse_utc_timestamp
+from paperwatch.core.clock import day_start_timestamp_at, format_utc_timestamp, parse_utc_timestamp
 from paperwatch.interfaces.dashboard.current_activity import JOB_KIND_LABELS, priority_class_label
 from paperwatch.interfaces.dashboard.schedule_state import ScheduleState
 from paperwatch.pipeline.candidate_budget import CandidateAdmissionBudget
 from paperwatch.pipeline.comparisons.comparison_queue import count_comparison_jobs_created_today
 from paperwatch.pipeline.discovery.reference_selection import count_reference_admissions_today
 from paperwatch.pipeline.reporting.report_schedule import parse_clock_time, scheduled_cutoff_for_report_date
-from paperwatch.pipeline.screening.review_promotion import count_screening_promotions_today, utc_day_start_timestamp
+from paperwatch.pipeline.screening.review_promotion import count_screening_promotions_today
 from paperwatch.providers.provider_rules import load_provider_access_rules
 from paperwatch.storage.dashboard_lookups import load_paper_titles
 from paperwatch.storage.dashboard_plan_queries import (
@@ -224,8 +224,10 @@ def estimate_until_cutoff(
 def describe_daily_budgets(
     connection: sqlite3.Connection, app_config: AppConfig, *, now: datetime
 ) -> list[dict[str, Any]]:
-    """Today's counters (UTC day, like the limits themselves). A counter that cannot be read is left out."""
+    """Today's counters, each over the day its limit counts: the report timezone's day for paperwatch's own limits,
+    the UTC day for the providers' request budgets. A counter that cannot be read is left out."""
     budgets: list[dict[str, Any]] = []
+    report_timezone = app_config.report_timezone
 
     def add(label: str, compute_used: Callable[[], Any], limit: int | None, note: str | None = None) -> None:
         try:
@@ -235,7 +237,9 @@ def describe_daily_budgets(
 
     candidate_budget = None
     try:
-        candidate_budget = CandidateAdmissionBudget.load_for_day(connection, app_config.collection, now)
+        candidate_budget = CandidateAdmissionBudget.load_for_day(
+            connection, app_config.collection, now, report_timezone
+        )
     except sqlite3.Error:
         pass
     if candidate_budget is not None:
@@ -250,24 +254,24 @@ def describe_daily_budgets(
             }
         )
 
-    def promotions_today() -> int:
-        counts = count_screening_promotions_today(connection, now)
-        return int(counts["regular_count"]) + int(counts["near_cutoff_count"])
-
-    add("Readings promoted", promotions_today, app_config.screening.daily_promotion_limit)
+    add(
+        "Readings promoted",
+        lambda: count_screening_promotions_today(connection, now, report_timezone),
+        app_config.screening.daily_promotion_limit,
+    )
     add(
         "Full-text downloads",
-        lambda: count_source_text_downloads_since(connection, utc_day_start_timestamp(now)),
+        lambda: count_source_text_downloads_since(connection, day_start_timestamp_at(now, report_timezone)),
         app_config.collection.daily_source_text_budget,
     )
     add(
         "Reference readings",
-        lambda: count_reference_admissions_today(connection, now),
+        lambda: count_reference_admissions_today(connection, now, report_timezone),
         app_config.references.daily_reference_readings,
     )
     add(
         "Comparisons queued",
-        lambda: count_comparison_jobs_created_today(connection, now),
+        lambda: count_comparison_jobs_created_today(connection, now, report_timezone),
         app_config.comparisons.daily_comparison_jobs,
     )
     try:
@@ -280,9 +284,12 @@ def describe_daily_budgets(
                     "label": f"{budget_use.provider_name} requests",
                     "used": budget_use.requests_reserved,
                     "limit": rule.daily_request_budget,
-                    "note": None
-                    if rule.daily_request_budget_without_credential is None
-                    else f"{rule.daily_request_budget_without_credential} without an API key",
+                    "note": "per UTC day"
+                    + (
+                        ""
+                        if rule.daily_request_budget_without_credential is None
+                        else f"; {rule.daily_request_budget_without_credential} without an API key"
+                    ),
                 }
             )
     except (sqlite3.Error, KeyError, ValueError):

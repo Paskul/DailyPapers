@@ -315,6 +315,7 @@ def test_operator_reread_gets_its_own_generation_and_review(initialized_home):
     from conftest import RECORDED_PAPER_FIXTURE
 
     initialized_home.run_cli("collect", "--fixture", str(RECORDED_PAPER_FIXTURE))
+    assert initialized_home.rate_and_promote().exit_code == 0
     assert initialized_home.run_cli("work", "--once").exit_code == 0
     [paper_row] = initialized_home.query("SELECT paper_id FROM papers")
 

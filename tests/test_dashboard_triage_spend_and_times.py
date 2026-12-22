@@ -15,7 +15,7 @@ from test_ranking_signals_and_fusion import catalogue_candidates
 from paperwatch.core.abstract_triage import ShortlistInclusion
 from paperwatch.core.clock import format_utc_timestamp, utc_now
 from paperwatch.interfaces.dashboard.api_topics import describe_where_text_goes
-from paperwatch.interfaces.dashboard.api_triage import current_relevance_json
+from paperwatch.interfaces.dashboard.api_triage import current_relevance_json, describe_triage_overview
 from paperwatch.storage.abstract_triage_store import (
     ShortlistEntry,
     TopicTriageRun,
@@ -104,6 +104,10 @@ def test_the_session_tells_the_page_the_report_time_zone(triage_server):
     _, session = get_json(server, "session")
     assert session["timezone"] == app.config.report.timezone
     assert session["viewer"] == "viewer"
+
+
+def test_before_the_first_collect_there_are_no_triage_numbers():
+    assert describe_triage_overview({}) is None
 
 
 def test_the_overview_counts_the_short_lists_todays_ratings_empty_slots_and_notes(triage_server):

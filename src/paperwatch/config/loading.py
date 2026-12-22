@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from paperwatch.config.problems import SettingsProblems, suggestion_text
-from paperwatch.config.removed_settings import REMOVED_SETTINGS
+from paperwatch.config.removed_settings import REMOVED_SETTINGS, RETIRED_SETTINGS, refusal_of_retired_setting
 from paperwatch.core.errors import ConfigurationError
 
 if TYPE_CHECKING:
@@ -52,7 +52,8 @@ def read_toml_file(file_path: Path, *, missing_file_hint: str | None = None) -> 
 def build_settings_section[SettingsT: DataclassInstance](
     settings_class: type[SettingsT], raw_section: Any, section_label: str
 ) -> SettingsT:
-    """Build a frozen settings dataclass from a TOML table, rejecting unknown keys and wrong value types.
+    """Build a frozen settings dataclass from a TOML table, rejecting unknown keys and wrong value types. A retired key
+    (removed_settings.py) is passed over.
 
     Every unknown key and every wrong value of the table is reported at once, not only the first."""
     if not isinstance(raw_section, dict):
@@ -62,6 +63,11 @@ def build_settings_section[SettingsT: DataclassInstance](
     problems = SettingsProblems()
     coerced_values: dict[str, Any] = {}
     for key, value in raw_section.items():
+        if f"{section_label}.{key}" in RETIRED_SETTINGS:
+            refusal = refusal_of_retired_setting(f"{section_label}.{key}", value)
+            if refusal is not None:
+                problems.add(refusal)
+            continue
         if key not in known_field_names:
             problems.add(describe_unknown_key(section_label, key, known_field_names))
             continue

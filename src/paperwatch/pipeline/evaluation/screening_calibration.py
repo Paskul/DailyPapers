@@ -11,9 +11,8 @@ lowest raw score among papers that reached the report, given at least MINIMUM_RE
 MINIMUM_REPORTED_PAPERS that reached the report for that topic. Example: with 119 reviewed papers on one
 topic, a floor of 0.55 would have avoided 19 reviews, 15 of them rated below 40, and lost none of the 33 that reached 65.
 
-The floor depends on the embedding model and on how each topic is worded: recalibrate after changing either. Near-
-cutoff promotions (screening.near_cutoff_promotions) keep reading a few papers below the floor, so this table can be
-redone with fresh evidence.
+The floor depends on the embedding model and on how each topic is worded: recalibrate after changing either. No paper
+below the floor is read, so set it to 0 for some weeks first: only then does the table see such papers.
 """
 
 from __future__ import annotations

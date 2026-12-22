@@ -12,7 +12,7 @@ For a review R (the newest review of its paper):
 A review that already takes part in any comparison job (queued by itself or by a later neighbour) gets no further
 one, even when a closer neighbour is reviewed later; that neighbour's own commit may still pair with it.
 The job key is the comparison key (topic, question hash, sorted pair of review ids), so the same pair is compared
-once whichever review found it first. At most comparisons.daily_comparison_jobs jobs are created per UTC day, counted
+once whichever review found it first. At most comparisons.daily_comparison_jobs jobs are created per day, counted
 from the jobs table (so the cap holds across restarts). The worker queues for each new review in the review's own
 commit; `collect` sweeps recent reviews the cap held back.
 Only a review that a report will show is given a comparison: its best topic score (the newest assessments of the
@@ -30,9 +30,10 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from paperwatch.config import ComparisonSettings
-from paperwatch.core.clock import format_utc_timestamp
+from paperwatch.core.clock import day_start_timestamp_at, format_utc_timestamp
 from paperwatch.core.topic_records import ActiveTopic
 from paperwatch.pipeline.comparisons.evidence_dimensions import shared_evidence_dimensions
 from paperwatch.pipeline.reading.comparison_anchors import CachedVectorLookup, rank_comparable_reviews
@@ -95,19 +96,28 @@ class ComparisonJobInput:
 class ComparisonQueueSettings:
     """What queueing a comparison needs: the comparisons section (daily limit, sweep window, shared evidence), the
     topics whose questions comparisons answer, the identity of the screening embedder whose cached vectors rank the
-    comparable reviews, the attempt limit of the queued jobs, and report.minimum_reading_priority, the best topic
-    score a review needs to be given a comparison."""
+    comparable reviews, the attempt limit of the queued jobs, report.minimum_reading_priority, the best topic score a
+    review needs to be given a comparison, and the report timezone, which decides when the limit's day began."""
 
     comparisons: ComparisonSettings
     topics: tuple[ActiveTopic, ...]
     embedder_identity: str
     max_attempts_per_job: int
     minimum_reading_priority: int
+    report_timezone: ZoneInfo
 
 
-def count_comparison_jobs_created_today(connection: sqlite3.Connection, moment: datetime) -> int:
-    day_start = format_utc_timestamp(moment.replace(hour=0, minute=0, second=0, microsecond=0))
-    return count_comparison_jobs_created_since(connection, day_start)
+def count_comparison_jobs_created_today(
+    connection: sqlite3.Connection, moment: datetime, report_timezone: ZoneInfo
+) -> int:
+    return count_comparison_jobs_created_since(connection, day_start_timestamp_at(moment, report_timezone))
+
+
+def _daily_limit_is_reached(
+    connection: sqlite3.Connection, queue_settings: ComparisonQueueSettings, moment: datetime
+) -> bool:
+    created_today = count_comparison_jobs_created_today(connection, moment, queue_settings.report_timezone)
+    return created_today >= queue_settings.comparisons.daily_comparison_jobs
 
 
 def best_reportable_score(
@@ -137,7 +147,7 @@ def queue_comparison_for_review(
     """Queue the review's comparison with its closest comparable neighbour, if the daily limit allows and the review's
     best topic score reaches the report's threshold. Call inside a write transaction. Returns the new job's
     comparison key, or None if nothing was queued."""
-    if count_comparison_jobs_created_today(connection, moment) >= queue_settings.comparisons.daily_comparison_jobs:
+    if _daily_limit_is_reached(connection, queue_settings, moment):
         return None
     if review_has_comparison_job(connection, review_id):
         return None
@@ -217,7 +227,7 @@ def queue_comparisons_for_recent_reviews(
     )
     queued_count = 0
     for review_id in review_ids:
-        if count_comparison_jobs_created_today(connection, moment) >= queue_settings.comparisons.daily_comparison_jobs:
+        if _daily_limit_is_reached(connection, queue_settings, moment):
             break
         queued_count += queue_comparison_for_review(connection, queue_settings, review_id, moment) is not None
     return queued_count

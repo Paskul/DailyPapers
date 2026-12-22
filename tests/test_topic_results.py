@@ -3,6 +3,7 @@ per-phrase historical plans, and priority shares."""
 
 from __future__ import annotations
 
+import pytest
 from conftest import (
     ARXIV_ROUTE_FIXTURE,
     EXAMPLE_TOPIC_TOML,
@@ -14,6 +15,8 @@ from conftest import (
 
 from paperwatch.app.collect_run import run_collection
 from paperwatch.app.worker.work_cycle import WorkCycleOutcome, run_single_work_cycle
+
+pytestmark = pytest.mark.usefixtures("every_topic_in_fallback")  # one collect promotes at once
 
 SECOND_TOPIC_TOML = """
 [[topics]]
@@ -204,10 +207,8 @@ def test_reading_slots_are_shared_in_proportion_to_topic_priority():
     assert split_by_priority(10, ("a", "b", "c"), {}) == {"a": 3, "b": 3, "c": 3}  # no priorities: even
     slots = compute_slots_available(
         active_topic_ids=("a", "b"),
-        daily_promotion_limit=10,
-        near_cutoff_promotions=1,
-        regular_promotions_today=0,
-        near_cutoff_promotions_today=0,
+        daily_promotion_limit=9,
+        promotions_today=1,
         topic_share_promotions_today_by_topic_id={"a": 1},
         topic_priorities={"a": 2.0, "b": 1.0},
     )

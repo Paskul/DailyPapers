@@ -86,15 +86,23 @@ An installation made from an earlier development version needs the steps in
   evidence, a citation prior), three fusions (`weighted`, `rrf`, `learned`) and standard-score normalization by
   default. `paperwatch feedback` and `paperwatch explain`.
 - Abstract triage: the model rates each topic's short list 0 to 4 before anything is read; only papers rated 2 or
-  higher are promoted, the best ratings first.
+  higher are promoted, the best ratings first. A paper rated lower leaves the list and the next one takes its place, so
+  older papers are reached after the first days too. A topic sends the model at most two short lists a day, plus its
+  new releases.
+- The daily limits start over at midnight in the report's time zone, no longer at midnight UTC.
+- Choosing papers holds the database lock for seconds on a large database, no longer for up to a minute.
 - The collect that searches keeps reading slots open for the ratings it asks for (`collect --await-ratings`): a topic
   whose newly found papers wait for a rating spends none of its share yet, and the follow-up `collect
   --skip-searches` fills the slots from all ratings, best first. The follow-up pass is guaranteed in `run` and
   `run --once`: it runs as soon as the ratings arrive, at the latest 60 minutes after the collect started.
 - Comparisons are queued only for reviews whose best topic score reaches `[report] minimum_reading_priority`, so the
   daily limit goes to papers the report shows.
-- Promotion takes the best-ranked papers and skips only near-duplicates; diversity is off by default. Possible copies
-  of a paper are kept out of the ranking, and a paper with a confirmed identifier wins such a pair.
+- Promotion takes the best-ranked papers and skips only near-duplicates. Possible copies of a paper are kept out of the
+  ranking, and a paper with a confirmed identifier wins such a pair.
+- Choosing papers without the model's ratings is gone, because it chose worse ones, and with it `[screening.triage]
+  enabled`, `near_cutoff_promotions`, `diversity`, `new_release_minimum_score`, `new_release_rank_window` and the
+  `+diversity` rows of `evaluate ranking`. A settings file with these lines still loads; only `enabled = false` is
+  refused. While no model answers, papers are still chosen by the ranking alone.
 - Candidates without an abstract are ranked against each other and, when no text can be read, listed in the report
   by title instead of being read from the title.
 - `paperwatch evaluate ranking` measures the production ranking path on a graded corpus, held-out seeds or the

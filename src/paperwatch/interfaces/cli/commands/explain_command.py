@@ -1,8 +1,9 @@
 """`paperwatch explain PAPER [--topic KEY]`: why a paper ranks where it does, and why it was promoted.
 
 Prints only what is stored, never recomputing: each topic's signals, fused score and fusion
-(`candidate_topic_scores`), the promotion's reason with the selecting topic's signals, weights, rank, and the
-diversity step (`paper_promotions.explanation_json`), each topic's learned-fusion decision, how many of the topic's
+(`candidate_topic_scores`), the promotion's reason with the selecting topic's signals, weights and rank
+(`paper_promotions.explanation_json`; older versions also had a diversity step, which is still shown for the papers
+they promoted), each topic's learned-fusion decision, how many of the topic's
 best-ranked candidates cite the paper (`core_reference_parents` and their stored reference lists), whether the paper was
 scored on its title only and noted instead of read (`title_only_notes`). Runs under the
 no-network egress policy. Titles are untrusted text; control characters are removed before printing.

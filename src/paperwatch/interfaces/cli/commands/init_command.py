@@ -16,6 +16,7 @@ from pathlib import Path
 
 from paperwatch.config import CONFIG_FILE_NAME, TOPICS_FILE_NAME, AppConfig, load_app_config
 from paperwatch.config.machine_timezone import detect_machine_timezone_name
+from paperwatch.config.removed_settings import describe_retired_settings
 from paperwatch.core.errors import ConfigurationError, DatabaseError
 from paperwatch.core.plurals import count_noun
 from paperwatch.core.private_file_creation import (
@@ -54,6 +55,8 @@ def run_init_command(home_dir: Path, arguments: argparse.Namespace | None = None
         print(f"created  {destination_path}")
 
     app_config = load_app_config(home_dir)  # validates what is on disk, including user edits
+    if app_config.retired_settings:
+        print(f"settings {describe_retired_settings(app_config.retired_settings)}")
     for private_directory_path in (app_config.state_dir, app_config.source_cache_dir, app_config.local_sources_dir):
         create_private_directory(private_directory_path)
     for output_directory_path in (app_config.paper_notes_dir, app_config.daily_reports_dir):

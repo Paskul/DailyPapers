@@ -5,7 +5,7 @@ queue order (priority class, then queue age), the first route that works wins:
   1. local file: a PDF/XML the user placed in the local sources folder (local_source_files.py). Free; no network.
   2. a VERSIONED arXiv PDF through arXiv's programmatic host (export.arxiv.org), for an arXiv edition.
   3. an OpenAlex content PDF (content.openalex.org), for an OpenAlex edition; needs an OpenAlex key.
-Downloads (2 and 3) are limited to `collection.daily_source_text_budget` per UTC day, and go through the gateway's
+Downloads (2 and 3) are limited to `collection.daily_source_text_budget` per day, and go through the gateway's
 fixed get_text(known_edition_id) operation, which re-checks the edition against its source records at dispatch.
 A paper known by an arXiv id but catalogued only from another source (typically a cited work found through
 OpenAlex) first gets its arXiv version looked up: one arXiv API call, used only when the arXiv title matches the
@@ -57,7 +57,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from paperwatch.config import CollectionSettings, ExtractorSettings
-from paperwatch.core.clock import format_utc_timestamp, parse_utc_timestamp, utc_now
+from paperwatch.core.clock import day_start_timestamp_at, parse_utc_timestamp, utc_now
 from paperwatch.core.errors import (
     ExtractionError,
     ExtractorUnavailable,
@@ -476,8 +476,9 @@ def catalog_arxiv_version_of_paper(context: CollectionContext, paper_id: str, ar
 
 
 def count_network_downloads_today(connection: sqlite3.Connection, context: CollectionContext) -> int:
-    day_start = format_utc_timestamp(context.started_at.replace(hour=0, minute=0, second=0, microsecond=0))
-    return count_network_downloads_since(connection, day_start)
+    return count_network_downloads_since(
+        connection, day_start_timestamp_at(context.started_at, context.report_timezone)
+    )
 
 
 def _has_a_network_text_route(context: CollectionContext, paper_id: str, edition_rows: list[EditionToAcquire]) -> bool:

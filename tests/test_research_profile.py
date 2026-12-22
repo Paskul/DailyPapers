@@ -565,6 +565,7 @@ def test_seed_lookup_is_allowed_when_the_operator_opts_in(tmp_path):
 # --------------------------------------------------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("every_topic_in_fallback")
 def test_papers_in_the_seed_library_are_not_queued_for_review(app, tmp_path):
     import_csl_json_seed_file(app.connection, app.config.home_dir, CSL_SOURCE)
     fixture_path = tmp_path / "public_papers.json"

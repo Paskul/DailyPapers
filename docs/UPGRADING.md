@@ -31,6 +31,33 @@ Until step 4, every command except the dashboard stops with "database schema ver
   `state/paperwatch.sqlite3-wal` and `state/paperwatch.sqlite3-shm` if they exist, replace `state/paperwatch.sqlite3`
   by the copy, and install the old version again. What was collected and read since then is lost.
 
+### What the update of December 2026 changes
+
+Your settings file keeps working. Five keys of `[screening]` have no effect any more, because they steered a way of
+choosing papers that is gone: by the ranking alone, without the model's rating of each abstract, which chose worse
+papers ([RANKING.md](RANKING.md)).
+
+- `screening.near_cutoff_promotions`
+- `screening.diversity`
+- `screening.new_release_minimum_score`
+- `screening.new_release_rank_window`
+- `screening.triage.enabled`
+
+`paperwatch init` and `paperwatch doctor` name the ones your file has; you can delete these lines. Only
+`[screening.triage] enabled = false` is refused, because it asks for what is gone: delete that line. While no model
+answers, papers are still chosen by the ranking alone, after `max_wait_hours`.
+
+Some things work differently from the first run on:
+
+- `collection.historical_candidates_per_topic = 300`, the old default that every earlier settings file holds, is read
+  as the new default of 8,000. Historical searches that had ended at 300 go on, spread over many runs. Write another
+  number to limit them.
+- Once a week, publication dates up to 90 days back are searched again for works that OpenAlex listed late
+  (`collection.openalex_late_window_days`; 0 turns it off).
+- The daily limits (readings, downloads, comparisons and others) start over at midnight in the report's time zone, no
+  longer at midnight UTC. The request budgets of the paper providers still follow UTC, as the providers do.
+- The time limit of the hardened deployment's report unit is 80 minutes, not 50, once `./setup.sh` has run again.
+
 ## From an earlier layout
 
 This part is for an installation made from an earlier development version of paperwatch, before the current database
@@ -47,7 +74,7 @@ points at a module that no longer exists and stops with `ModuleNotFoundError: No
 
 ### 1. The settings file
 
-Your settings file keeps working once these five keys are removed. Every other earlier key is still valid. The
+Your settings file keeps working once these five keys are removed. Every other earlier key is still accepted. The
 loader refuses a file that still has one of them, and names every such key in one message:
 
 | Remove this key | What replaced it |
