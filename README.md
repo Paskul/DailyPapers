@@ -27,7 +27,7 @@ paperwatch is early software. Read [Status](#status) before you rely on it.
 - [Configuration](#configuration), section by section
 - [Troubleshooting](#troubleshooting)
 - [Setup script and the hardened Linux deployment](#setup-script-and-the-hardened-linux-deployment) (optional)
-- [Containers](#containers) (untested)
+- [Containers](#containers)
 - [Status](#status): what was tested, and what was not
 - [Project layout](#project-layout), [development](#development), [licence](#licence)
 
@@ -715,16 +715,19 @@ that channel, pin the API's address in `/etc/hosts` and delete the two DNS lines
 
 ### Verify after installing
 
-This version's hardened deployment has not been run on a real host; an earlier version (0.1) ran one-day trials on
-one server in this mode. [docs/HARDENED_CHECKLIST.md](docs/HARDENED_CHECKLIST.md) lists what to check on your server
+The developers have not run this version's hardened deployment on a server of their own; an earlier version (0.1) ran
+one-day trials on one server in this mode. The [Deployment workflow](.github/workflows/deployment.yml) is set up to
+install it on a fresh Ubuntu machine of GitHub's and to check it without a model; see its latest run.
+[docs/HARDENED_CHECKLIST.md](docs/HARDENED_CHECKLIST.md) lists what to check on your server
 after installing, step by step: setup's refusals, file owners, firewall rules, the access check from both accounts,
 the units, and the hosted-model opt-in.
 
 ## Containers
 
 `Dockerfile` and `compose.yaml` run the simple mode in a container: `paperwatch run --dashboard` as a non-root user,
-with the home on a volume. They are untested: no container runtime was available to the developers. Read both
-files before you use them; their header comments say how. Inside the container there is no PDF extractor, so papers
+with the home on a volume. The developers have not run them on a machine of their own; the
+[Deployment workflow](.github/workflows/deployment.yml) is set up to build the image and start it on GitHub's
+machines (see its latest run). Read both files before you use them; their header comments say how. Inside the container there is no PDF extractor, so papers
 are read from their abstracts.
 
 ## Status
@@ -734,6 +737,10 @@ exercised, by December 2026:
 
 - The offline test suite (about 2,000 tests) and the demo, on macOS. The CI workflow is set up to run the tests on
   Linux and macOS on every push.
+- The Docker setup and the hardened Linux deployment are tested only by the
+  [Deployment workflow](.github/workflows/deployment.yml), which is set up to run them on GitHub's Ubuntu machines
+  (on changes to their files and weekly), without a model, a model download, or an API key. Its latest run says what
+  works.
 - Live collection from arXiv, OpenAlex and Semantic Scholar on three public topics.
 - Live trials end to end, with a small real model answering every role through a test harness (each role's exact
   request written to a file, the answer read back and checked by the host as a backend's answer would be). The last
@@ -752,10 +759,11 @@ exercised, by December 2026:
 
 What was not run by anyone:
 
-- this version's hardened Linux deployment (systemd units, nftables rules, service accounts) on a real host;
-- the container image for PDF extraction, and any container runtime: every trial reading was from abstracts (a CI
-  job is set up to build the image and extract one PDF on Linux, but no reading has used it);
-- Docker or Compose, including this repository's `Dockerfile` and `compose.yaml`;
+- this version's hardened Linux deployment on a server that stays up: reboots, a local model, the scheduled
+  collection, and a hosted model;
+- a reading of a PDF through the extractor's container: every trial reading was from abstracts (a CI job is set up to
+  build the image and extract one PDF on Linux, but no reading has used it);
+- Docker on macOS or Windows, and the container with a model or over days;
 - a local llama.cpp server on this version;
 - the hosted API: no key was available, so the hosted backend and its batch route were tested only against a fake
   server;

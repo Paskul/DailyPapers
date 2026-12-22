@@ -30,6 +30,9 @@
 #   3. only then rebuild the venv in /opt, offline (--no-index), from those verified local files.
 # A failed download therefore leaves the installed application exactly as it was.
 set -euo pipefail
+# The service accounts must be able to read what this installs. sudo keeps a stricter umask of the caller (077 on some
+# servers), which would leave /opt/paperwatch readable by root only.
+umask 022
 
 [[ $EUID -eq 0 ]] || { echo "run with sudo (keep your PATH so uv is found: sudo env \"PATH=\$PATH\" $0)" >&2; exit 1; }
 INSTALL_DIR="${PAPERWATCH_INSTALL_DIR:-/opt/paperwatch}"
@@ -123,7 +126,7 @@ INSTALL_PIP=(env PIP_CONFIG_FILE=/dev/null "$INSTALL_DIR/venv/bin/pip")
 "${INSTALL_PIP[@]}" install --quiet --no-cache-dir --no-index --no-deps "$WHEEL_DIR"/paperwatch-*.whl
 
 chown -R root:root "$INSTALL_DIR"
-chmod -R go-w "$INSTALL_DIR"
+chmod -R a+rX,go-w "$INSTALL_DIR"  # a+rX: also files whose mode came from a private checkout
 ln -sf "$INSTALL_DIR/venv/bin/paperwatch" /usr/local/bin/paperwatch
 
 RULES_FILE="$("$INSTALL_DIR/venv/bin/python" -c \

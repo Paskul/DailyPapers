@@ -172,6 +172,16 @@ with: sudo systemctl start paperwatch-pilot-finish.service (the pilot's own fini
 removes its units), then run setup again"
     if [[ $CHECK_ONLY == 1 ]]; then warn "$message"; else echo "refusing: $message" >&2; exit 1; fi
 fi
+if [[ $CHECK_ONLY == 0 && $SETTINGS_ONLY == 0 && "$SETUP_MODE" == hardened ]]; then
+    # Before anything changes: the programs that only later steps would miss. /usr/sbin is often not in a user's PATH.
+    for required_program in sudo systemctl nft; do
+        PATH="$PATH:/usr/sbin:/sbin" command -v "$required_program" >/dev/null || {
+            echo "mode \"hardened\" needs $required_program, which is not installed (packages: sudo, systemd, nftables); \
+nothing was installed" >&2
+            exit 1
+        }
+    done
+fi
 if [[ $CHECK_ONLY == 1 ]]; then
     echo
     echo "Settings are valid. ./setup.sh would set up $PAPERWATCH_HOME in $SETUP_MODE mode (nothing was changed)."
@@ -196,7 +206,10 @@ path_is_inside_home() { [[ "$1" == "$PAPERWATCH_HOME" || "$1" == "$PAPERWATCH_HO
 
 install_settings_file() {  # <source> <destination>: hardened: you + group read; local: you only
     local source_file="$1" destination_file="$2"
-    if [[ -f "$destination_file" ]] && cmp -s "$source_file" "$destination_file"; then
+    # hardened: compare through sudo too. Until your next login you cannot read the home, and an unchanged file must
+    # not count as changed (that would restart the worker).
+    if { [[ -f "$destination_file" ]] && cmp -s "$source_file" "$destination_file"; } \
+            || { [[ "$SETUP_MODE" == hardened ]] && sudo cmp -s "$source_file" "$destination_file" 2>/dev/null; }; then
         note "unchanged  $destination_file"; return
     fi
     SETTINGS_CHANGED=1
@@ -563,7 +576,7 @@ step "5. settings -> $PAPERWATCH_HOME"
 install_settings
 
 step "6. database"
-run_paperwatch init | sed -e '/^Next: /,$d' -e '/^$/d' -e '/home ready at/d' -e 's/^/   /'
+run_paperwatch init | sed -e '/^Just looking? /,$d' -e '/^Next: /,$d' -e '/^$/d' -e '/home ready at/d' -e 's/^/   /'
 if [[ "$SETUP_MODE" == hardened ]]; then
     # init creates a new database readable by the worker only: give the collector and you the group's access.
     sudo "$REPOSITORY_DIR/deploy/setup_service_accounts.sh" --permissions-only "$PAPERWATCH_HOME" | sed 's/^/   /'

@@ -1,5 +1,6 @@
 # paperwatch with Docker Compose: the daily schedule and the dashboard in one long-running container.
-# UNTESTED: no container runtime was available when this file was written. Read it and the Dockerfile first.
+# The developers have not run this on a machine of their own: .github/workflows/deployment.yml is set up to build and
+# start it on GitHub's machines; see its latest run. Read it and the Dockerfile first.
 #
 # First run (each `run --rm` starts a one-off container on the same home volume):
 #

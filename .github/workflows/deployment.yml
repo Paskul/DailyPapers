@@ -1,0 +1,315 @@
+# The two setups that need Linux, run for real on a fresh GitHub machine: the container image with Docker Compose, and
+# the hardened deployment (`./setup.sh` with mode = "hardened": service accounts, firewall rules, systemd units,
+# rootless Podman). No model, API key, or model download is used. Separate from CI, so that a failure here (which may
+# come from the machine image or a registry) does not hold up other work.
+name: Deployment
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/deployment.yml
+      - .dockerignore
+      - Dockerfile
+      - compose.yaml
+      - setup.sh
+      - deploy/**
+      - pyproject.toml
+      - uv.lock
+      - settings/paperwatch.example.toml
+      - src/paperwatch/deployment/**
+      - src/paperwatch/interfaces/cli/commands/access_check_command.py
+      - src/paperwatch/security/egress_guard.py
+  pull_request:
+    paths:
+      - .github/workflows/deployment.yml
+      - .dockerignore
+      - Dockerfile
+      - compose.yaml
+      - setup.sh
+      - deploy/**
+      - pyproject.toml
+      - uv.lock
+      - settings/paperwatch.example.toml
+      - src/paperwatch/deployment/**
+      - src/paperwatch/interfaces/cli/commands/access_check_command.py
+      - src/paperwatch/security/egress_guard.py
+  schedule:
+    - cron: "17 4 * * 1"  # weekly: base images, packages, and the runner image change without a commit here
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash  # with -e and pipefail
+
+jobs:
+  docker:
+    name: Container image with Docker Compose
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the image
+        run: docker compose build
+      - name: Create the home on the volume
+        run: docker compose run --rm -T paperwatch init
+      - name: Run the demo inside the image (no model, no network)
+        run: docker compose run --rm -T paperwatch demo --no-dashboard
+      - name: Start the service and wait for the dashboard
+        run: |
+          docker compose up -d
+          curl --fail --silent --show-error --retry 60 --retry-delay 2 --retry-all-errors http://127.0.0.1:8765/healthz
+      - name: Check the account, the read-only image, and the sign-in
+        run: |
+          uids="$(docker compose exec -T paperwatch sh -c 'cat /proc/[0-9]*/status 2>/dev/null || true' \
+            | awk '/^Uid:/ { print $2 }' | sort -u)"
+          echo "user ids of the processes in the container: $uids"
+          [[ "$uids" == 10001 ]] || { echo "expected only the non-root account 10001" >&2; exit 1; }
+          if docker compose exec -T paperwatch touch /opt/paperwatch/written; then
+            echo "the image is writable; compose.yaml says read_only" >&2; exit 1
+          fi
+
+          url=http://127.0.0.1:8765
+          post() {  # <path> <JSON body>: the status code, with the headers a browser page sends
+            curl --silent --output /dev/null --write-out '%{http_code}' --header 'Content-Type: application/json' \
+              --header "Origin: $url" --header 'X-Paperwatch-Request: 1' --data "$2" "$url$1"
+          }
+          expect() {  # <status> <path> <body> <what>
+            local status; status="$(post "$2" "$3")"
+            echo "$4: HTTP $status"
+            [[ "$status" == "$1" ]] || { echo "expected HTTP $1" >&2; exit 1; }
+          }
+          expect 401 /api/v1/requests '{"kind": "none", "payload": {}}' "a change without signing in"
+          expect 401 /api/v1/session '{"token": "not-the-token"}' "a wrong token"
+          token="$(docker compose exec -T paperwatch paperwatch --home /data dashboard token | sed -n 2p)"
+          echo "::add-mask::$token"
+          expect 200 /api/v1/session "{\"token\": \"$token\"}" "the operator token"
+
+          echo "-- after a restart, and again with a new container on the same volume"
+          docker compose restart
+          curl --fail --silent --show-error --retry 60 --retry-delay 2 --retry-all-errors "$url/healthz"; echo
+          expect 200 /api/v1/session "{\"token\": \"$token\"}" "the same token after a restart"
+          docker compose down
+          docker compose up -d
+          curl --fail --silent --show-error --retry 60 --retry-delay 2 --retry-all-errors "$url/healthz"; echo
+          expect 200 /api/v1/session "{\"token\": \"$token\"}" "the same token in a new container"
+      - name: Stop the service, then check that a topic outlives its container
+        run: |
+          docker compose stop
+          status="$(docker inspect --format '{{.State.ExitCode}}' "$(docker compose ps --all --quiet paperwatch)")"
+          echo "exit status after 'docker compose stop': $status"
+          [[ "$status" == 0 ]] || { echo "'paperwatch run' did not stop cleanly" >&2; exit 1; }
+          docker compose down
+          # Added while no service runs, so nothing is collected from the paper providers.
+          docker compose run --rm -T paperwatch topic add ci-demo \
+            --question "How are language models evaluated?" --phrase "language model evaluation" --category cs.LG
+          docker compose run --rm -T paperwatch topic list | grep ci-demo
+      - name: Show the logs
+        if: failure()
+        run: |
+          docker compose ps --all
+          docker compose logs --no-color
+      - name: Remove the containers and the volume
+        if: always()
+        run: docker compose down --volumes
+
+  hardened:
+    name: Hardened deployment (./setup.sh)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      PAPERWATCH_EXTRACTOR_BASE_IMAGE: public.ecr.aws/docker/library/debian:bookworm-slim  # Docker Hub's official image, without its pull limits
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Install what a server needs for this mode
+        run: |
+          sudo apt-get update --quiet
+          sudo apt-get install --yes --quiet --no-install-recommends nftables podman uidmap curl python3-venv
+      - name: Give the runner what a desktop account has for rootless Podman
+        run: |
+          grep -q "^$USER:" /etc/subuid || sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "$USER"
+          sudo loginctl enable-linger "$USER"
+          runtime_dir="/run/user/$(id -u)"
+          for _ in $(seq 30); do [ -S "$runtime_dir/bus" ] && break; sleep 1; done
+          echo "XDG_RUNTIME_DIR=$runtime_dir" >> "$GITHUB_ENV"
+          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=$runtime_dir/bus" >> "$GITHUB_ENV"
+      - name: Check that --check refuses, and changes nothing
+        run: |
+          if ./setup.sh --check; then echo "--check passed without a settings file" >&2; exit 1; fi
+          [[ ! -e settings/paperwatch.toml && ! -e .venv ]] || { echo "--check created files" >&2; exit 1; }
+      - name: Write a small settings file
+        # The collect and report times have just passed, so no timer starts a collection while the job runs.
+        run: |
+          cat > settings/paperwatch.toml <<SETTINGS
+          [setup]
+          home = "/srv/paperwatch"
+          mode = "hardened"
+          credentials_file = ""
+          install_embedding_model = false
+          build_extractor_image = true
+          daily_schedule = true
+          monitor_service = true
+
+          [screening]
+          embedding_backend = "hashing"  # no model download
+
+          [report]
+          timezone = "UTC"
+          publish_time = "$(date --utc --date '2 hours ago' +%H:%M)"
+
+          [schedule]
+          collect_times = ["$(date --utc --date '3 hours ago' +%H:%M)"]
+
+          [[topics]]
+          id = "ci-demo"
+          question = "How are language models evaluated?"
+          public_queries = ["language model evaluation"]
+          arxiv_categories = ["cs.LG"]
+          SETTINGS
+          ./setup.sh --check
+          cp settings/paperwatch.toml "$RUNNER_TEMP/refused.toml"
+          printf '\n[access]\nworker_account = "somebody"\n' >> "$RUNNER_TEMP/refused.toml"
+          if ./setup.sh --check --settings "$RUNNER_TEMP/refused.toml" 2> "$RUNNER_TEMP/refusal"; then
+            echo "another worker account was not refused" >&2; exit 1
+          fi
+          cat "$RUNNER_TEMP/refusal"
+          grep -q 'worker_account' "$RUNNER_TEMP/refusal"
+      - name: Install with ./setup.sh
+        run: |
+          umask 077  # as on a server with a strict default: the service accounts must still be able to run it
+          ./setup.sh 2>&1 | tee "$RUNNER_TEMP/setup.log"
+          grep -q 'the dashboard service was not started' "$RUNNER_TEMP/setup.log"  # the new group needs a new login
+      - name: Check accounts, file modes, units, timers, and rules
+        run: |
+          expect_mode() {  # <path> <mode owner group>
+            local found; found="$(sudo stat --format '%a %U %G' "$1")"
+            echo "$1: $found"
+            [[ "$found" == "$2" ]] || { echo "expected $2" >&2; exit 1; }
+          }
+          id paperwatch-collector
+          id paperwatch-worker
+          expect_mode /srv/paperwatch/config.toml "640 $USER paperwatch-state"
+          expect_mode /srv/paperwatch/state "2770 paperwatch-worker paperwatch-state"
+          expect_mode /srv/paperwatch/state/paperwatch.sqlite3 "660 paperwatch-worker paperwatch-state"
+          expect_mode /srv/paperwatch/state/cache "2750 paperwatch-collector paperwatch-state"
+          expect_mode /srv/paperwatch/output "2750 paperwatch-worker paperwatch-state"
+          expect_mode /srv/paperwatch/credentials "700 paperwatch-collector paperwatch-collector"
+          expect_mode /opt/paperwatch "755 root root"
+          sudo grep -E '^image = "[0-9a-f]{64}"' /srv/paperwatch/config.toml
+
+          sudo systemd-analyze verify /etc/systemd/system/paperwatch-*.service /etc/systemd/system/paperwatch-*.timer
+          systemctl is-enabled paperwatch-egress.service
+          systemctl is-active paperwatch-egress.service paperwatch-collect.timer paperwatch-report.timer
+          sleep 10
+          systemctl is-active paperwatch-worker.service
+          restarts="$(systemctl show paperwatch-worker.service --property NRestarts --value)"
+          [[ "$restarts" == 0 ]] || { echo "the worker service has restarted $restarts times" >&2; exit 1; }
+
+          sudo nft list table inet paperwatch_egress
+          sudo nft list table inet paperwatch_dashboard_ingress
+          sudo deploy/check_access_as_service_accounts.sh /srv/paperwatch
+      - name: Check what each service account can reach
+        run: |
+          mkdir "$RUNNER_TEMP/empty"
+          servers=()
+          for port in 8080 8081; do  # 8080 stands for the model server; 8081 is any other local service
+            python3 -m http.server "$port" --bind 127.0.0.1 --directory "$RUNNER_TEMP/empty" > /dev/null 2>&1 &
+            servers+=("$!")
+          done
+          trap 'kill "${servers[@]}"' EXIT
+          for port in 8080 8081; do
+            curl --silent --show-error --output /dev/null --retry 20 --retry-connrefused --retry-delay 1 \
+              "http://127.0.0.1:$port/"
+          done
+          as() { (cd / && sudo -u "$1" curl --silent --output /dev/null --max-time 5 "$2"); }
+          allowed() { as "$1" "$2" || { echo "$1 cannot reach $2" >&2; exit 1; }; echo "$1 reaches $2"; }
+          blocked() { if as "$1" "$2"; then echo "$1 reaches $2" >&2; exit 1; fi; echo "$1 is kept from $2"; }
+          allowed paperwatch-worker http://127.0.0.1:8080/
+          blocked paperwatch-worker http://127.0.0.1:8081/
+          blocked paperwatch-worker https://export.arxiv.org/
+          blocked paperwatch-collector http://127.0.0.1:8080/
+          blocked paperwatch-collector http://127.0.0.1:8081/
+      - name: Run setup again; it must change nothing
+        run: |
+          snapshot() {
+            sudo sh -c 'sha256sum /etc/systemd/system/paperwatch-* /etc/paperwatch/nftables/* \
+              /srv/paperwatch/config.toml /srv/paperwatch/topics.toml'
+            sudo stat --format '%a %U %G %n' /opt/paperwatch /srv/paperwatch /srv/paperwatch/config.toml \
+              /srv/paperwatch/topics.toml /srv/paperwatch/state /srv/paperwatch/state/paperwatch.sqlite3 \
+              /srv/paperwatch/state/inbox /srv/paperwatch/state/cache /srv/paperwatch/output \
+              /srv/paperwatch/credentials /srv/paperwatch/local_sources
+            getent passwd paperwatch-collector paperwatch-worker
+            getent group paperwatch-state
+            grep paperwatch /etc/subuid /etc/subgid
+            sudo nft --stateless list table inet paperwatch_egress
+            sudo nft --stateless list table inet paperwatch_dashboard_ingress
+            systemctl show paperwatch-worker.service --property MainPID
+          }
+          snapshot > "$RUNNER_TEMP/before"
+          ./setup.sh
+          snapshot > "$RUNNER_TEMP/after"
+          diff -u "$RUNNER_TEMP/before" "$RUNNER_TEMP/after"
+      - name: Log in again, then start the dashboard service with --settings-only
+        run: |
+          sudo systemctl restart "user@$(id -u).service"  # a new login: the user manager gets the new group
+          for _ in $(seq 30); do [ -S "$XDG_RUNTIME_DIR/bus" ] && break; sleep 1; done
+          as_new_login() {
+            sudo -u "$USER" -H env "PATH=$PATH" "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" \
+              "DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS" "$@"
+          }
+          as_new_login id -nG | grep -qw paperwatch-state
+          as_new_login ./setup.sh --settings-only
+          as_new_login systemctl --user is-active paperwatch-monitor.service
+          as_new_login /usr/local/bin/paperwatch --home /srv/paperwatch status
+
+          url=http://127.0.0.1:8765
+          curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-all-errors "$url/healthz"; echo
+          sudo curl --fail --silent --show-error "$url/healthz"; echo
+          if sudo -u nobody curl --silent --max-time 5 "$url/healthz"; then
+            echo "another local account reaches the dashboard" >&2; exit 1
+          fi
+          echo "the account nobody is kept from the dashboard"
+          status="$(curl --silent --output /dev/null --write-out '%{http_code}' --header 'Content-Type: application/json' \
+            --header "Origin: $url" --header 'X-Paperwatch-Request: 1' --data '{"kind": "none", "payload": {}}' \
+            "$url/api/v1/requests")"
+          echo "a change without signing in: HTTP $status"
+          [[ "$status" == 401 ]]
+      - name: Publish a report through its service
+        run: |
+          sudo systemctl start paperwatch-report.service
+          sudo sh -c 'ls -l /srv/paperwatch/output/daily/*.md'
+          systemctl is-active --quiet paperwatch-worker.service || { sleep 5; systemctl is-active paperwatch-worker.service; }
+      - name: Remove the schedule and the dashboard service through the settings
+        run: |
+          sed -i -e 's/^daily_schedule = true/daily_schedule = false/' \
+            -e 's/^monitor_service = true/monitor_service = false/' settings/paperwatch.toml
+          sudo -u "$USER" -H env "PATH=$PATH" "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" \
+            "DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS" ./setup.sh --settings-only
+          for unit in paperwatch-collect.timer paperwatch-report.timer paperwatch-worker.service; do
+            [[ ! -e "/etc/systemd/system/$unit" ]] || { echo "$unit is still installed" >&2; exit 1; }
+            if systemctl is-active --quiet "$unit"; then echo "$unit is still active" >&2; exit 1; fi
+          done
+          [[ ! -e "$HOME/.config/systemd/user/paperwatch-monitor.service" ]]
+          systemctl is-active paperwatch-egress.service  # the firewall rules stay
+      - name: Show the services' logs and the firewall rules
+        if: failure()
+        run: |
+          systemctl list-units --all --no-pager 'paperwatch-*' || true
+          sudo journalctl --no-pager --lines 200 --unit 'paperwatch-*' || true
+          journalctl --user --no-pager --lines 100 --unit paperwatch-monitor.service || true
+          sudo nft list ruleset || true

@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from paperwatch.app.context import AppContext
 from paperwatch.config import load_app_config
 from paperwatch.config.unit_names import (
     DAILY_COLLECT_SERVICE,
@@ -37,6 +38,8 @@ from paperwatch.deployment.settings_file import (
     record_extractor_choice,
     stage_settings,
 )
+from paperwatch.interfaces.cli.commands import access_check_command
+from paperwatch.interfaces.cli.commands.check_results import WARN
 from paperwatch.security.egress_guard import ANTHROPIC_API_NETWORKS
 
 REPOSITORY_DIR = Path(__file__).parent.parent
@@ -781,3 +784,69 @@ def test_settings_only_refuses_a_changed_hosted_opt_in(hardened_sandbox, tmp_pat
     assert result.returncode == 1
     assert "changed since the last full ./setup.sh" in result.stderr
     assert recorded_calls(hardened_sandbox.calls_log, "sudo ") == []
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# What a first install on a fresh server trips over
+# --------------------------------------------------------------------------------------------------------------------
+
+
+def test_a_second_hardened_run_before_the_next_login_leaves_unchanged_settings_and_the_worker_alone(
+    hardened_sandbox, tmp_path
+):
+    """Without the new group the operator cannot read the home, so the comparison goes through sudo."""
+    sudo_stand_in = tmp_path / "stand-ins" / "sudo"
+    sudo_stand_in.write_text(sudo_stand_in.read_text().replace("exit 1   # nothing", "exit 0   # nothing"))
+    text = replace_in_table(hardened_settings_text(tmp_path / "pw-home"), "setup", "daily_schedule", "true")
+    result = hardened_sandbox(text, lock=LOCK_WITHOUT_THE_HOSTED_EXTRA)
+    assert result.returncode == 0, result.stdout + result.stderr
+    calls = recorded_calls(hardened_sandbox.calls_log, "sudo ")
+    assert not [call for call in calls if call.startswith("sudo install ") and call.endswith(".toml")]
+    assert "sudo systemctl start paperwatch-worker.service" in calls
+    assert "sudo systemctl restart paperwatch-worker.service" not in calls
+
+
+@pytest.mark.skipif(Path("/usr/sbin/nft").exists(), reason="this machine has nftables installed")
+def test_hardened_setup_stops_before_any_change_when_nftables_is_missing(hardened_sandbox, tmp_path):
+    (tmp_path / "stand-ins" / "nft").unlink()
+    result = hardened_sandbox(hardened_settings_text(tmp_path / "pw-home"), lock=LOCK_WITHOUT_THE_HOSTED_EXTRA)
+    assert result.returncode == 1
+    assert "needs nft" in result.stderr
+    assert recorded_calls(hardened_sandbox.calls_log, "sudo ") == []
+
+
+def test_the_installed_application_stays_readable_whatever_umask_sudo_inherits():
+    """Only a root run on Linux can show the effect (the deployment workflow runs setup under umask 077)."""
+    script = (REPOSITORY_DIR / "deploy" / "install_application.sh").read_text(encoding="utf-8")
+    assert "\numask 022\n" in script and 'chmod -R a+rX,go-w "$INSTALL_DIR"' in script
+
+
+def test_an_extractor_image_that_did_not_reach_the_collector_fails_the_build(tmp_path):
+    stand_ins = tmp_path / "bin"
+    stand_ins.mkdir()
+    programs = {
+        "podman": f'case "$*" in *inspect*) echo {"a" * 64} ;; save*) : > "$5" ;; esac',
+        "sudo": 'case "$*" in *"image exists"*) exit 1 ;; esac',
+        "id": "echo 999",
+    }
+    for name, body in programs.items():
+        (stand_ins / name).write_text(f"#!/bin/bash\n{body}\n")
+        (stand_ins / name).chmod(0o755)
+    result = subprocess.run(
+        ["bash", str(REPOSITORY_DIR / "deploy" / "build_extractor_image.sh")],
+        env={"PATH": f"{stand_ins}{os.pathsep}{os.environ['PATH']}"},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "not in paperwatch-collector's image store" in result.stderr
+
+
+def test_access_check_accepts_a_deployment_without_the_pdf_extractor(initialized_home):
+    """`[setup] build_extractor_image = false` must not make setup's access check fail."""
+    app = AppContext.load(initialized_home.home_dir)
+    [result] = access_check_command._check_extractor_sandbox(app)
+    assert result.verdict == WARN
+    assert "not set" in result.detail
