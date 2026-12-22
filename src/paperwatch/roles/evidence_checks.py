@@ -2,10 +2,8 @@
 
 Every rule returns readable problems (an empty list means the answer passes):
   * a cited passage id must be one of the passages the model was given (ids outside the packet are rejected);
-  * a finding's excerpt must be a short, contiguous quotation of its cited passage. Matching ignores case,
-    whitespace, ligatures, quote and dash styles, quotation marks around the whole excerpt, a hyphen between two
-    letters (the extraction joins "well-" and "known" at a line end into "wellknown"), a thin or no-break space
-    between groups of digits, and a leading zero before a decimal point (".05" is "0.05"), but nothing else;
+  * a finding's excerpt must be a short, contiguous quotation of its cited passage. quotation_matching defines what may
+    differ (spacing, hyphenation, a left-out citation mark, ...) and what may not;
   * every number in a claim, its conditions, or a statement must be stated by a passage it cites (so an invented
     metric such as "97.3% accuracy" is rejected unless the cited evidence says 97.3). See "Numbers" below.
   * a finding (a quotation) may name extra passages for the numbers of its claim (`number_passage_ids`): a results
@@ -49,13 +47,13 @@ check").
 from __future__ import annotations
 
 import re
-import unicodedata
 from bisect import bisect_left
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from decimal import Context, Decimal, InvalidOperation
 
 from paperwatch.core.plurals import choose_by_count, count_noun
+from paperwatch.roles.quotation_matching import count_quoted_words, quotation_occurs_in
 
 MINIMUM_EXCERPT_WORDS = 3
 MAXIMUM_EXCERPT_WORDS = 60
@@ -182,51 +180,6 @@ NUMBER_WORD_VALUES = {
 NUMBER_WORD_PATTERN = re.compile(r"(?i)(?<![\w-])(" + "|".join(NUMBER_WORD_VALUES) + r")(?![\w-])")
 PERCENT_SCALE = Decimal(100)
 PERCENT_SUFFIX = "%"  # how a number stated as a percentage is written in a normalized number
-CHARACTER_EQUIVALENTS = str.maketrans(
-    {
-        "‘": "'",
-        "’": "'",
-        "‚": "'",
-        # Double quotes count as single ones: a model writing JSON often turns the paper's "oracle" into 'oracle'.
-        '"': "'",
-        "“": "'",
-        "”": "'",
-        "„": "'",
-        "–": "-",
-        "—": "-",
-        "−": "-",
-        "‐": "-",
-        "‑": "-",
-        "·": ".",
-        " ": " ",
-    }
-)
-
-
-# A thin or no-break space between digit groups ("10 000"); NFKC would turn it into an ordinary space.
-DIGIT_GROUP_SPACE_PATTERN = re.compile(r"(?<=\d)[\u2009\u202f\u00a0](?=\d{3}(?!\d))")
-# The extraction joins a compound broken at a line end ("well-" + "known" -> "wellknown"), so a hyphen between two
-# letters is dropped on both sides of the comparison.
-HYPHEN_BETWEEN_LETTERS_PATTERN = re.compile(r"(?<=[^\W\d_])-\s*(?=[^\W\d_])")
-LEADING_DOT_DECIMAL_PATTERN = re.compile(r"(?<![\w.])\.(?=\d)")  # ".05" -> "0.05"
-QUOTE_MARKS_AROUND_EXCERPT = " '"  # after normalization every quotation mark is a straight single quote
-
-
-def normalize_for_matching(text: str) -> str:
-    """Comparison form: NFKC, unified quotes and dashes, hyphenated line breaks and hyphens between letters dropped,
-    digit groups joined, a leading zero added to a bare decimal, lowercase, one space."""
-    normalized_text = DIGIT_GROUP_SPACE_PATTERN.sub("", text)
-    normalized_text = unicodedata.normalize("NFKC", normalized_text).translate(CHARACTER_EQUIVALENTS).replace("­", "")
-    normalized_text = re.sub(r"(\w)-\s+(\w)", r"\1\2", normalized_text)  # "moni- tor" -> "monitor"
-    normalized_text = HYPHEN_BETWEEN_LETTERS_PATTERN.sub("", normalized_text)
-    normalized_text = LEADING_DOT_DECIMAL_PATTERN.sub("0.", normalized_text)
-    return " ".join(normalized_text.casefold().split())
-
-
-def normalize_excerpt_for_matching(excerpt: str) -> str:
-    """The comparison form of a quotation, without the quotation marks a model may put around it (straight or
-    curly)."""
-    return normalize_for_matching(excerpt).strip(QUOTE_MARKS_AROUND_EXCERPT)
 
 
 PassageTextById = Mapping[str, str]  # passage id -> passage text, exactly as the model was given it
@@ -244,15 +197,15 @@ def find_unknown_passage_ids(
 
 def check_excerpt_matches_passage(excerpt: str, passage_id: str, passage_text: str, where: str) -> list[str]:
     excerpt_word_count = len(excerpt.split())
-    if excerpt_word_count < MINIMUM_EXCERPT_WORDS:
+    if count_quoted_words(excerpt) < MINIMUM_EXCERPT_WORDS:
         return [f"{where}: excerpt must quote at least {MINIMUM_EXCERPT_WORDS} words of passage {passage_id}"]
     if excerpt_word_count > MAXIMUM_EXCERPT_WORDS:
         return [f"{where}: excerpt is {excerpt_word_count} words; quote at most {MAXIMUM_EXCERPT_WORDS}"]
+    if quotation_occurs_in(excerpt, passage_text):  # the passage may itself say "robots 1, 2, ..., N"
+        return []
     if "..." in excerpt or "…" in excerpt:
         return [f"{where}: excerpt must be one contiguous quotation without '...'"]
-    if normalize_excerpt_for_matching(excerpt) not in normalize_for_matching(passage_text):
-        return [f"{where}: excerpt does not occur in passage {passage_id}"]
-    return []
+    return [f"{where}: excerpt does not occur in passage {passage_id}"]
 
 
 @dataclass(frozen=True)

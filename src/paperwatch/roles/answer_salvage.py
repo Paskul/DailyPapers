@@ -60,8 +60,6 @@ from paperwatch.roles.evidence_checks import (
     find_numbers_backed_by_passage,
     find_numbers_needing_evidence,
     find_words_around_number,
-    normalize_excerpt_for_matching,
-    normalize_for_matching,
     number_is_backed,
     number_value_text,
 )
@@ -71,6 +69,7 @@ from paperwatch.roles.evidence_fields import (
     ItemCheck,
 )
 from paperwatch.roles.output_guards import find_invented_web_addresses
+from paperwatch.roles.quotation_matching import quotation_occurs_in
 
 RoleInput = Mapping[str, Any]
 
@@ -563,14 +562,10 @@ def _the_passage_that_holds_the_quote(
 def _passages_holding_excerpt(
     excerpt: Any, passage_ids: Sequence[str], passage_text_by_id: PassageTextById
 ) -> list[str]:
-    normalized_excerpt = normalize_excerpt_for_matching(str(excerpt))
-    if not normalized_excerpt:
-        return []
     return [
         passage_id
         for passage_id in passage_ids
-        if passage_id in passage_text_by_id
-        and normalized_excerpt in normalize_for_matching(passage_text_by_id[passage_id])
+        if passage_id in passage_text_by_id and quotation_occurs_in(str(excerpt), passage_text_by_id[passage_id])
     ]
 
 

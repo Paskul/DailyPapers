@@ -137,7 +137,7 @@ def quote_stating_numbers(passage_text: str, numbers: list[str]) -> str | None:
     """A short quotation, word for word, of the first sentence of the passage that states one of `numbers` (the
     HOST_QUOTE_WORDS words around the number when the sentence is longer), which itself states every one of
     `numbers` its sentence states; None if no sentence gives a quotation that passes the excerpt and number rules
-    (e.g. every candidate contains '...')."""
+    (e.g. every candidate is shorter than a quotation may be)."""
     for sentence in SENTENCE_BOUNDARY_PATTERN.split(passage_text):
         backed_numbers = find_numbers_backed_by_passage(sentence)
         if not any(number_is_backed(number, backed_numbers) for number in numbers):
