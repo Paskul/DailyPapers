@@ -213,10 +213,12 @@ class _TextWriter:
             name = self._on_one_line(
                 HtmlElement(title.tag, children=[child for child in title.children if not _is_tag(child)])
             )
+            is_appendix = "ltx_title_appendix" in title.classes
+            if number.startswith("-"):  # IEEE style: an appendix without a number, whose parts are "-A", "-A1", "-B"
+                number = number[1:]
+                is_appendix = is_appendix or self._section_level == 1
             self.sections_written += 1
-            self._write_heading(
-                self._section_level, _heading_text(number, name, is_appendix="ltx_title_appendix" in title.classes)
-            )
+            self._write_heading(self._section_level, _heading_text(number, name, is_appendix=is_appendix))
         else:  # the name of a paragraph or a theorem
             self._end_line()
             name = self._on_one_line(title)

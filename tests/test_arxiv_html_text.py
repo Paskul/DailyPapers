@@ -243,6 +243,21 @@ def test_a_paper_is_read_in_full_without_its_references():
     assert plan.coverage == COVERAGE_FULL_TEXT and plan.skipped_section_titles == ("References",)
 
 
+def test_the_appendix_of_an_ieee_paper_is_recognized_by_its_numbers():
+    """IEEE style leaves the appendix itself without a number, so LaTeXML writes its parts as "-A" and "-B1"."""
+    prompt_results = section("Prompt results", long_paragraph(), number="-B1", level="subsubsection")
+    page = arxiv_html_page(
+        FIRST_SECTION,
+        section("More results", long_paragraph(), number="-A", level="subsection"),
+        section("Prompt design", prompt_results, number="-B", level="subsection"),
+    )
+    passages = segment_extracted_text(read_arxiv_html(page), passage_max_characters=1500, passage_min_characters=200)
+    assert list(dict.fromkeys((passage.section_title, passage.section_kind.value) for passage in passages))[-2:] == [
+        ("Appendix A More results", "appendix"),
+        ("B1 Prompt results", "appendix"),
+    ]
+
+
 def test_table_rows_keep_their_lines_in_passages():
     text = read_arxiv_html(arxiv_html_paper())
     passages = segment_extracted_text(text, passage_max_characters=1500, passage_min_characters=200)
