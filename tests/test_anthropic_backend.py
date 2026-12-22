@@ -69,7 +69,7 @@ def build_backend(
     fake_server: FakeAnthropicServer, api_key_file: Path | None, *, sdk_max_retries: int = 0, **settings: Any
 ) -> AnthropicBackend:
     return AnthropicBackend(
-        ModelSettings(backend="anthropic", model=MODEL_ID, base_url=fake_server.base_url, **settings),
+        ModelSettings(**{"backend": "anthropic", "model": MODEL_ID, "base_url": fake_server.base_url, **settings}),
         model_label="models.hosted",
         api_key_file=api_key_file,
         sdk_max_retries=sdk_max_retries,
@@ -206,6 +206,50 @@ def test_the_server_default_effort_sends_no_effort(fake_server, api_key_file):
     build_backend(fake_server, api_key_file).complete(build_request(reasoning_effort="server-default"))
 
     assert "effort" not in fake_server.received_message_requests[0]["output_config"]
+
+
+ARRAY_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "findings": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"claim": {"type": "string"}},
+                "required": ["claim"],
+                "additionalProperties": False,
+            },
+        }
+    },
+    "required": ["findings"],
+    "additionalProperties": False,
+}
+
+
+@pytest.mark.parametrize(
+    ("model_id", "required", "effort"),
+    [("claude-sonnet-5-6", ["claim", "end_of_item"], "medium"), ("claude-sonnet-5-5", ["claim"], None)],
+)
+def test_only_a_later_model_is_asked_to_close_each_array_item_and_gets_its_effort(model_id, required, effort):
+    parameters = anthropic_backend.build_messages_request(
+        build_request(output_schema=ARRAY_SCHEMA, reasoning_effort="server-default"), model_id
+    )
+
+    sent_schema = parameters["output_config"]["format"]["schema"]
+    assert sent_schema["properties"]["findings"]["items"]["required"] == required
+    assert parameters["output_config"].get("effort") == effort
+    assert "thinking" not in parameters and "temperature" not in parameters
+
+
+@pytest.mark.parametrize("max_output_tokens", [2048, 32_000])
+def test_the_closing_property_never_reaches_the_role(fake_server, api_key_file, max_output_tokens):
+    fake_server._choose_final_answer = lambda request_body: '{"findings": [{"claim": "a", "end_of_item": "end"}]}'
+
+    response = build_backend(fake_server, api_key_file, model="claude-opus-5-6").complete(
+        build_request(output_schema=ARRAY_SCHEMA, max_output_tokens=max_output_tokens)
+    )
+
+    assert json.loads(response.final_answer_text) == {"findings": [{"claim": "a"}]}
 
 
 def test_the_api_key_travels_in_the_credentials_header(fake_server, api_key_file):

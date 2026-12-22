@@ -64,6 +64,16 @@ KNOWN_ANTHROPIC_MODELS: dict[str, KnownAnthropicModel] = {
 }
 
 
+# The known models later than Claude 5.5. Their structured answers can differ: an array may stop after its first item
+# (models/anthropic_item_end.py), and the effort they default to is sent even when a role asks for the server's.
+LATER_MODEL_DEFAULT_EFFORTS = {"claude-opus-5-6": "medium", "claude-sonnet-5-6": "medium"}
+
+
+def may_cut_arrays_short(model_id: str) -> bool:
+    """True for a model later than Claude 5.5, and for one the price table does not know (taken to be newer)."""
+    return model_id in LATER_MODEL_DEFAULT_EFFORTS or model_id not in ANTHROPIC_PRICES
+
+
 # Models the provider's refusal fallback does not run on: their refusals stand.
 MODELS_WITHOUT_REFUSAL_FALLBACK = frozenset({"claude-haiku-5-5"})
 

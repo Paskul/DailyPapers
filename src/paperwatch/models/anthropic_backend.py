@@ -8,7 +8,8 @@ One role call is one Messages request: the system prompt, one user message, the 
 output, the role's output limit, and the effort. The model gets no tools. The API's structured outputs reject some
 JSON Schema keywords the role schemas use (`maxItems`, `minimum`, ...), so the schema is sent through the SDK's
 `transform_schema()`, which moves them into descriptions; roles/base.py still validates every answer against the
-original schema. Requests with a large output limit are streamed, as the SDK documentation recommends, and only
+original schema. For models later than Claude 5.5 the sent schema also closes every
+array item with a short property, which is removed from the answer (models/anthropic_item_end.py). Requests with a large output limit are streamed, as the SDK documentation recommends, and only
 the final message is used.
 
 Outcomes: `refusal` and `max_tokens` stop reasons are returned as StopReason.REFUSAL and StopReason.LENGTH, and a
@@ -60,7 +61,13 @@ from paperwatch.core.errors import (
     ModelServiceUnavailable,
     PaperwatchError,
 )
-from paperwatch.models.anthropic_models import anthropic_model_capabilities, price_of_answering_model
+from paperwatch.models.anthropic_item_end import with_item_end_property, without_item_end_property
+from paperwatch.models.anthropic_models import (
+    LATER_MODEL_DEFAULT_EFFORTS,
+    anthropic_model_capabilities,
+    may_cut_arrays_short,
+    price_of_answering_model,
+)
 from paperwatch.models.batch_interface import BATCH_PRICE_FACTOR, ProviderBatch, ProviderBatchResult
 from paperwatch.models.types import (
     BackendCheck,
@@ -353,7 +360,7 @@ class AnthropicBackend:
         # model that produced the returned message.
         answering_model = fallback.attempts[-1].model_identity if fallback and fallback.attempts else message.model
         return StructuredResponse(
-            final_answer_text="" if stop == StopReason.UNUSABLE else "".join(answer_parts),
+            final_answer_text="" if stop == StopReason.UNUSABLE else without_item_end_property("".join(answer_parts)),
             reasoning_text="\n".join(reasoning_parts),
             stop=stop,
             usage=usage,
@@ -516,11 +523,17 @@ def build_messages_request(
     """The exact Messages API parameters: one system prompt, one user message, a transformed schema, limits, and
     with `refusal_fallback = "default"` the provider's server-side fallback. Never any tools."""
     transform_schema = load_anthropic_sdk().transform_schema
+    output_schema = request.output_schema
+    if may_cut_arrays_short(model_id):
+        output_schema = with_item_end_property(output_schema)
     output_config: dict[str, Any] = {
-        "format": {"type": "json_schema", "schema": transform_schema(request.output_schema)},
+        "format": {"type": "json_schema", "schema": transform_schema(output_schema)},
     }
-    if request.reasoning_effort != REASONING_EFFORT_SERVER_DEFAULT:
-        output_config["effort"] = request.reasoning_effort
+    effort = request.reasoning_effort
+    if effort == REASONING_EFFORT_SERVER_DEFAULT:
+        effort = LATER_MODEL_DEFAULT_EFFORTS.get(model_id, effort)
+    if effort != REASONING_EFFORT_SERVER_DEFAULT:
+        output_config["effort"] = effort
     request_parameters: dict[str, Any] = {
         "model": model_id,
         "max_tokens": request.max_output_tokens,
