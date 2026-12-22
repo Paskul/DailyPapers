@@ -9,6 +9,7 @@ holds for the numbers and quotations the evidence checks read in a paper and in 
 from __future__ import annotations
 
 import json
+import sys
 import time
 
 import pytest
@@ -19,13 +20,15 @@ from paperwatch.roles.quotation_matching import quotation_occurs_in
 from paperwatch.security.markdown_safety import defang_web_addresses, escape_untrusted_inline_text
 from paperwatch.topics.seeds.csl_json_items import parse_csl_json_export
 
-TIME_BUDGET_SECONDS = 1.0
+# Coverage on Python 3.12 traces every line, which makes the same linear work several times slower; the runs without
+# coverage (Python 3.13, 3.14 and macOS in CI) keep the strict budget.
+TIME_BUDGET_SECONDS = 1.0 if sys.gettrace() is None else 5.0
 
 
 def seconds_taken(function, *arguments) -> float:
-    started = time.perf_counter()
+    started = time.process_time()  # processor time: other programs on a busy machine do not count
     function(*arguments)
-    return time.perf_counter() - started
+    return time.process_time() - started
 
 
 @pytest.mark.parametrize("newline_count", [40_000, 400_000])
