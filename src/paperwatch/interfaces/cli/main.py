@@ -11,7 +11,7 @@ armed, as when every command was imported at start-up.
 
 Before a command runs, its process arms one egress policy (paperwatch.security.egress_guard): only `collect` may
 reach paper providers and only `embedder` may reach a model's source; every other command may reach only the local
-model server; `init`, `retry-failed`, `capacity`, `backup`, `label-sample`, `screening-calibration`, `evaluate`,
+model server; `init`, `retry-failed`, `capacity`, `backup`, `label-sample`, `screening-calibration`, `evaluate ranking`,
 `topic`, `feedback`, `explain`, and `requests` may reach nothing; `dashboard`
 connects nowhere (it only serves its page) and may start only `systemctl` for read-only state queries; `demo` connects
 nowhere either (it only serves its own page, on this machine) and starts only `systemctl`; `run` connects
@@ -46,7 +46,7 @@ from paperwatch.interfaces.cli.commands.command_arguments import (
     add_status_arguments,
     add_topic_arguments,
 )
-from paperwatch.interfaces.cli.commands.evaluate_arguments import add_evaluate_arguments
+from paperwatch.interfaces.cli.commands.evaluate_arguments import EVALUATE_TARGET_READING, add_evaluate_arguments
 from paperwatch.interfaces.cli.commands.numeric_options import hours_window, positive_whole_number, whole_number
 from paperwatch.interfaces.cli.commands.ranking_arguments import add_explain_arguments, add_feedback_arguments
 from paperwatch.models.embedding_model_registry import PINNED_EMBEDDING_MODELS
@@ -109,7 +109,7 @@ NO_NETWORK_COMMAND_NAMES = frozenset(
         "topic",
         "feedback",
         "explain",
-        "evaluate",
+        "evaluate",  # `evaluate ranking`; `evaluate reading` calls the model (egress_policy_name)
         "requests",
     }
 )
@@ -273,7 +273,7 @@ def build_argument_parser() -> argparse.ArgumentParser:
         help="how a raw screening-score floor would have changed which papers were read, and the floor it recommends",
     )
     add_evaluate_arguments(
-        subcommands.add_parser("evaluate", help="measure the ranker against labels (no network, no model server)")
+        subcommands.add_parser("evaluate", help="measure the ranker (offline), or compare two ways of reading papers")
     )
     add_dashboard_arguments(
         subcommands.add_parser(
@@ -296,6 +296,14 @@ def build_argument_parser() -> argparse.ArgumentParser:
     )
     add_run_arguments(run_parser)
     return parser
+
+
+def egress_policy_name(arguments: argparse.Namespace) -> str:
+    """The name a command's egress policy is chosen by: the command's own, except that `evaluate reading` calls the
+    model while `evaluate ranking` may reach nothing."""
+    if arguments.command_name == "evaluate" and arguments.evaluate_target == EVALUATE_TARGET_READING:
+        return "evaluate reading"
+    return str(arguments.command_name)
 
 
 def select_egress_policy_for_command(command_name: str, app_config: AppConfig) -> EgressPolicy | None:
@@ -383,7 +391,7 @@ def _run_command_line(argv: list[str] | None) -> int:
         command_runner = load_command_runner(arguments.command_name)
         app = AppContext.load(arguments.home)
         try:
-            arm_egress_policy_for_command(arguments.command_name, app.config)
+            arm_egress_policy_for_command(egress_policy_name(arguments), app.config)
             return command_runner(app, arguments)
         except sqlite3.OperationalError as sqlite_error:
             if getattr(sqlite_error, "sqlite_errorcode", sqlite3.SQLITE_ERROR) == sqlite3.SQLITE_ERROR:

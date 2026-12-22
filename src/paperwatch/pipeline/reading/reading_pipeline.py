@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor, wait
+from contextlib import closing
 from dataclasses import dataclass
 from typing import Any
 
@@ -98,13 +99,16 @@ def read_paper(
     reading_settings: ReadingSettings,
     screening_settings: ScreeningSettings,
     job_id: str | None,
+    stage_connection: sqlite3.Connection | None = None,
 ) -> CompletedReading:
     """Read the packet's paper and assess it against `topics`. The reading and screening settings choose the
-    comparison anchors the topic assessment sees."""
+    comparison anchors the topic assessment sees. `stage_connection` is the database that keeps the finished stages
+    (default: `app.connection`); a comparison of readings gives a temporary copy (app/reading_evaluation.py)."""
     stage_identity = ReadingStageIdentity(packet.paper_id, packet.review_input_key, packet.reading_plan.plan_sha256)
+    stage_connection = app.connection if stage_connection is None else stage_connection
     section_notes: list[dict[str, Any]] = []
     if not packet.reading_plan.is_single_pass:
-        section_notes = _read_sections(app, packet, stage_identity, job_id)
+        section_notes = _read_sections(app, packet, stage_identity, job_id, stage_connection)
     synthesis = _run_or_load_stage(
         app,
         stage_identity,
@@ -113,6 +117,7 @@ def read_paper(
         _build_reviewer_input(app, packet, section_notes),
         job_id,
         stage_detail={"stage": "synthesis", "section_notes": len(section_notes), "coverage": packet.coverage},
+        stage_connection=stage_connection,
     )
     review_content = synthesis.validated_output
     topic_assessments = assess_reading_against_topics(
@@ -156,7 +161,11 @@ class _SectionThreadContext:
 
 
 def _read_sections(
-    app: ModelWorkContext, packet: ReviewPacket, stage_identity: ReadingStageIdentity, job_id: str | None
+    app: ModelWorkContext,
+    packet: ReviewPacket,
+    stage_identity: ReadingStageIdentity,
+    job_id: str | None,
+    stage_connection: sqlite3.Connection,
 ) -> list[dict[str, Any]]:
     """The notes of every reading section, in section order. Sections do not depend on each other, so up to the
     section reader model's inference slots run at the same time (a local model: one after another); each result
@@ -172,22 +181,22 @@ def _read_sections(
         waiting_sections: list[JobWaitsForBatch] = []
         for position in range(1, len(sections_to_read) + 1):
             try:
-                section_notes.append(_read_one_section(app, packet, stage_identity, job_id, position))
+                section_notes.append(_read_one_section(app, packet, stage_identity, job_id, position, stage_connection))
             except JobWaitsForBatch as batch_wait:  # record every section's request, so they share one batch
                 waiting_sections.append(batch_wait)
         if waiting_sections:
             raise JobWaitsForBatch.combining(waiting_sections)
         return section_notes
 
-    database_file = database_file_of(app.connection)
+    database_file, stage_database_file = database_file_of(app.connection), database_file_of(stage_connection)
 
     def read_section_in_own_thread(position: int) -> dict[str, Any]:
-        thread_connection = connect_database(database_file)
-        try:
+        with (
+            closing(connect_database(database_file)) as thread_connection,
+            closing(connect_database(stage_database_file)) as thread_stage_connection,
+        ):
             thread_context = _SectionThreadContext(app.model_call_settings, thread_connection, app.model_registry)
-            return _read_one_section(thread_context, packet, stage_identity, job_id, position)
-        finally:
-            thread_connection.close()
+            return _read_one_section(thread_context, packet, stage_identity, job_id, position, thread_stage_connection)
 
     with ThreadPoolExecutor(max_workers=parallel_section_count, thread_name_prefix="section-reader") as executor:
         section_futures = [
@@ -205,7 +214,12 @@ def _read_sections(
 
 
 def _read_one_section(
-    app: ModelWorkContext, packet: ReviewPacket, stage_identity: ReadingStageIdentity, job_id: str | None, position: int
+    app: ModelWorkContext,
+    packet: ReviewPacket,
+    stage_identity: ReadingStageIdentity,
+    job_id: str | None,
+    position: int,
+    stage_connection: sqlite3.Connection,
 ) -> dict[str, Any]:
     sections_to_read = packet.reading_plan.sections_to_read
     reading_section = sections_to_read[position - 1]
@@ -232,6 +246,7 @@ def _read_one_section(
             "section_number": reading_section.section_number,
             "section_count": len(packet.reading_plan.all_sections),
         },
+        stage_connection=stage_connection,
     )
     return {
         "section_number": reading_section.section_number,
@@ -248,11 +263,13 @@ def _run_or_load_stage(
     role_input: RoleInput,
     job_id: str | None,
     stage_detail: dict[str, Any] | None = None,
+    stage_connection: sqlite3.Connection | None = None,
 ) -> SavedStageResult:
     """A saved result (an earlier attempt finished this stage) is reused without a model call or activity row. A result
     of a reusable earlier prompt version is used only if it passes the role's current checks on this input."""
+    stage_connection = app.connection if stage_connection is None else stage_connection
     for saved_result in load_saved_stage_results(
-        app.connection,
+        stage_connection,
         stage_identity,
         stage_key,
         (role_definition.prompt_version, *role_definition.reusable_earlier_prompt_versions),
@@ -276,7 +293,7 @@ def _run_or_load_stage(
         role_result.model_response.backend_build,
         role_result.prompt_version,
     )
-    save_stage_result(app.connection, stage_identity, stage_key, role_result.role_name, stage_result, job_id)
+    save_stage_result(stage_connection, stage_identity, stage_key, role_result.role_name, stage_result, job_id)
     return stage_result
 
 

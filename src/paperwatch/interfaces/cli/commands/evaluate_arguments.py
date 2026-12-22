@@ -8,6 +8,8 @@ from pathlib import Path
 DEFAULT_CUTOFFS = (10, 30)  # the same as paperwatch.pipeline.evaluation.ranking_metrics.DEFAULT_CUTOFFS
 DEFAULT_FOLD_COUNT = 4
 EVALUATE_TARGET_RANKING = "ranking"
+EVALUATE_TARGET_READING = "reading"
+DEFAULT_COMPARED_PAPERS = 10
 
 
 def _positive_whole_number(text: str) -> int:
@@ -29,9 +31,27 @@ def _fold_count(text: str) -> int:
 
 def add_evaluate_arguments(evaluate_parser: argparse.ArgumentParser) -> None:
     targets = evaluate_parser.add_subparsers(dest="evaluate_target", required=True, metavar="WHAT")
+    reading_parser = targets.add_parser(
+        EVALUATE_TARGET_READING,
+        help="read papers in one call and section by section, for you to judge (calls the model, takes hours)",
+    )
+    reading_parser.add_argument(
+        "output_path",
+        type=Path,
+        metavar="OUTPUT.md",
+        help="the Markdown file for the pairs; give the same file again to continue a stopped comparison",
+    )
+    reading_parser.add_argument(
+        "--papers",
+        dest="paper_count",
+        type=_positive_whole_number,
+        default=DEFAULT_COMPARED_PAPERS,
+        metavar="N",
+        help="how many papers to compare, the last read first (default %(default)s)",
+    )
     ranking_parser = targets.add_parser(
         EVALUATE_TARGET_RANKING,
-        help="score the ranker against labels: a graded corpus (default), or the held-out seeds of this database",
+        help="score the ranker against labels: a graded corpus (default), your own grades, or held-out seeds",
     )
     labels = ranking_parser.add_mutually_exclusive_group()
     labels.add_argument(
@@ -40,6 +60,14 @@ def add_evaluate_arguments(evaluate_parser: argparse.ArgumentParser) -> None:
         type=Path,
         metavar="FILE",
         help="a graded corpus file (default: the corpus that ships with paperwatch)",
+    )
+    labels.add_argument(
+        "--labels",
+        dest="labels_path",
+        type=Path,
+        metavar="FILE.csv",
+        help="your own yes/no grades: the sheet of `paperwatch label-sample` with would_read filled in. They only "
+        "measure the ranking, they never train it",
     )
     labels.add_argument(
         "--held-out-seeds",

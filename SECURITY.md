@@ -57,10 +57,11 @@ These hold in every mode. The tests named in [docs/ARCHITECTURE.md](docs/ARCHITE
    the one operation whose rule says so, with a JSON body of identifiers serialized by the gateway. A path with a dot
    segment is refused.
 3. **Each command runs under one egress policy**, installed before any other work: only `collect` may reach paper
-   providers; `work`, `report`, `reread`, `status` and `doctor` reach only the configured models; `embedder install`
-   reaches only the pinned model's download hosts; `paperwatch run` opens no connection and may start only the Python
-   that runs paperwatch; `demo`, `topic`, `evaluate` and the other local commands reach nothing. `access-check` runs
-   unguarded so that it can prove the operating system blocks what a component must not reach.
+   providers; `work`, `report`, `reread`, `evaluate reading`, `status` and `doctor` reach only the configured models;
+   `embedder install` reaches only the pinned model's download hosts; `paperwatch run` opens no connection and may
+   start only the Python that runs paperwatch; `demo`, `topic`, `evaluate ranking` and the other local commands reach
+   nothing. `access-check` runs unguarded so that it can prove the operating system blocks what a component must not
+   reach.
 4. **Untrusted text stays inert.** Paper text, titles, provider data and model output never appear in a file name, a
    path or a shell command: paths are built from internal ids, and every output write first proves that its resolved
    path is inside its directory. In notes and reports, HTML is neutralised, Markdown syntax escaped, web and e-mail

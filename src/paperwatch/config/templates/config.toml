@@ -363,7 +363,8 @@ maximum_batch_size = 40         # abstracts per model call at most (fewer when t
 [reading]
 section_max_characters = 24000   # passages per reading section (about 7k tokens) at most
 single_pass_max_characters = 0   # longest text read in one direct pass; 0 = one section for a local reviewer
-                                 #   model, as much as fits for a hosted one
+                                 #   model, as much as fits for a hosted one. `paperwatch evaluate reading`
+                                 #   lets you judge both ways on your own papers
 max_sections_per_paper = 10      # reading sections per paper; a longer paper is reviewed as partial_text
 passage_max_characters = 1500    # longer paragraphs are split at sentence ends
 passage_min_characters = 200     # shorter paragraphs are merged with the next one on the same page

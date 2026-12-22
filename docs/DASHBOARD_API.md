@@ -425,7 +425,7 @@ model, role and outcome: `calls`; batch outcomes are `batch_errored`, `batch_exp
 `embedder_identity`, `settings_fingerprint`, `relevance_threshold`, `topic_count`, and `scores`
 `[{configuration, metric, value}]` such as `{"configuration": "full", "metric": "ndcg@10", "value": 0.61}`;
 empty if no evaluation was run; filter with `label_source` = `graded_corpus`, `held_out_seeds`,
-`assessor_ratings`), and `topics` (per active or paused
+`assessor_ratings`, `operator_grades`), and `topics` (per active or paused
 topic: `labels` `{relevant, not_relevant, seed}` and `fusion_fit`).
 
 ### `GET /api/v1/requests` and `/api/v1/requests/<id>`

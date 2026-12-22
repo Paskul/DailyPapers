@@ -1,10 +1,11 @@
 """`paperwatch label-sample OUTPUT.csv [--size 40] [--seed N]` (ranking quality): write a fixed,
 shuffled sample of screened candidates WITHOUT scores for the operator to mark "would read" and why. Read-only on the
-database; never overwrites an existing file."""
+database; never overwrites an existing file. `paperwatch evaluate ranking --labels` reads the filled-in sheet."""
 
 from __future__ import annotations
 
 import argparse
+import shlex
 import sys
 
 from paperwatch.app.context import AppContext
@@ -33,5 +34,9 @@ def run_label_sample_command(app: AppContext, arguments: argparse.Namespace) -> 
         f"wrote {count_noun(len(sample), 'candidate')} across {count_noun(topic_count, 'topic')} to "
         f"{arguments.output_path} (seed "
         f"{arguments.sample_seed}); fill in would_read (yes/no) and reason before looking at any score"
+    )
+    print(
+        "then measure the ranking against your grades: "
+        f"paperwatch evaluate ranking --labels {shlex.quote(str(arguments.output_path))}"
     )
     return 0

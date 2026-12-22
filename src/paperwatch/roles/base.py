@@ -64,7 +64,7 @@ from paperwatch.core.errors import (
     PaperwatchError,
     SpendLimitReached,
 )
-from paperwatch.core.worker_stop import interruptible_model_wait
+from paperwatch.core.worker_stop import interruptible_model_wait, wait_for_stop_request
 from paperwatch.models.hosted_call_worst_case import worst_case_call_cost_usd
 from paperwatch.models.inference_gate import inference_slot_paths, waits_for_report_reservation
 from paperwatch.models.inference_lock import hold_one_inference_slot
@@ -170,6 +170,9 @@ class ModelCallSettings:
     # Where the processes' liveness locks are (storage.process_liveness); None: a running reservation is taken as
     # running whatever happened to its process.
     process_run_dir: Path | None = None
+    # How long to leave the model's slot free before each call. The lock is not fair (models/inference_reservation.py):
+    # a long run beside the worker (app/reading_evaluation.py) sets this, so that a waiting worker goes first.
+    pause_before_call_seconds: float = 0.0
 
     def limits_for_role(self, role_name: str) -> RoleLimits:
         return look_up_role_limits(self.role_limits, role_name)
@@ -369,6 +372,7 @@ def run_role_once(
             hosted_call.worst_case_usd,
             model_call_settings.process_is_alive,
         )
+    wait_for_stop_request(model_call_settings.pause_before_call_seconds)  # a stop is raised by the model wait below
     call_started_at = utc_now_timestamp()
     call_started_monotonic = time.monotonic()
     model_response: StructuredResponse | None = None

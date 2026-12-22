@@ -3,6 +3,8 @@
     evaluate_graded_corpus   loads a graded corpus into a scratch database and measures the ranker against its grades
     evaluate_held_out_seeds  measures the ranker on the user's own database, on a private in-memory copy of it: the
                              held-out seeds, and the assessor's ratings of the papers that were read
+    evaluate_operator_grades measures the stored ranking of that database against a person's yes/no grades (a filled-in
+                             label sheet); no screening runs, so it only reads
     record_ranking_result    appends a result to the database's stored runs (the only write)
 
 The user's database is only read: screening writes its scores into the scratch database or the in-memory copy, which
@@ -11,10 +13,11 @@ are discarded. Nothing here reaches the network, and no model server is needed (
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -24,8 +27,11 @@ from paperwatch.core.clock import utc_now_timestamp
 from paperwatch.core.graded_corpus import GradedCorpus, load_graded_corpus
 from paperwatch.core.identifiers import RANKING_EVALUATION_RUN_ID_PREFIX, new_internal_id
 from paperwatch.models.text_embedders import TextEmbedder, configured_embedder_identity, load_text_embedder
+from paperwatch.pipeline.evaluation.label_sheet import LabelSheet
+from paperwatch.pipeline.evaluation.operator_grades import OperatorGrades, build_operator_grade_cases
 from paperwatch.pipeline.evaluation.ranking_benchmark import (
     BenchmarkResult,
+    RankingCase,
     read_stored_mean_metrics,
     run_ranking_benchmark,
 )
@@ -50,8 +56,10 @@ from paperwatch.topics.active_topics import load_active_topics
 LABEL_SOURCE_GRADED_CORPUS = "graded_corpus"
 LABEL_SOURCE_HELD_OUT_SEEDS = "held_out_seeds"
 LABEL_SOURCE_ASSESSOR_RATINGS = "assessor_ratings"
+LABEL_SOURCE_OPERATOR_GRADES = "operator_grades"
 CORPUS_RELEVANCE_THRESHOLD = 3.0  # grades 3 and 4 of the corpus's 0-4 scale: "highly relevant"
 HELD_OUT_RELEVANCE_THRESHOLD = 1.0  # a hidden seed has grade 1, everything else 0
+WOULD_READ_THRESHOLD = 1.0  # a person's yes has grade 1, a no 0
 SCRATCH_DATABASE_NAME = "ranking-evaluation.sqlite3"
 
 
@@ -189,6 +197,47 @@ def evaluate_held_out_seeds(
             )
         )
     return results
+
+
+def evaluate_operator_grades(
+    connection: sqlite3.Connection,
+    screening_settings: ScreeningSettings,
+    label_sheet: LabelSheet,
+    options: RankingEvaluationOptions = RankingEvaluationOptions(),
+    *,
+    with_triage_labels: bool = False,
+) -> tuple[OperatorGrades, BenchmarkResult | None]:
+    """What the sheet's grades are, and every configuration measured against them (None when no topic has both a yes
+    and a no). `connection` is only read. `with_triage_labels`: abstract triage is on, so its ratings are labels of the
+    learned fusion here as in promotion; the grades never are."""
+    configurations = build_ranking_configurations(screening_settings, options.fusion_modes)
+    grades, case_set = build_operator_grade_cases(
+        connection,
+        load_active_topics(connection),
+        screening_settings,
+        label_sheet,
+        with_triage_labels=with_triage_labels,
+    )
+    if not case_set.cases:
+        return grades, None
+    return grades, run_ranking_benchmark(
+        case_set.cases,
+        screening_settings,
+        configurations,
+        label_source=LABEL_SOURCE_OPERATOR_GRADES,
+        label_source_detail=f"grades={_hash_of_grades(case_set.cases)}",
+        embedder_identity=configured_embedder_identity(screening_settings),
+        cutoffs=options.cutoffs,
+        relevance_threshold=WOULD_READ_THRESHOLD,
+        notes=case_set.notes,
+        skipped_topics=case_set.skipped_topics,
+    )
+
+
+def _hash_of_grades(cases: Sequence[RankingCase]) -> str:
+    """Names the measured grades: the next run is compared with this one only when it measures the same ones."""
+    measured = sorted((case.topic_key, paper_id, grade) for case in cases for paper_id, grade in case.grades.items())
+    return hashlib.sha256(json.dumps(measured).encode("utf-8")).hexdigest()[:16]
 
 
 def record_ranking_result(connection: sqlite3.Connection, result: BenchmarkResult) -> str:

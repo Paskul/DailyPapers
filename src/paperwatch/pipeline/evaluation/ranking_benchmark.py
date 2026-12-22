@@ -38,13 +38,21 @@ SETTINGS_LEFT_OUT_OF_FINGERPRINT = frozenset({"embedding_model_dir", "embedding_
 
 @dataclass(frozen=True)
 class RankingCase:
-    """One topic's pool and answer key. `grades` holds only papers of the pool; a paper without a grade scores 0."""
+    """One topic's pool and answer key. `grades` holds only papers of the pool; a paper without a grade scores 0.
+
+    With `only_graded_papers` nothing is assumed about a paper without a grade: the whole pool is ranked, then the
+    order is cut to the graded papers. Its pairs in the right order are counted, and it is measured at a cutoff k only
+    when more than k papers are graded (with k or fewer, every order has the same papers in its top k)."""
 
     topic_key: str
     case_label: str  # e.g. "all papers" or "fold 2 of 4"
     pool: RankablePool
     grades: dict[str, float]
     stable_names: dict[str, str]  # paper id -> a name that does not change between runs, for tie-breaking
+    only_graded_papers: bool = False
+
+    def measurable_cutoffs(self, cutoffs: Sequence[int]) -> list[int]:
+        return [cutoff for cutoff in cutoffs if not self.only_graded_papers or cutoff < len(self.grades)]
 
 
 @dataclass(frozen=True)
@@ -154,6 +162,8 @@ def _ordered(
     order = rank_case(case, screening_settings, diverse_prefix_length=depth)
     if configuration.kind == ConfigurationKind.ORACLE_TRIAGE:
         return oracle_triage_order(order, case.grades)
+    if case.only_graded_papers:
+        return [paper_id for paper_id in order if paper_id in case.grades]
     return order
 
 
@@ -193,8 +203,9 @@ def run_ranking_benchmark(
                 compute_ranking_metrics(
                     _ordered(case, configuration, configured_settings, max(cutoffs)),
                     case.grades,
-                    cutoffs=cutoffs,
+                    cutoffs=case.measurable_cutoffs(cutoffs),
                     relevance_threshold=relevance_threshold,
+                    count_pairs=case.only_graded_papers,
                 )
             )
         per_topic = {topic_key: average_ranking_metrics(metrics) for topic_key, metrics in metrics_by_topic.items()}

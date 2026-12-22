@@ -7,9 +7,10 @@ Topic keys are the user's own text, so they are shown with every non-printable c
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 
 from paperwatch.pipeline.evaluation.ranking_benchmark import BenchmarkResult, ConfigurationResult
-from paperwatch.pipeline.evaluation.ranking_metrics import RankingMetrics
+from paperwatch.pipeline.evaluation.ranking_metrics import PAIRS_COMPARED_METRIC, PAIRS_IN_ORDER_METRIC
 
 HASHING_EMBEDDER_IDENTITY_PREFIX = "hashing"
 HASHING_EMBEDDER_WARNING = (
@@ -20,6 +21,7 @@ LABEL_SOURCE_DESCRIPTIONS = {
     "graded_corpus": "the graded corpus (invented papers with an intended relevance per topic)",
     "held_out_seeds": "held-out seeds (hidden seed papers ranked among every stored candidate)",
     "assessor_ratings": "assessor ratings (the screening order of the papers that were read, against their ratings)",
+    "operator_grades": "your own grades (the would_read column of a label sheet; only graded papers are measured)",
 }
 FULL_RANKER_KIND = "full_ranker"
 
@@ -29,29 +31,62 @@ def printable(untrusted_text: str) -> str:
     return "".join(character if character.isprintable() else "?" for character in untrusted_text)
 
 
-def _metric_columns(cutoffs: Sequence[int]) -> list[tuple[str, str]]:
-    """(flat metric name, column heading): recall@k for each k, then MRR, then nDCG@k for each k."""
+@dataclass(frozen=True)
+class _MetricColumn:
+    name: str  # of the flat metric (RankingMetrics.as_flat_dict)
+    heading: str
+    decimals: int = 3
+
+    def cell(self, metrics: Mapping[str, float | None]) -> str:
+        value = metrics.get(self.name)
+        if value is None:
+            return "-"
+        compared = metrics.get(PAIRS_COMPARED_METRIC) if self.name == PAIRS_IN_ORDER_METRIC else None
+        return f"{value:.{self.decimals}f}" + (f" of {compared:.0f}" if compared is not None else "")
+
+    def change(self, metrics: Mapping[str, float | None], previous_metrics: Mapping[str, float]) -> str:
+        value, previous_value = metrics.get(self.name), previous_metrics.get(self.name)
+        return "-" if value is None or previous_value is None else f"{value - previous_value:+.{self.decimals}f}"
+
+
+FIRST_RANK_COLUMN = _MetricColumn("first_relevant_rank", "first rank", 1)
+
+
+def _metric_columns(result: BenchmarkResult) -> list[_MetricColumn]:
+    """recall@k for each k, then MRR, then nDCG@k for each k. A person's yes/no grades are few, so for them the pairs in
+    order come first, as counts, the rest has two decimals, and a cutoff no topic has enough grades for is not shown
+    (nor is MRR when there is none left)."""
+    if not _counts_pairs(result):
+        return _cutoff_columns(result.cutoffs, decimals=3)
+    measured_cutoffs = sorted(result.configurations[0].mean.recall)
     return [
-        *((f"recall@{cutoff}", f"recall@{cutoff}") for cutoff in cutoffs),
-        ("mrr", "MRR"),
-        *((f"ndcg@{cutoff}", f"nDCG@{cutoff}") for cutoff in cutoffs),
+        _MetricColumn(PAIRS_IN_ORDER_METRIC, "pairs in order", 0),
+        *(_cutoff_columns(measured_cutoffs, decimals=2) if measured_cutoffs else []),
     ]
 
 
-def _format_table(header: Sequence[str], rows: Sequence[Sequence[str]]) -> list[str]:
+def _cutoff_columns(cutoffs: Sequence[int], *, decimals: int) -> list[_MetricColumn]:
+    return [
+        *(_MetricColumn(f"recall@{cutoff}", f"recall@{cutoff}", decimals) for cutoff in cutoffs),
+        _MetricColumn("mrr", "MRR", decimals),
+        *(_MetricColumn(f"ndcg@{cutoff}", f"nDCG@{cutoff}", decimals) for cutoff in cutoffs),
+    ]
+
+
+def _counts_pairs(result: BenchmarkResult) -> bool:
+    return bool(result.configurations) and result.configurations[0].mean.pairs is not None
+
+
+def format_table(header: Sequence[str], rows: Sequence[Sequence[str]]) -> list[str]:
+    """Aligned lines: the first column to the left, the others to the right."""
     widths = [max(len(header[column]), *(len(row[column]) for row in rows)) for column in range(len(header))]
 
     def line(cells: Sequence[str]) -> str:
         return "  ".join(
             [cells[0].ljust(widths[0]), *(cell.rjust(width) for cell, width in zip(cells[1:], widths[1:]))]
-        )
+        ).rstrip()
 
     return [line(header), *(line(row) for row in rows)]
-
-
-def _value(metrics: Mapping[str, float | None], name: str, template: str = "{:.3f}") -> str:
-    value = metrics.get(name)
-    return "-" if value is None else template.format(value)
 
 
 def format_ranking_report(
@@ -61,50 +96,49 @@ def format_ranking_report(
     previous_same_settings: bool = False,
     previous_mean_metrics: Mapping[str, Mapping[str, float]] | None = None,
 ) -> list[str]:
-    columns = _metric_columns(result.cutoffs)
+    columns = _metric_columns(result)
     lines = [
         f"Ranking benchmark on {LABEL_SOURCE_DESCRIPTIONS.get(result.label_source, result.label_source)}",
         (
-            f"Embedder: {result.embedder_identity}; topics measured: {len(result.topics_evaluated)}; "
-            f"relevant = grade {result.relevance_threshold:g} or more; "
-            f"settings fingerprint {result.settings_fingerprint[:12]}"
+            f"Embedder: {result.embedder_identity}; topics measured: {len(result.topics_evaluated)}; relevant = "
+            + ("you would read it" if _counts_pairs(result) else f"grade {result.relevance_threshold:g} or more")
+            + f"; settings fingerprint {result.settings_fingerprint[:12]}"
         ),
     ]
     if result.embedder_identity.startswith(HASHING_EMBEDDER_IDENTITY_PREFIX):
         lines.append(f"NOTE: {HASHING_EMBEDDER_WARNING}")
     lines.append("")
-    lines += _format_table(
-        ["configuration", *(heading for _name, heading in columns)],
+    lines += format_table(
+        ["configuration", *(column.heading for column in columns)],
         [
-            [
-                result_row.configuration.name,
-                *(_value(result_row.mean.as_flat_dict(), name) for name, _heading in columns),
-            ]
+            [result_row.configuration.name, *(column.cell(result_row.mean.as_flat_dict()) for column in columns)]
             for result_row in result.configurations
         ],
     )
     headline = _headline_configuration(result)
     if headline is not None:
         lines += ["", f"Per topic, configuration {headline.configuration.name}:"]
-        lines += _format_table(
-            ["topic", *(heading for _name, heading in columns), "first rank"],
+        topic_columns = [*columns, FIRST_RANK_COLUMN]
+        lines += format_table(
+            ["topic", *(column.heading for column in topic_columns)],
             [
-                [
-                    printable(topic_key),
-                    *(_value(metrics.as_flat_dict(), name) for name, _heading in columns),
-                    _value(metrics.as_flat_dict(), "first_relevant_rank", "{:.1f}"),
-                ]
+                [printable(topic_key), *(column.cell(metrics.as_flat_dict()) for column in topic_columns)]
                 for topic_key, metrics in headline.per_topic.items()
             ],
         )
-        lines += ["", f"nDCG@{result.cutoffs[0]} per topic and configuration:"]
-        lines += _format_table(
+        compared_column = (
+            _MetricColumn(PAIRS_IN_ORDER_METRIC, "Pairs in order", 0)
+            if _counts_pairs(result)
+            else _MetricColumn(f"ndcg@{result.cutoffs[0]}", f"nDCG@{result.cutoffs[0]}")
+        )
+        lines += ["", f"{compared_column.heading} per topic and configuration:"]
+        lines += format_table(
             ["configuration", *(printable(topic_key) for topic_key in result.topics_evaluated)],
             [
                 [
                     result_row.configuration.name,
                     *(
-                        _per_topic_ndcg(result_row, topic_key, result.cutoffs[0])
+                        compared_column.cell(result_row.per_topic[topic_key].as_flat_dict())
                         for topic_key in result.topics_evaluated
                     ),
                 ]
@@ -114,6 +148,11 @@ def format_ranking_report(
     lines += _format_change(result, columns, previous_run_at, previous_same_settings, previous_mean_metrics)
     lines += [
         f"Not measured: {printable(topic_key)}: {printable(reason)}" for topic_key, reason in result.topics_skipped
+    ]
+    lines += [
+        f"Not measured: the top {cutoff}: no topic has more than {cutoff} graded papers (`--k` takes a smaller number)"
+        for cutoff in result.cutoffs
+        if _counts_pairs(result) and cutoff not in result.configurations[0].mean.recall
     ]
     lines += [f"Note: {note}" for note in result.notes]
     return lines
@@ -127,14 +166,9 @@ def _headline_configuration(result: BenchmarkResult) -> ConfigurationResult | No
     return result.configurations[0] if result.configurations else None
 
 
-def _per_topic_ndcg(configuration_result: ConfigurationResult, topic_key: str, cutoff: int) -> str:
-    topic_metrics: RankingMetrics | None = configuration_result.per_topic.get(topic_key)
-    return "-" if topic_metrics is None else f"{topic_metrics.ndcg[cutoff]:.3f}"
-
-
 def _format_change(
     result: BenchmarkResult,
-    columns: Sequence[tuple[str, str]],
+    columns: Sequence[_MetricColumn],
     previous_run_at: str | None,
     previous_same_settings: bool,
     previous_mean_metrics: Mapping[str, Mapping[str, float]] | None,
@@ -152,13 +186,9 @@ def _format_change(
         if previous_metrics is None:
             continue
         current_metrics = result_row.mean.as_flat_dict()
-        cells = []
-        for name, _heading in columns:
-            current_value, previous_value = current_metrics.get(name), previous_metrics.get(name)
-            cells.append(
-                "-" if current_value is None or previous_value is None else f"{current_value - previous_value:+.3f}"
-            )
-        rows.append([result_row.configuration.name, *cells])
+        rows.append(
+            [result_row.configuration.name, *(column.change(current_metrics, previous_metrics) for column in columns)]
+        )
     if not rows:
         return [*lines, "no configuration of the earlier run is in this one."]
-    return [*lines, *_format_table(["configuration", *(heading for _name, heading in columns)], rows)]
+    return [*lines, *format_table(["configuration", *(column.heading for column in columns)], rows)]

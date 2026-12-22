@@ -1,6 +1,6 @@
-"""The reads behind the evaluation tools: model capacity, the hand-label sample, and the screening calibration
-(read-only on `model_calls`, `reviews`, `jobs`, `candidate_topic_scores`, `paper_promotions`, `paper_aliases`,
-`review_topic_assessments`). The arithmetic and the reports are in `paperwatch.pipeline.evaluation`.
+"""The reads behind the evaluation tools: model capacity, the hand-label sample, the screening calibration, and the
+comparison of readings (read-only on `model_calls`, `reviews`, `jobs`, `candidate_topic_scores`, `paper_promotions`,
+`paper_aliases`, `review_topic_assessments`). The arithmetic and the reports are in `paperwatch.pipeline.evaluation`.
 
 A "window" is a pair of stored UTC timestamps, both ends inclusive.
 """
@@ -184,5 +184,58 @@ def load_reviewed_paper_topic_scores(connection: sqlite3.Connection) -> list[Rev
                                                WHERE latest.review_id = review.review_id
                                                  AND latest.topic_id = score.topic_id)
                ORDER BY score.topic_id, score.paper_id"""
+        )
+    ]
+
+
+@dataclass(frozen=True)
+class ReadingCall:
+    """One model call of a reading, as the comparison of readings needs it."""
+
+    prompt_version: str
+    outcome: str
+    note: str | None  # an accepted answer: what the host corrected; otherwise the error
+    model_identity: str | None
+    model_seconds: float  # the server's own timings if it reports them, else the call with its wait for a turn
+    prompt_tokens: int
+    answer_tokens: int
+
+
+def load_reading_calls(connection: sqlite3.Connection, reading_id: str) -> list[ReadingCall]:
+    """The section reader's and the reviewer's calls of one reading, in the order they were made, without those that
+    never got an answer because the model was busy or down. `reading_id` is what the log holds as the job."""
+    return [
+        ReadingCall(
+            prompt_version=row["prompt_version"],
+            outcome=row["outcome"],
+            note=row["error_message"],
+            model_identity=row["model_identity"],
+            model_seconds=row["model_seconds"],
+            prompt_tokens=row["prompt_tokens"],
+            answer_tokens=row["answer_tokens"],
+        )
+        for row in connection.execute(
+            """SELECT prompt_version, outcome, error_message, model_identity,
+                      COALESCE(prompt_seconds + generation_seconds, duration_seconds) AS model_seconds,
+                      COALESCE(input_tokens, 0) + COALESCE(cache_read_tokens, 0)
+                        + COALESCE(cache_write_tokens, 0) AS prompt_tokens,
+                      COALESCE(output_tokens, 0) AS answer_tokens
+               FROM model_calls WHERE job_id = ? AND role_name IN ('section_reader', 'reviewer')
+                 AND outcome NOT IN ('lock_timeout', 'unavailable') ORDER BY started_at, call_id""",
+            (reading_id,),
+        )
+    ]
+
+
+def load_newest_full_text_review_ids(connection: sqlite3.Connection) -> list[str]:
+    """The newest review of every paper whose newest review read the full text, latest first."""
+    return [
+        row["review_id"]
+        for row in connection.execute(
+            """SELECT review_id FROM reviews AS review
+               WHERE coverage = 'full_text'
+                 AND review_id = (SELECT newest.review_id FROM reviews AS newest WHERE newest.paper_id = review.paper_id
+                                  ORDER BY newest.completed_at DESC, newest.review_id DESC LIMIT 1)
+               ORDER BY completed_at DESC, review_id"""
         )
     ]

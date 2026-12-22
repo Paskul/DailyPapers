@@ -223,6 +223,7 @@ class AppContext:
     connection: sqlite3.Connection
     model_registry: ModelRegistry
     sends_model_calls_directly: bool = False  # `work --now`: no call waits for a batch
+    pause_before_call_seconds: float = 0.0  # `evaluate reading`: a worker that waits for the model goes first
 
     @classmethod
     def load(cls, home_dir: Path, *, model_backend: ModelBackend | None = None) -> AppContext:
@@ -253,7 +254,9 @@ class AppContext:
 
     @property
     def model_call_settings(self) -> ModelCallSettings:
-        settings = model_call_settings(self.config)
+        settings = dataclasses.replace(
+            model_call_settings(self.config), pause_before_call_seconds=self.pause_before_call_seconds
+        )
         if self.sends_model_calls_directly and settings.batch_calls is not None:
             return dataclasses.replace(settings, batch_calls=dataclasses.replace(settings.batch_calls, allowed=False))
         return settings
