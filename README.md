@@ -216,7 +216,11 @@ deployment: see [Setup script](#setup-script-and-the-hardened-linux-deployment).
    as soon as the ratings arrive, at the latest 60 minutes after the collect started.
 4. **Read.** The worker (`paperwatch work`) reads each promoted paper (its full text when the extractor can read it,
    else its abstract) in bounded sections, and writes a review in which every claim quotes the passage it comes from.
-   Code checks every quotation and every number against the paper's text and rejects what it cannot find. It scores
+   Code checks every quotation, and the value of every number written in digits, against the passages the claim cites,
+   and rejects what it cannot find there. The spelling may differ ("1e-4" for "1 × 10−4"). Not checked: units and
+   percent signs, numbers written as words ("three"), digits that only name something ("Table 3", "GPT-4"), and the
+   exponent of a letter ("n^2"); a label of one digit, such as "step 2", is refused only when the cited passages
+   number their steps and have no step 2. The worker also scores
    the paper 0 to 100 for each topic, follows important references and compares papers on the same question. A
    comparison is queued only for a review whose best topic score reaches `[report] minimum_reading_priority`, so the
    daily comparison limit goes to papers the report shows; its partner is the closest comparable review and need not

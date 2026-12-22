@@ -115,6 +115,9 @@ An installation made from an earlier development version needs the steps in
 - The worker runs several jobs at once, bounded by each model's slots, and reads a paper's sections side by side.
 - The host corrects citations where that needs no guessing before it rejects an answer, and keeps the answers it
   rejected or corrected. A number in a claim must be stated by a cited passage.
+- The check of numbers no longer lets a wrong one through after words such as "level", "step" or "case", and no longer
+  refuses a true one for its spelling in the PDF ("10, 000", "1 × 10−4", "3-5x", a superscript the PDF text lost). A
+  quotation may differ in spacing or leave out a citation mark; one that is cut inside a word or a number is refused.
 
 ### Dashboard
 

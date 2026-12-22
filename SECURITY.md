@@ -48,9 +48,10 @@ These hold in every mode. The tests named in [docs/ARCHITECTURE.md](docs/ARCHITE
 
 1. **The model has no tools and chooses only among what it was offered.** Every request carries plain data and a
    JSON schema that forbids unknown fields; no request carries tools. Every id in an answer is checked against the ids
-   in its input, and again before it is stored. Every quoted passage is checked against the paper's own text, every
-   number in a claim against the cited passages. Reasoning markup is removed from a local model's answer only where it
-   stands before the answer; text inside the answer is never altered.
+   in its input, and again before it is stored. Every quoted passage is checked against the paper's own text, and the
+   value of every number a claim writes in digits against the cited passages (step 4 in [README.md](README.md) names
+   what is not checked, such as units and "Table 3"). Reasoning markup is removed from a local model's answer only
+   where it stands before the answer; text inside the answer is never altered.
 2. **Requests to paper providers are built by code.** Every request goes through one gateway, using an operation
    defined in the read-only `providers/provider_rules.toml`: an allow-listed host and path, fixed parameters, a
    request budget, spacing, and a row in the outbound request log with credentials redacted. HTTPS GET, or POST for
@@ -192,8 +193,9 @@ finished). Text about another paper reaches the assessor bounded in length, on o
 characters, and labelled as data.
 
 Someone who writes paper text cannot make the evidence check use unbounded time or memory with a long number or
-exponent, cannot have a number in a claim pass as backed by a number word, a bare integer or a table or section
-label, and cannot stall collection or report writing with a run of characters chosen to slow a regular expression.
+exponent, cannot have "100%" in a claim pass as backed by "one" or "1", nor a value as backed by the number of a table,
+a section or a step, and cannot stall collection or report writing with a run of characters chosen to slow a regular
+expression.
 
 ## When two records are the same paper
 

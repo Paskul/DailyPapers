@@ -25,9 +25,9 @@ from paperwatch.roles.evidence_checks import (
     MINIMUM_EXCERPT_WORDS,
     check_excerpt_matches_passage,
     check_numbers_occur_in_passages,
+    find_first_position_stating_any_of,
     find_numbers_backed_by_passage,
     number_is_backed,
-    text_states_any_of,
 )
 
 HOST_QUOTE_WORDS = 30  # the length of a quotation the host takes to show where a number is stated
@@ -137,17 +137,15 @@ def quote_stating_numbers(passage_text: str, numbers: list[str]) -> str | None:
     """A short quotation, word for word, of the first sentence of the passage that states one of `numbers` (the
     HOST_QUOTE_WORDS words around the number when the sentence is longer), which itself states every one of
     `numbers` its sentence states; None if no sentence gives a quotation that passes the excerpt and number rules
-    (e.g. every candidate contains '...')."""
+    (e.g. every candidate is shorter than a quotation may be)."""
     for sentence in SENTENCE_BOUNDARY_PATTERN.split(passage_text):
         backed_numbers = find_numbers_backed_by_passage(sentence)
         if not any(number_is_backed(number, backed_numbers) for number in numbers):
             continue
         words = sentence.split()
         if len(words) > min(HOST_QUOTE_WORDS, MAXIMUM_EXCERPT_WORDS):
-            number_word_index = next(
-                (word_index for word_index, word in enumerate(words) if text_states_any_of(word, numbers)),
-                0,
-            )
+            number_position = find_first_position_stating_any_of(sentence, numbers) or 0
+            number_word_index = len(sentence[: number_position + 1].split()) - 1
             first_word = max(0, min(number_word_index - HOST_QUOTE_WORDS // 2, len(words) - HOST_QUOTE_WORDS))
             words = words[first_word : first_word + HOST_QUOTE_WORDS]
         quotation = " ".join(words)

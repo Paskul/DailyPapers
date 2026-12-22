@@ -29,6 +29,7 @@ notes so the reader can check.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -39,11 +40,10 @@ from paperwatch.core.text_normalization import content_words
 from paperwatch.roles.evidence_checks import (
     find_numbers_backed_by_passage,
     find_numbers_needing_evidence,
-    normalize_excerpt_for_matching,
-    normalize_for_matching,
     number_is_backed,
     number_value_text,
 )
+from paperwatch.roles.quotation_matching import QuotableText
 
 READING_PRIORITY_CHANGE_FOR_UPDATE = 10  # points on the 0-100 scale
 ASSUMPTION_MATCH_OVERLAP = 0.5  # shared words / words of the smaller statement, for "the same assumption"
@@ -182,8 +182,8 @@ class _VersionText:
         self._text = text
 
     @cached_property
-    def _comparison_form(self) -> str:
-        return normalize_for_matching(self._text)
+    def _quotable_text(self) -> QuotableText:
+        return QuotableText(self._text)
 
     @cached_property
     def _letters_and_digits(self) -> str:
@@ -201,7 +201,7 @@ class _VersionText:
         return [(window, content_words(window)) for window in windows]
 
     def quotes(self, excerpt: str) -> bool:
-        return normalize_excerpt_for_matching(excerpt) in self._comparison_form
+        return self._quotable_text.holds(excerpt)
 
     def states_number(self, number: str) -> bool:
         return number_is_backed(number, self._stated_numbers)
@@ -236,7 +236,8 @@ def split_into_sentences(text: str) -> list[str]:
 
 
 def _letters_and_digits(text: str) -> str:
-    return "".join(character for character in normalize_for_matching(text) if character.isalnum())
+    """`text` without spacing, signs and accents, which two extractions of one sentence may print differently."""
+    return "".join(filter(str.isalnum, unicodedata.normalize("NFKD", text).casefold()))
 
 
 def _result_numbers_missing_in(other_text: _VersionText, review_content: dict[str, Any]) -> list[str]:
