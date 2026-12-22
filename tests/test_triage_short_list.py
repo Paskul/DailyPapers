@@ -209,8 +209,17 @@ def test_a_paper_the_model_gave_up_on_leaves_the_list_and_its_topic_does_not_wai
         collect(app)
     assert given_up_paper_ids(app) == {poisoned_id}
     work_until_idle(app)
-    searching_collect(app, tmp_path, await_ratings=True)
-    assert poisoned_id not in {paper_id for paper_id, _key in shortlist(app, topic_id)}
+    # Offered after the latest rating, it keeps its place (the model may be what fails), and nothing waits for it. Once
+    # the model has rated another paper since, it leaves.
+    for last_offered_at, keeps_its_place in (("2099-01-01T00:00:00Z", True), ("2026-01-01T00:00:00Z", False)):
+        with write_transaction(app.connection):
+            app.connection.execute(
+                "UPDATE abstract_triage_ratings SET last_offered_at = ? WHERE paper_id = ?",
+                (last_offered_at, poisoned_id),
+            )
+        searching_collect(app, tmp_path, await_ratings=True)
+        assert (poisoned_id in {paper_id for paper_id, _key in shortlist(app, topic_id)}) is keeps_its_place
+        assert topic_run(app, topic_id)["slots_awaiting_ratings"] == 0
     app.close()
 
 

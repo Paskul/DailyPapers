@@ -20,9 +20,9 @@ from paperwatch.roles.quotation_matching import quotation_occurs_in
 from paperwatch.security.markdown_safety import defang_web_addresses, escape_untrusted_inline_text
 from paperwatch.topics.seeds.csl_json_items import parse_csl_json_export
 
-# Coverage on Python 3.12 traces every line, which makes the same linear work several times slower; the runs without
-# coverage (Python 3.13, 3.14 and macOS in CI) keep the strict budget.
-TIME_BUDGET_SECONDS = 1.0 if sys.gettrace() is None else 5.0
+# A pattern that rescans takes minutes. The linear ones take up to 0.3 s, and 1.3 s was seen on a busy machine. Coverage
+# on Python 3.12 traces every line, which makes the same work several times slower.
+TIME_BUDGET_SECONDS = 2.0 if sys.gettrace() is None else 5.0
 
 
 def seconds_taken(function, *arguments) -> float:

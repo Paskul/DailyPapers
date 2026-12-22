@@ -95,9 +95,16 @@ def compare(app, output_path: Path, paper_count: int = 10) -> tuple[ComparisonFi
 
 
 def table_contents(app) -> dict[str, list[tuple]]:
+    """Every table's rows, without the time of a service's last success, which each model call moves."""
     table_names = [row["name"] for row in app.connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
     return {
-        name: sorted((tuple(row) for row in app.connection.execute(f'SELECT * FROM "{name}"')), key=repr)  # noqa: S608  # names read from the schema
+        name: sorted(
+            (
+                tuple(row[column] for column in row.keys() if (name, column) != ("service_state", "last_success_at"))  # noqa: SIM118  # iterating a sqlite3.Row gives values
+                for row in app.connection.execute(f'SELECT * FROM "{name}"')  # noqa: S608  # names read from the schema
+            ),
+            key=repr,
+        )
         for name in table_names
     }
 
