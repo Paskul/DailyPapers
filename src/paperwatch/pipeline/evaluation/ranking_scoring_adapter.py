@@ -202,9 +202,7 @@ def order_pool(
     diversity = screening_settings.diversity
     if diversity <= 0 or not pool.vectors or diverse_prefix_length <= 0:
         return _without_near_duplicates(scored, pool, screening_settings, diverse_prefix_length) + unscored
-    tracker = RedundancyTracker(
-        {paper_id: pool.vectors[paper_id] for paper_id in scored if paper_id in pool.vectors}, {}
-    )
+    tracker = RedundancyTracker(pool.vectors.get, {})
     remaining = list(scored)
     placed: list[str] = []
     while remaining and len(placed) < diverse_prefix_length:
@@ -228,9 +226,7 @@ def _without_near_duplicates(
     `duplicate_similarity` similar to one placed before it moves behind them (promotion would skip it)."""
     if screening_settings.duplicate_similarity >= 1.0 or not pool.vectors or prefix_length <= 0:
         return order
-    tracker = RedundancyTracker(
-        {paper_id: pool.vectors[paper_id] for paper_id in order if paper_id in pool.vectors}, {}
-    )
+    tracker = RedundancyTracker(pool.vectors.get, {})
     placed: list[str] = []
     skipped: list[str] = []
     for position, paper_id in enumerate(order):

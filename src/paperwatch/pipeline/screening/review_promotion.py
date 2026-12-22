@@ -18,10 +18,11 @@ How papers reach the reading queue:
     worker reads the full text instead of the abstract when the PDF is fetched in the same run.
 The daily limit counts promotions per day of the report timezone, like every daily limit paperwatch sets itself, so the
 papers announced overnight find the new day's slots. The selection plus its queueing commit in one write transaction,
-so two collectors running at once cannot exceed the limit. The ranking itself is computed before
-that transaction (it only reads, and takes seconds on a large pool); inside it, the promoted papers are read again
-and the pools ranked again only if a concurrent run promoted one of their papers meanwhile. Active seeds and withdrawn works are
-never promoted. Source text is then acquired for the promoted papers by the same `collect` run.
+so two collectors running at once cannot exceed the limit. The ranking itself is computed before that transaction (it
+only reads, and takes seconds on a large pool), and so are the vectors of the papers already taken loaded, against
+which near-duplicates are recognized (promotion_diversity.py). Inside it, the promoted papers are read again and the
+pools ranked again only if a concurrent run promoted one of their papers meanwhile. Active seeds and withdrawn works
+are never promoted. Source text is then acquired for the promoted papers by the same `collect` run.
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ import sqlite3
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import partial
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -244,6 +246,10 @@ def promote_screened_candidates(
     taken_when_ranked = load_taken()
     unpromotable_when_ranked = frozenset(load_unpromotable())
     ranking = rank_without(taken_when_ranked, unpromotable_when_ranked)
+    compares_with_taken_papers = screening_settings.diversity > 0 or screening_settings.duplicate_similarity < 1.0
+    taken_papers = TakenPaperVectors(connection, embedder_identity)
+    if compares_with_taken_papers:
+        taken_papers.load(screening_outcome)
     with write_transaction(connection):
         # Re-check inside the transaction: a concurrent collector may have promoted some of these meanwhile (which
         # also makes their possible copies unpromotable). Only then is the ranking computed again, under the lock
@@ -292,14 +298,17 @@ def promote_screened_candidates(
             new_release_share=screening_settings.new_release_share,
             new_release_promotions_today_by_topic_id=new_release_counts,
         )
-        redundancy_tracker = (
-            _build_redundancy_tracker(
-                connection, screening_outcome, promotion_candidates, embedder_identity, frozenset(unpromotable)
+        redundancy_tracker: RedundancyTracker | None = None
+        if compares_with_taken_papers:
+            taken_papers.load(screening_outcome)  # again: only what a concurrent run promoted meanwhile is new
+            redundancy_tracker = RedundancyTracker(
+                partial(_cached_vector_of_candidate, connection, embedder_identity, screening_outcome),
+                {
+                    paper_id: vector
+                    for paper_id, vector in taken_papers.vector_by_paper_id.items()
+                    if paper_id not in unpromotable  # a possible copy is no paper to compare with
+                },
             )
-            if (screening_settings.diversity > 0 or screening_settings.duplicate_similarity < 1.0)
-            and promotion_candidates
-            else None
-        )
         possible_match_partners = load_possible_match_partners(
             connection, [candidate.paper_id for candidate in promotion_candidates]
         )
@@ -545,45 +554,53 @@ def _store_ranking(connection: sqlite3.Connection, ranking: CandidateRanking, mo
             )
 
 
-def _build_redundancy_tracker(
-    connection: sqlite3.Connection,
-    screening_outcome: CandidateScreeningOutcome,
-    promotion_candidates: list[PromotionCandidate],
-    embedder_identity: str,
-    unpromotable_paper_ids: frozenset[str] = frozenset(),
-) -> RedundancyTracker:
-    """Cached vectors of today's candidates and of every paper already taken: read, or promoted and not yet read.
-    An unpromotable paper (a possible copy) is never an anchor."""
-    candidate_texts = {
-        candidate.paper_id: screening_outcome.candidates[candidate.paper_id].document_text
-        for candidate in promotion_candidates
-        if candidate.paper_id in screening_outcome.candidates
-    }
-    taken_texts = {
-        paper_id: paper.document_text
-        for paper_id, paper in screening_outcome.reviewed_papers.items()
-        if paper_id not in unpromotable_paper_ids
-    }
-    unread_promoted_ids = [
-        paper_id
-        for paper_id in load_promoted_unread_paper_ids(connection)
-        if paper_id not in taken_texts and paper_id not in unpromotable_paper_ids
-    ]
-    for record in load_preferred_editions(connection, unread_promoted_ids):
-        taken_texts[record.paper_id] = build_screening_document_text(record.title, record.abstract)
-    hash_by_paper_id = {
-        paper_id: hash_model_input_text(text) for paper_id, text in (candidate_texts | taken_texts).items()
-    }
-    cached_vectors = load_cached_vectors(connection, embedder_identity, set(hash_by_paper_id.values()))
+class TakenPaperVectors:
+    """The cached vectors of every paper already taken: read, or promoted and not yet read."""
 
-    def vectors_of(paper_ids: list[str]) -> dict[str, np.ndarray]:
-        return {
-            paper_id: cached_vectors[hash_by_paper_id[paper_id]]
-            for paper_id in paper_ids
-            if hash_by_paper_id[paper_id] in cached_vectors
+    def __init__(self, connection: sqlite3.Connection, embedder_identity: str) -> None:
+        self._connection = connection
+        self._embedder_identity = embedder_identity
+        self._looked_up: set[str] = set()
+        self.vector_by_paper_id: dict[str, np.ndarray] = {}
+
+    def load(self, screening_outcome: CandidateScreeningOutcome) -> None:
+        """Load what is not loaded yet, so a second call reads only the papers promoted since the first."""
+        text_by_paper_id = {
+            paper_id: paper.document_text
+            for paper_id, paper in screening_outcome.reviewed_papers.items()
+            if paper_id not in self._looked_up
         }
+        self._looked_up |= text_by_paper_id.keys()
+        promoted_paper_ids = set(load_promoted_unread_paper_ids(self._connection)) - self._looked_up
+        self._looked_up |= promoted_paper_ids
+        for record in load_preferred_editions(self._connection, promoted_paper_ids):
+            text_by_paper_id[record.paper_id] = build_screening_document_text(record.title, record.abstract)
+        self.vector_by_paper_id |= _cached_vectors_of_texts(self._connection, self._embedder_identity, text_by_paper_id)
 
-    return RedundancyTracker(vectors_of(sorted(candidate_texts)), vectors_of(sorted(taken_texts)))
+
+def _cached_vectors_of_texts(
+    connection: sqlite3.Connection, embedder_identity: str, text_by_paper_id: dict[str, str]
+) -> dict[str, np.ndarray]:
+    """{paper id: the cached vector of its text}; a paper whose text has none is left out."""
+    hash_by_paper_id = {paper_id: hash_model_input_text(text) for paper_id, text in text_by_paper_id.items()}
+    cached_vectors = load_cached_vectors(connection, embedder_identity, set(hash_by_paper_id.values()))
+    return {
+        paper_id: cached_vectors[text_hash]
+        for paper_id, text_hash in hash_by_paper_id.items()
+        if text_hash in cached_vectors
+    }
+
+
+def _cached_vector_of_candidate(
+    connection: sqlite3.Connection,
+    embedder_identity: str,
+    screening_outcome: CandidateScreeningOutcome,
+    paper_id: str,
+) -> np.ndarray | None:
+    candidate = screening_outcome.candidates.get(paper_id)
+    if candidate is None:
+        return None
+    return _cached_vectors_of_texts(connection, embedder_identity, {paper_id: candidate.document_text}).get(paper_id)
 
 
 def _triage_explanation(

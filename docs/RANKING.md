@@ -617,7 +617,7 @@ measured: the cap of 200 leaves some qualifying works for the next run.
 Promotion ranks every pool before it takes the database's write lock. Inside the lock it only re-reads the promoted
 papers, ranks again if a concurrent run promoted one of the pool's papers meanwhile, stores the scores, chooses and
 queues. Measured on the Mac named at the top, one topic, the hashing embedder, `daily_promotion_limit` 30, and
-diversity 0.3 (the default at the time; it is 0 now, which skips the diversity scan):
+diversity 0.3 (the default at the time):
 
 | Candidates in the pool | Lock held, ranking inside (before) | Lock held, ranking before it (now) | Whole promotion (now) |
 | ---: | ---: | ---: | ---: |
@@ -629,6 +629,19 @@ The whole promotion also became faster. Word counts for BM25 are made once per d
 stops once no later candidate can win, and the screened-out papers are marked in one statement. These give the same
 results as before. Scoring the candidates' text (`collect`'s screening, before promotion) is not included: it
 depends on the embedding model and caches its scores.
+
+The near-duplicate rule needs a paper's similarity to every paper already read, promoted or chosen. Computing it for
+every candidate, one read paper at a time and inside the lock, took longer every month, and other writers give up
+after 10 seconds. Now only the papers the selection reaches are compared (those rated well enough, best first), each
+with all the others in one matrix product, and the vectors of the papers already read are loaded before the lock. The
+choices are the same. Measured with three topics, random vectors of 768 numbers and 60 well-rated papers per topic:
+
+| Candidates | Papers already read | Lock held, every candidate compared (before) | Lock held (now) |
+| ---: | ---: | ---: | ---: |
+| 15,000 | 1,500 | 5.4 s | 0.7 s |
+| 45,000 | 4,500 | 42 s | 2.7 s |
+
+Most of what is left is storing each candidate's scores.
 
 ## The regression guard
 

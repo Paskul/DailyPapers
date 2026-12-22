@@ -422,14 +422,14 @@ def test_diversity_makes_a_near_duplicate_of_a_paper_chosen_in_the_same_run_yiel
     by_score = select_papers_for_promotion(candidates, one_topic_slots(2), 0.0)
     assert [decision.paper_id for decision in by_score] == ["a-original", "b-near-duplicate"]
     diverse = select_papers_for_promotion(
-        candidates, one_topic_slots(2), 0.0, diversity=0.3, redundancy_tracker=RedundancyTracker(vectors, {})
+        candidates, one_topic_slots(2), 0.0, diversity=0.3, redundancy_tracker=RedundancyTracker(vectors.get, {})
     )
     assert [decision.paper_id for decision in diverse] == ["a-original", "c-different"]
     assert diverse[1].redundancy == pytest.approx(0.0) and diverse[1].selection_value == pytest.approx(0.7 * 0.90)
     # Diversity 0 selects exactly by score, tracker or not.
     assert (
         select_papers_for_promotion(
-            candidates, one_topic_slots(2), 0.0, diversity=0.0, redundancy_tracker=RedundancyTracker(vectors, {})
+            candidates, one_topic_slots(2), 0.0, diversity=0.0, redundancy_tracker=RedundancyTracker(vectors.get, {})
         )
         == by_score
     )
@@ -437,9 +437,8 @@ def test_diversity_makes_a_near_duplicate_of_a_paper_chosen_in_the_same_run_yiel
 
 def test_diversity_makes_a_near_duplicate_of_an_already_read_paper_yield_its_slot_and_names_it():
     candidates = [PromotionCandidate("copy-of-read", {"t": 0.95}), PromotionCandidate("new-idea", {"t": 0.85})]
-    tracker = RedundancyTracker(
-        {"copy-of-read": unit_vector(1, 0.02), "new-idea": unit_vector(0, 1)}, {"p_read_before": unit_vector(1, 0)}
-    )
+    vectors = {"copy-of-read": unit_vector(1, 0.02), "new-idea": unit_vector(0, 1)}
+    tracker = RedundancyTracker(vectors.get, {"p_read_before": unit_vector(1, 0)})
     [decision] = select_papers_for_promotion(
         candidates, one_topic_slots(1), 0.0, diversity=0.3, redundancy_tracker=tracker
     )
@@ -459,7 +458,7 @@ def test_diversity_keeps_every_topics_share():
         topic_share_promotions_today_by_topic_id={},
     )
     decisions = select_papers_for_promotion(
-        candidates, slots, 0.0, diversity=0.5, redundancy_tracker=RedundancyTracker(vectors, {})
+        candidates, slots, 0.0, diversity=0.5, redundancy_tracker=RedundancyTracker(vectors.get, {})
     )
     assert [decision.selecting_topic_id for decision in decisions] == ["loud", "quiet", "loud", "quiet"]
 

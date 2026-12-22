@@ -112,7 +112,7 @@ def test_on_a_large_pool_of_mutually_similar_papers_the_defaults_promote_the_bes
     top = [candidate.paper_id for candidate in candidates[:300]]
     similarities = [float(vectors[a] @ vectors[b]) for a in top[:60] for b in top[:60] if a < b]
     assert 0.8 < min(similarities) and max(similarities) < DEFAULTS.duplicate_similarity  # similar, no duplicates
-    promoted = select_with_defaults(candidates, RedundancyTracker(vectors, {}))
+    promoted = select_with_defaults(candidates, RedundancyTracker(vectors.get, {}))
     assert set(promoted) == set(top[: DEFAULTS.daily_promotion_limit])
 
 
@@ -125,7 +125,7 @@ def test_the_old_diversity_default_on_the_same_pool_reaches_far_down_the_ranking
         default_slots(),
         0.0,
         diversity=0.3,
-        redundancy_tracker=RedundancyTracker(vectors, {}),
+        redundancy_tracker=RedundancyTracker(vectors.get, {}),
     )
     worst_rank = max(int(decision.paper_id[1:]) for decision in decisions)
     assert worst_rank > DEFAULTS.daily_promotion_limit + 5
@@ -137,7 +137,7 @@ def test_a_near_duplicate_never_takes_a_slot_and_the_next_paper_does():
     vectors = similar_vectors(paper_ids, spread=0.35, seed=2)
     vectors["p00002"] = vectors["p00001"].copy()  # rank 2 is the same text as rank 1
     taken = {"read-before": vectors["p00005"].copy()}  # rank 5 repeats a paper read earlier
-    promoted = select_with_defaults(candidates, RedundancyTracker(vectors, taken))
+    promoted = select_with_defaults(candidates, RedundancyTracker(vectors.get, taken))
     assert "p00002" not in promoted and "p00005" not in promoted
     assert set(promoted) == set(paper_ids[:32]) - {"p00002", "p00005"}
 
@@ -149,7 +149,7 @@ def test_new_releases_far_down_the_ranking_take_no_reserved_slot_and_those_near_
         candidates,
         default_slots(),
         0.0,
-        redundancy_tracker=RedundancyTracker(vectors, {}),
+        redundancy_tracker=RedundancyTracker(vectors.get, {}),
         new_release_minimum_score=DEFAULTS.new_release_minimum_score,
         new_release_rank_window=DEFAULTS.new_release_rank_window,
         duplicate_similarity=DEFAULTS.duplicate_similarity,
@@ -189,7 +189,7 @@ def test_with_triage_the_rating_comes_first_and_the_fused_order_within_a_rating(
     generator = random.Random(4)
     ratings = {candidate.paper_id: {"t": generator.randint(0, 4)} for candidate in candidates[:90]}
     vectors = similar_vectors([candidate.paper_id for candidate in candidates], spread=0.35, seed=4)
-    promoted = rated_selection(candidates, ratings, tracker=RedundancyTracker(vectors, {}))
+    promoted = rated_selection(candidates, ratings, tracker=RedundancyTracker(vectors.get, {}))
     expected = sorted(
         (paper_id for paper_id, rating in ratings.items() if rating["t"] >= 2),
         key=lambda paper_id: (-ratings[paper_id]["t"], paper_id),
@@ -203,12 +203,12 @@ def test_similarity_never_outweighs_a_rating():
     vectors = similar_vectors(paper_ids, spread=0.05, seed=5)  # all at about 0.997: near-duplicates of each other
     vectors["p00010"] = -vectors["p00001"]  # the one paper unlike the others, rated lower
     ratings = {"p00001": {"t": 4}, "p00002": {"t": 4}, "p00010": {"t": 3}}
-    promoted = rated_selection(candidates, ratings, slots=_slots(2), tracker=RedundancyTracker(vectors, {}))
+    promoted = rated_selection(candidates, ratings, slots=_slots(2), tracker=RedundancyTracker(vectors.get, {}))
     # p00002 is a near-duplicate of p00001 (skipped by the duplicate rule, never by a trade-off); then the rating 3
     assert promoted == ["p00001", "p00010"]
     distinct = similar_vectors(paper_ids, spread=0.35, seed=6)
     distinct["p00010"] = -distinct["p00001"]
-    assert rated_selection(candidates, ratings, slots=_slots(2), tracker=RedundancyTracker(distinct, {})) == [
+    assert rated_selection(candidates, ratings, slots=_slots(2), tracker=RedundancyTracker(distinct.get, {})) == [
         "p00001",
         "p00002",
     ]
@@ -305,13 +305,13 @@ def test_with_triage_off_the_selection_equals_the_reference_without_a_triage_sta
     now = select_papers_for_promotion(
         list(candidates),
         compute_slots_available(**slot_arguments),  # type: ignore[arg-type]
-        redundancy_tracker=RedundancyTracker(vectors, {}) if vectors else None,
+        redundancy_tracker=RedundancyTracker(vectors.get, {}) if vectors else None,
         **arguments,  # type: ignore[arg-type]
     )
     expected = reference.select_papers_for_promotion(
         [reference.PromotionCandidate(**vars(candidate)) for candidate in candidates],
         reference.compute_slots_available(**slot_arguments),
-        redundancy_tracker=RedundancyTracker(vectors, {}) if vectors else None,
+        redundancy_tracker=RedundancyTracker(vectors.get, {}) if vectors else None,
         **arguments,
     )
     assert [(d.paper_id, d.promotion_reason.value, d.selecting_topic_id, d.selection_value) for d in now] == [

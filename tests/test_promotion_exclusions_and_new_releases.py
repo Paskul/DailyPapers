@@ -237,7 +237,7 @@ def test_of_two_candidates_that_may_be_the_same_work_only_the_better_ranked_is_c
         PromotionCandidate("c-other", {"t": 0.5}),
     ]
     partners = {"a-best": frozenset({"b-copy-of-best"}), "b-copy-of-best": frozenset({"a-best"})}
-    for diversity, tracker in ((0.0, None), (0.3, RedundancyTracker({}, {}))):
+    for diversity, tracker in ((0.0, None), (0.3, RedundancyTracker(lambda _paper_id: None, {}))):
         decisions = select_papers_for_promotion(
             candidates,
             slots_for(2, near_cutoff=1),
@@ -293,7 +293,7 @@ def test_with_the_new_release_share_at_zero_the_selection_is_exactly_the_old_one
                     slots_given,
                     0.2,
                     diversity=diversity,
-                    redundancy_tracker=RedundancyTracker(vectors, {}) if diversity else None,
+                    redundancy_tracker=RedundancyTracker(vectors.get, {}) if diversity else None,
                     new_release_minimum_score=0.0,
                 )
 
@@ -348,7 +348,7 @@ def test_diversity_applies_to_the_new_release_picks_too():
         slots_for(2, new_release_share=1.0),
         0.0,
         diversity=0.5,
-        redundancy_tracker=RedundancyTracker(vectors, {}),
+        redundancy_tracker=RedundancyTracker(vectors.get, {}),
         new_release_minimum_score=0.9,
     )
     assert [(d.paper_id, d.promotion_reason) for d in decisions] == [
