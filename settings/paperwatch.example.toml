@@ -77,6 +77,11 @@ inference_lock_wait_seconds = 3600       # a local model serves one request at a
 # cache_read_usd_per_mtok = 0.0
 # cache_write_usd_per_mtok = 0.0
 # effort = ""                            # "" = each role's reasoning_effort; or low, medium, high, xhigh, max
+#                                        #   for every role of this model. How much it thinks and costs: low is
+#                                        #   cheapest and checks its work least, medium is the usual start, high and
+#                                        #   xhigh think more, max has no restraint. The 5.6 models always think, a
+#                                        #   level does not mean the same on every model, and thinking counts toward
+#                                        #   a role's max_output_tokens
 # max_concurrent_requests = 1            # parallel requests the worker processes may send together
 # api_key_file = "secrets/anthropic_api_key"
 # refusal_fallback = "default"           # when the model declines a request, the provider may answer it with another
@@ -104,7 +109,9 @@ daily_limit_usd = 0.0
 monthly_limit_usd = 0.0
 
 # Hard limits per model role. Reasoning tokens count toward max_output_tokens.
-# reasoning_effort: "server-default" or a level the model supports (e.g. low, medium, high).
+# reasoning_effort: "server-default" or a level the model supports (e.g. low, medium, high). "server-default" on a
+# hosted model is that model's own default: medium for claude-opus-5-6, claude-sonnet-5-6, claude-opus-5-5 and
+# claude-haiku-5-5; high for claude-sonnet-5-5.
 # model: "default" ([model]) or the name of a [models.<name>] table.
 # batch: "auto" (wait for a batch when the model has batch = true) or "never" (always sent directly).
 [roles.healthcheck]
