@@ -17,6 +17,10 @@ def main() -> None:
     log_path, title = sys.argv[1:]
     text = TERMINAL_COLORS.sub("", Path(log_path).read_text(encoding="utf-8", errors="replace"))
     lines = [line for line in text.splitlines() if line.strip() and not line.endswith(("Passed", "Skipped"))]
+    # pre-commit ends the line of each check with its result.
+    failed_checks = [line.replace("%", "%25") for line in lines if line.endswith("Failed")]
+    if failed_checks:
+        print(f"::error title={title}: failed checks::{'%0A'.join(failed_checks)}")
     end = "\n".join(lines)[-CHARACTERS_PER_ANNOTATION * MAXIMUM_ANNOTATIONS :]
     for start in range(0, len(end), CHARACTERS_PER_ANNOTATION):
         part = end[start : start + CHARACTERS_PER_ANNOTATION]
