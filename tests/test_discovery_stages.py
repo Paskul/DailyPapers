@@ -216,9 +216,9 @@ def test_works_citing_a_public_seed_are_catalogued_newest_first_with_edges_and_a
         collect(app, providers)  # the walk is finished and the re-check is not due yet
         assert len(citing_requests(providers)) == 1
         test_clock.advance(days=7)
-        collect(app, providers)  # due: only works published since the newest one seen are asked for
+        collect(app, providers)  # due: only the 90 days before the newest one seen are asked for again
         assert len(citing_requests(providers)) == 2
-        assert "from_publication_date:2026-06-01" in citing_requests(providers)[-1].url.params["filter"]
+        assert "from_publication_date:2026-03-03" in citing_requests(providers)[-1].url.params["filter"]
     finally:
         app.close()
 
