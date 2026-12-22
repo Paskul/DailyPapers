@@ -20,6 +20,7 @@ from paperwatch.core.errors import (
     ConfigurationError,
     ModelCredentialsRejected,
     ModelOutputInvalid,
+    ModelOutputRejectedAfterRepair,
     ModelOutputTruncated,
     ModelRefusedRequest,
     ModelServiceUnavailable,
@@ -30,6 +31,7 @@ from paperwatch.models.anthropic_backend import (
     STREAMING_OUTPUT_TOKEN_THRESHOLD,
     AnthropicBackend,
 )
+from paperwatch.models.anthropic_models import anthropic_model_capabilities
 from paperwatch.models.types import CheckStatus, StopReason, StructuredRequest
 from paperwatch.roles.base import run_role_once, run_role_with_one_repair
 from paperwatch.roles.comparison import COMPARISON_ROLE
@@ -67,7 +69,7 @@ def build_backend(
     fake_server: FakeAnthropicServer, api_key_file: Path | None, *, sdk_max_retries: int = 0, **settings: Any
 ) -> AnthropicBackend:
     return AnthropicBackend(
-        ModelSettings(backend="anthropic", model=MODEL_ID, base_url=fake_server.base_url, **settings),
+        ModelSettings(**{"backend": "anthropic", "model": MODEL_ID, "base_url": fake_server.base_url, **settings}),
         model_label="models.hosted",
         api_key_file=api_key_file,
         sdk_max_retries=sdk_max_retries,
@@ -149,6 +151,23 @@ def stored_calls(app: Any) -> list[sqlite3.Row]:
 # ---- the request and the response ------------------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    ("model_id", "input_price", "cache_read_price"),
+    [
+        ("claude-opus-5-6", 4.0, 0.20),
+        ("claude-sonnet-5-6", 2.0, 0.10),
+    ],
+)
+def test_the_5_6_models_need_no_limits_or_prices_in_the_settings(model_id, input_price, cache_read_price):
+    capabilities = anthropic_model_capabilities(ModelSettings(backend="anthropic", model=model_id), "model")
+    assert (capabilities.context_window_tokens, capabilities.max_output_tokens) == (1_000_000, 128_000)
+    assert capabilities.price is not None
+    assert (capabilities.price.input_usd_per_mtok, capabilities.price.cache_read_usd_per_mtok) == (
+        input_price,
+        cache_read_price,
+    )
+
+
 def test_a_normal_request_returns_the_answer_usage_and_identity(fake_server, api_key_file):
     fake_server.include_thinking = True
     response = build_backend(fake_server, api_key_file).complete(build_request())
@@ -187,6 +206,50 @@ def test_the_server_default_effort_sends_no_effort(fake_server, api_key_file):
     build_backend(fake_server, api_key_file).complete(build_request(reasoning_effort="server-default"))
 
     assert "effort" not in fake_server.received_message_requests[0]["output_config"]
+
+
+ARRAY_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "findings": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"claim": {"type": "string"}},
+                "required": ["claim"],
+                "additionalProperties": False,
+            },
+        }
+    },
+    "required": ["findings"],
+    "additionalProperties": False,
+}
+
+
+@pytest.mark.parametrize(
+    ("model_id", "required", "effort"),
+    [("claude-sonnet-5-6", ["claim", "end_of_item"], "medium"), ("claude-sonnet-5-5", ["claim"], None)],
+)
+def test_only_a_later_model_is_asked_to_close_each_array_item_and_gets_its_effort(model_id, required, effort):
+    parameters = anthropic_backend.build_messages_request(
+        build_request(output_schema=ARRAY_SCHEMA, reasoning_effort="server-default"), model_id
+    )
+
+    sent_schema = parameters["output_config"]["format"]["schema"]
+    assert sent_schema["properties"]["findings"]["items"]["required"] == required
+    assert parameters["output_config"].get("effort") == effort
+    assert "thinking" not in parameters and "temperature" not in parameters
+
+
+@pytest.mark.parametrize("max_output_tokens", [2048, 32_000])
+def test_the_closing_property_never_reaches_the_role(fake_server, api_key_file, max_output_tokens):
+    fake_server._choose_final_answer = lambda request_body: '{"findings": [{"claim": "a", "end_of_item": "end"}]}'
+
+    response = build_backend(fake_server, api_key_file, model="claude-opus-5-6").complete(
+        build_request(output_schema=ARRAY_SCHEMA, max_output_tokens=max_output_tokens)
+    )
+
+    assert json.loads(response.final_answer_text) == {"findings": [{"claim": "a"}]}
 
 
 def test_the_api_key_travels_in_the_credentials_header(fake_server, api_key_file):
@@ -239,6 +302,21 @@ def test_a_cut_off_answer_is_the_length_stop(fake_server, api_key_file):
 
 
 # ---- failures --------------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("stop_reason", ["schema_enforcement_failed", "pause_turn", "a_reason_added_later"])
+@pytest.mark.parametrize("max_output_tokens", [2048, 32_000])  # a plain and a streamed request
+def test_an_answer_that_did_not_finish_is_never_read_as_complete(
+    fake_server, api_key_file, stop_reason, max_output_tokens
+):
+    fake_server.scripted_outcomes = [f"stop:{stop_reason}"]
+
+    response = build_backend(fake_server, api_key_file).complete(build_request(max_output_tokens=max_output_tokens))
+
+    assert (response.stop, response.unusable_because) == (StopReason.UNUSABLE, stop_reason)
+    assert response.final_answer_text == ""
+    assert response.cost is not None
+    assert response.cost.usd > 0
 
 
 def test_a_rejected_key_is_credentials_rejected_and_the_message_never_shows_the_key(fake_server, api_key_file):
@@ -747,3 +825,24 @@ def test_a_refusal_without_a_category_is_named_as_such(
     (call,) = stored_calls(app)
     assert (call["outcome"], call["refusal_category"], call["fallback_used"]) == ("refused", None, 0)
     app.close()
+
+
+def test_an_unfinished_answer_is_sent_once_more_and_both_calls_are_counted(tmp_path, fake_server, api_key_file):
+    app = build_hosted_app(tmp_path, fake_server, api_key_file)
+    fake_server.scripted_outcomes = ["stop:schema_enforcement_failed"]
+
+    run_healthcheck(app, repair=True)
+
+    calls = stored_calls(app)
+    assert [call["outcome"] for call in calls] == ["invalid_output", "ok"]
+    assert all(call["cost_usd"] > 0 for call in calls)
+
+
+def test_an_answer_that_never_finishes_ends_after_one_repair(tmp_path, fake_server, api_key_file):
+    app = build_hosted_app(tmp_path, fake_server, api_key_file)
+    fake_server.scripted_outcomes = ["stop:schema_enforcement_failed"] * 5
+
+    with pytest.raises(ModelOutputRejectedAfterRepair, match="schema_enforcement_failed"):
+        run_healthcheck(app, repair=True)
+
+    assert len(fake_server.received_message_requests) == 2

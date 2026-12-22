@@ -20,6 +20,7 @@ class StopReason(StrEnum):
     COMPLETE = "complete"  # the answer is finished
     LENGTH = "length"  # the output-token limit cut the answer off
     REFUSAL = "refusal"  # the model declined the request; the answer is not an attempt at the schema
+    UNUSABLE = "unusable"  # ended any other way: there is no answer to read (StructuredResponse.unusable_because)
 
 
 @dataclass(frozen=True)
@@ -88,6 +89,7 @@ class StructuredResponse:
     backend_build: str  # server build or API version, as reported
     duration_seconds: float
     refusal_category: str | None = None  # set only for StopReason.REFUSAL, when the backend names one
+    unusable_because: str | None = None  # set only for StopReason.UNUSABLE: the backend's own stop reason
     fallback: FallbackRecord | None = None  # set when the provider's fallback ran during this request
     cost: CallCost | None = None  # set by a backend that prices its own attempts; otherwise priced from `usage`
     # Backend-specific measurements, never inputs to a decision (llama.cpp: prompt and generation seconds, draft

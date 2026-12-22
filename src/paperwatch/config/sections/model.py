@@ -58,7 +58,7 @@ class ModelSettings:
     backend: str = BACKEND_LLAMA_CPP  # "llama_cpp" (local server), "anthropic" (hosted API), "fake" (offline tests)
     base_url: str = ""  # empty: DEFAULT_BASE_URL_BY_BACKEND
     model_alias: str = "qwen-local"  # llama.cpp: the alias the server serves
-    model: str = ""  # anthropic: the model id, e.g. "claude-opus-5-5"
+    model: str = ""  # anthropic: the model id, e.g. "claude-opus-5-6"
     effort: str = ""  # anthropic: one of the model's reasoning levels for every role; empty: the role's own
     max_concurrent_requests: int = 1  # a local model always runs one request at a time
     api_key_file: str = ""  # anthropic: file holding the key; empty: the ANTHROPIC_API_KEY environment variable
@@ -237,7 +237,7 @@ def _validate_hosted_model_settings(
             "[privacy] allow_hosted_models = true only if that is acceptable",
         )
     if not model_settings.model:
-        raise ConfigurationError(f'{label}.model must name the hosted model, e.g. "claude-opus-5-5"')
+        raise ConfigurationError(f'{label}.model must name the hosted model, e.g. "claude-opus-5-6"')
     _validate_hosted_model_host(label, model_settings, parsed_model_url)
     if model_settings.allow_non_loopback_host:
         raise ConfigurationError(f"{label}.allow_non_loopback_host applies only to a local model")

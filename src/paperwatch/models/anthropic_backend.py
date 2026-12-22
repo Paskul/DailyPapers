@@ -8,10 +8,12 @@ One role call is one Messages request: the system prompt, one user message, the 
 output, the role's output limit, and the effort. The model gets no tools. The API's structured outputs reject some
 JSON Schema keywords the role schemas use (`maxItems`, `minimum`, ...), so the schema is sent through the SDK's
 `transform_schema()`, which moves them into descriptions; roles/base.py still validates every answer against the
-original schema. Requests with a large output limit are streamed, as the SDK documentation recommends, and only
-the final message is used.
+original schema. For models later than Claude 5.5 the sent schema also closes every array item with a short property,
+which is removed from the answer (models/anthropic_item_end.py). Requests with a large output limit are streamed, as
+the SDK documentation recommends, and only the final message is used.
 
-Outcomes: `refusal` and `max_tokens` stop reasons are returned as StopReason.REFUSAL and StopReason.LENGTH;
+Outcomes: `refusal` and `max_tokens` stop reasons are returned as StopReason.REFUSAL and StopReason.LENGTH, and a
+reason that does not say the answer is finished as StopReason.UNUSABLE (its text is dropped, its cost counted);
 connection errors, 5xx and 529 are ModelServiceUnavailable (the caller pauses this model and backs off); 429 is
 ModelServiceUnavailable with the service's Retry-After; 401, 402 and 403 are ModelCredentialsRejected.
 
@@ -59,7 +61,13 @@ from paperwatch.core.errors import (
     ModelServiceUnavailable,
     PaperwatchError,
 )
-from paperwatch.models.anthropic_models import anthropic_model_capabilities, price_of_answering_model
+from paperwatch.models.anthropic_item_end import with_item_end_property, without_item_end_property
+from paperwatch.models.anthropic_models import (
+    LATER_MODEL_DEFAULT_EFFORTS,
+    anthropic_model_capabilities,
+    may_cut_arrays_short,
+    price_of_answering_model,
+)
 from paperwatch.models.batch_interface import BATCH_PRICE_FACTOR, ProviderBatch, ProviderBatchResult
 from paperwatch.models.types import (
     BackendCheck,
@@ -94,9 +102,13 @@ CONNECTION_NEVER_OPENED_ERROR_NAMES = frozenset({"ConnectError", "ConnectTimeout
 MAXIMUM_IN_CALL_RETRY_WAIT_SECONDS = 30.0
 METADATA_REQUEST_TIMEOUT_SECONDS = 15.0
 STOP_REASON_BY_API_VALUE = {
+    "end_turn": StopReason.COMPLETE,
+    "stop_sequence": StopReason.COMPLETE,
     "max_tokens": StopReason.LENGTH,
     "model_context_window_exceeded": StopReason.LENGTH,
     "refusal": StopReason.REFUSAL,
+    # Every other one (`schema_enforcement_failed`, `pause_turn`, one added later) is StopReason.UNUSABLE: an answer is
+    # read only when the API says it is finished.
 }
 
 # Server-side refusal fallback (platform.claude.com/docs/en/build-with-claude/refusals-and-fallback).
@@ -233,7 +245,8 @@ class AnthropicBackend:
         return build_messages_request(request, self._model_settings.model, refusal_fallback=REFUSAL_FALLBACK_OFF)
 
     def response_from_batch_result(self, result_json: str) -> StructuredResponse:
-        message = self._sdk.types.Message.model_validate(json.loads(result_json))
+        # construct(), as the SDK reads a direct answer: validation would refuse a stop reason newer than the SDK.
+        message = self._sdk.types.Message.construct(**json.loads(result_json))
         return self._batch_priced_response(message)
 
     def submit_batch(self, requests: Sequence[tuple[str, dict[str, Any]]]) -> ProviderBatch:
@@ -338,7 +351,7 @@ class AnthropicBackend:
         reasoning_parts = [
             block.thinking for block in content_blocks if getattr(block, "type", None) == "thinking" and block.thinking
         ]
-        stop = STOP_REASON_BY_API_VALUE.get(message.stop_reason or "", StopReason.COMPLETE)
+        stop = STOP_REASON_BY_API_VALUE.get(message.stop_reason or "", StopReason.UNUSABLE)
         stop_details = getattr(message, "stop_details", None)
         usage = _token_usage(message.usage)
         fallback = self._fallback_record(message, content_blocks)
@@ -346,7 +359,7 @@ class AnthropicBackend:
         # model that produced the returned message.
         answering_model = fallback.attempts[-1].model_identity if fallback and fallback.attempts else message.model
         return StructuredResponse(
-            final_answer_text="".join(answer_parts),
+            final_answer_text="" if stop == StopReason.UNUSABLE else without_item_end_property("".join(answer_parts)),
             reasoning_text="\n".join(reasoning_parts),
             stop=stop,
             usage=usage,
@@ -354,6 +367,7 @@ class AnthropicBackend:
             backend_build=self.describe().build,
             duration_seconds=duration_seconds,
             refusal_category=getattr(stop_details, "category", None) if stop == StopReason.REFUSAL else None,
+            unusable_because=str(message.stop_reason) if stop == StopReason.UNUSABLE else None,
             fallback=fallback,
             cost=self._call_cost(answering_model, usage, fallback),
         )
@@ -508,11 +522,17 @@ def build_messages_request(
     """The exact Messages API parameters: one system prompt, one user message, a transformed schema, limits, and
     with `refusal_fallback = "default"` the provider's server-side fallback. Never any tools."""
     transform_schema = load_anthropic_sdk().transform_schema
+    output_schema = request.output_schema
+    if may_cut_arrays_short(model_id):
+        output_schema = with_item_end_property(output_schema)
     output_config: dict[str, Any] = {
-        "format": {"type": "json_schema", "schema": transform_schema(request.output_schema)},
+        "format": {"type": "json_schema", "schema": transform_schema(output_schema)},
     }
-    if request.reasoning_effort != REASONING_EFFORT_SERVER_DEFAULT:
-        output_config["effort"] = request.reasoning_effort
+    effort = request.reasoning_effort
+    if effort == REASONING_EFFORT_SERVER_DEFAULT:
+        effort = LATER_MODEL_DEFAULT_EFFORTS.get(model_id, effort)
+    if effort != REASONING_EFFORT_SERVER_DEFAULT:
+        output_config["effort"] = effort
     request_parameters: dict[str, Any] = {
         "model": model_id,
         "max_tokens": request.max_output_tokens,
