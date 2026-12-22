@@ -80,10 +80,11 @@ def run_init_command(home_dir: Path, arguments: argparse.Namespace | None = None
             f"the newest {MIGRATION_BACKUPS_KEPT} such copies are kept)"
         )
 
-    _import_topics_file_into_empty_database(app_config.database_path, home_dir / TOPICS_FILE_NAME)
-    print(
-        f"\npaperwatch home ready at {home_dir}\n{describe_next_steps(home_dir, _embedding_model_is_missing(app_config))}"
+    has_topics = _import_topics_file_into_empty_database(app_config.database_path, home_dir / TOPICS_FILE_NAME)
+    next_steps = describe_next_steps(
+        home_dir, has_topics=has_topics, embedding_model_missing=_embedding_model_is_missing(app_config)
     )
+    print(f"\npaperwatch home ready at {home_dir}\n{next_steps}")
     return 0
 
 
@@ -135,8 +136,9 @@ def _embedding_model_is_missing(app_config: AppConfig) -> bool:
     return any(not (app_config.embedding_model_dir / file.file_name).exists() for file in pinned_model.pinned_files)
 
 
-def describe_next_steps(home_dir: Path, embedding_model_missing: bool = False) -> str:
-    """The demo for a newcomer who only wants to look, how to add a topic, then the commands to run next."""
+def describe_next_steps(home_dir: Path, *, has_topics: bool = False, embedding_model_missing: bool = False) -> str:
+    """The commands to run next. Before them, for a home without topics: the demo, for a newcomer who only wants to
+    look, and how to add a topic. A home that has topics is most often one that was just updated."""
     command = f"paperwatch --home {shlex.quote(str(home_dir))}"
     topics_file = shlex.quote(str(home_dir / TOPICS_FILE_NAME))
     model_step = (
@@ -144,7 +146,7 @@ def describe_next_steps(home_dir: Path, embedding_model_missing: bool = False) -
         if embedding_model_missing
         else ""
     )
-    return (
+    first_steps = (
         "Just looking? `paperwatch demo` runs the whole pipeline on invented papers, offline, in about a minute, and "
         "touches none of this.\n"
         f"Next: add what you want to read about, either with\n"
@@ -152,6 +154,9 @@ def describe_next_steps(home_dir: Path, embedding_model_missing: bool = False) -
         f"or by editing {home_dir / TOPICS_FILE_NAME} (uncomment the example topic and edit it) and running\n"
         f"  {command} topic apply {topics_file}\n"
         f"then run:\n"
+    )
+    return (
+        f"{'Next:\n' if has_topics else first_steps}"
         f"{model_step}"
         f"  {command} doctor                  # what is ready, and what to do about the rest\n"
         f"  {command} run --once              # collect, read the best papers, write today's report\n"
@@ -159,9 +164,10 @@ def describe_next_steps(home_dir: Path, embedding_model_missing: bool = False) -
     )
 
 
-def _import_topics_file_into_empty_database(database_path: Path, topics_file_path: Path) -> None:
+def _import_topics_file_into_empty_database(database_path: Path, topics_file_path: Path) -> bool:
     """The database is the source of truth for topics. A database without any topic yet (a new home) takes the topics
-    of topics.toml; later edits of the file change nothing until it is applied with `paperwatch topic apply`."""
+    of topics.toml; later edits of the file change nothing until it is applied with `paperwatch topic apply`.
+    True when the database has a topic afterwards."""
     topic_entries = read_topics_file(topics_file_path)  # validated even when not imported, so mistakes show early
     connection = open_initialized_database(database_path)
     try:
@@ -170,7 +176,7 @@ def _import_topics_file_into_empty_database(database_path: Path, topics_file_pat
                 f"topics   kept the {count_noun(count_topics(connection), 'topic')} in the database "
                 f"({topics_file_path.name} not read)"
             )
-            return
+            return True
         changes = apply_topic_entries(connection, topic_entries, prune=False)
     finally:
         connection.close()
@@ -178,3 +184,4 @@ def _import_topics_file_into_empty_database(database_path: Path, topics_file_pat
         print(f"topics   imported {count_noun(len(changes), 'topic')} from {topics_file_path}")
     else:
         print(f"topics   none yet ({topics_file_path} lists no [[topics]] entry)")
+    return bool(changes)

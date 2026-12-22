@@ -28,6 +28,20 @@ def test_init_in_an_empty_directory_makes_a_home_and_names_the_next_three_comman
     ]
 
 
+def test_init_in_a_home_with_topics_as_after_an_update_does_not_ask_for_topics(initialized_home):
+    added = initialized_home.run_cli("topic", "add", "monitors", "--question", "Q?", "--phrase", "runtime monitor")
+    assert added.exit_code == 0, added.stderr
+    result = initialized_home.run_cli("init")
+    assert result.exit_code == 0, result.stderr
+    assert "topics   kept the 1 topic in the database" in result.stdout
+    next_commands = [
+        line.split("#")[0].split()[3:] for line in result.stdout.splitlines() if "paperwatch --home" in line
+    ]
+    assert next_commands[-3:] == [["doctor"], ["run", "--once"], ["run", "--dashboard"]]
+    assert "topic add" not in result.stdout and "topic apply" not in result.stdout
+    assert "paperwatch demo" not in result.stdout
+
+
 def test_doctor_follows_every_failed_check_with_one_hint_and_reports_the_extractor(initialized_home):
     initialized_home.replace_in_config(
         'base_url = "http://127.0.0.1:8080/v1"', f'base_url = "http://127.0.0.1:{find_unused_local_port()}/v1"'
