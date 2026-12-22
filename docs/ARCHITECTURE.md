@@ -35,12 +35,13 @@ policy. The hardened deployment adds a service account and firewall rules per pr
 | Collector | `collect` | the paper providers in `providers/provider_rules.toml`; may start the configured container runtime | a model |
 | Worker | `work`, `reread` | the configured models | paper providers |
 | Report | `report` | the configured models | paper providers |
+| Comparison of readings | `evaluate reading` | the configured models | paper providers |
 | Checks | `status`, `doctor` | the configured models; `doctor` may also start the container runtime (`image inspect`) | paper providers |
 | Model download | `embedder` | the pinned embedding model's download hosts | paper providers, models |
 | Dashboard | `dashboard` | nothing (it only listens); may run `systemctl show` | everything |
 | Scheduler | `run` | nothing: it starts the other commands as child processes of the same Python | everything |
 | Demo | `demo` | nothing (it serves its page on loopback) | everything |
-| Local commands | `init`, `topic`, `feedback`, `explain`, `evaluate`, `requests`, `capacity`, `backup`, `label-sample`, `screening-calibration`, `retry-failed` | nothing | everything |
+| Local commands | `init`, `topic`, `feedback`, `explain`, `evaluate ranking`, `requests`, `capacity`, `backup`, `label-sample`, `screening-calibration`, `retry-failed` | nothing | everything |
 | Access check | `access-check` | unguarded: it proves the operating system blocks what a component must not reach | |
 
 A model is either local (a llama.cpp server on this machine) or hosted (the Anthropic API). Hosted models are refused
@@ -199,7 +200,7 @@ whether it waits for a batch. A changed prompt or schema bumps the role's `promp
 | `reading` | worker | plans a reading that fits the model's context, runs the section reader, reviewer and topic assessor, re-assesses readings when a topic changes |
 | `comparisons` | worker | compares two reviews that address the same question; `comparison_queue` queues one only for a review whose best topic score reaches `report.minimum_reading_priority` |
 | `reporting` | report | freezes the day's reviews, asks the writer role for the overview, renders the report; `report_also_read` lists the readings the report does not rank |
-| `evaluation` | any | the ranking benchmark, label samples and a person's grades on them, screening calibration, model capacity |
+| `evaluation` | any | the ranking benchmark, label samples and a person's grades on them, the comparison of two ways of reading, screening calibration, model capacity |
 
 Modules directly in `pipeline/` are shared by every stage and import none: `collection_context` (what one collect run
 shares), `candidate_budget` (the per-run safety limit on new candidates), `page_ingestion` (catalog one page of
@@ -218,6 +219,9 @@ without systemd: `due_runs` (what is due, a pure function: the collect that sear
 `collect --skip-searches` once the ratings arrive or after 60 minutes), `supervisor` (child processes, restart delays,
 ordered stop, one instance per home), `child_logs`, and the once mode's terminal view and closing summary. `demo_home` and
 `demo_run` build and run the demo; `operator_requests` applies the dashboard's requests; `backup` writes snapshots.
+`ranking_evaluation` runs `evaluate ranking`. `reading_evaluation` runs `evaluate reading`: it reads papers from a
+temporary copy of the database, which also takes the finished stages, while its model calls are logged, paid and
+queued through the home's own database like all others.
 
 ### `interfaces`
 

@@ -1,4 +1,5 @@
 """`paperwatch evaluate ranking`: score the ranker against labels, and keep the run to compare with the next.
+(`paperwatch evaluate reading` is in evaluate_reading_command.)
 
 Runs under the no-network egress policy and needs no model server. By default it measures the graded corpus that ships
 with paperwatch; with `--labels` it measures a person's own grades (a filled-in sheet of `label-sample`), with
@@ -27,7 +28,8 @@ from paperwatch.app.ranking_evaluation import (
 )
 from paperwatch.core.errors import ConfigurationError
 from paperwatch.core.graded_corpus import load_graded_corpus
-from paperwatch.interfaces.cli.commands.evaluate_arguments import DEFAULT_CUTOFFS
+from paperwatch.interfaces.cli.commands.evaluate_arguments import DEFAULT_CUTOFFS, EVALUATE_TARGET_READING
+from paperwatch.interfaces.cli.commands.evaluate_reading_command import run_evaluate_reading_command
 from paperwatch.pipeline.evaluation.label_sheet import read_label_sheet
 from paperwatch.pipeline.evaluation.operator_grades import OperatorGrades, format_operator_grades
 from paperwatch.pipeline.evaluation.ranking_benchmark import BenchmarkResult
@@ -35,6 +37,8 @@ from paperwatch.pipeline.evaluation.ranking_report import format_ranking_report
 
 
 def run_evaluate_command(app: AppContext, arguments: argparse.Namespace) -> int:
+    if arguments.evaluate_target == EVALUATE_TARGET_READING:
+        return run_evaluate_reading_command(app, arguments)
     options = RankingEvaluationOptions(
         cutoffs=tuple(sorted(set(arguments.cutoffs or DEFAULT_CUTOFFS))),
         fusion_modes=tuple(arguments.fusion_modes or ()),

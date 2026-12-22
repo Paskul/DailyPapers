@@ -574,6 +574,7 @@ else the current directory) and `-v` for progress details.
 | `requests list` / `requests apply` | List or apply the changes made from the dashboard. |
 | `capacity` | Measured model time per role and per reading, and how many readings fit in a day. |
 | `evaluate ranking [--labels FILE.csv]` | Measure the ranker against graded papers (offline, no model; [docs/RANKING.md](docs/RANKING.md)). `--labels`: against your own grades, the filled-in sheet of `label-sample`. |
+| `evaluate reading OUTPUT.md [--papers N]` | Read papers again in one call and section by section (10 by default) and write both readings side by side for you to judge, without saying which is which before the end. Calls the model and takes hours; Ctrl+C stops it, the same command continues. |
 | `label-sample OUT.csv` | Write a shuffled sample of candidates without scores, for grading by hand (yes or no in `would_read`). |
 | `screening-calibration` | How a floor on the raw screening score would have changed which papers were read, and the floor it recommends. |
 | `backup DIR` / `backup --check-restore DIR` | Write a consistent snapshot (no credentials, no raw PDFs, no links followed) / check that a copy restores. |
@@ -582,8 +583,8 @@ else the current directory) and `-v` for progress details.
 Failures print `paperwatch: FAILED [<component>] ...` with a hint and exit with a code per component: 1 other, 2 settings,
 3 model unavailable, 4 database, 5 model answer, 6 inference slot timeout, 7 paper provider, 8 output files,
 9 unexpected worker error, 10 provider access or budget, 11 extractor, 12 screening model, 13 report not due or in
-progress, 14 spend limit, 16 another `run` supervises this home, 17 the demo refused a directory. `run --once` exits
-with 130 when stopped.
+progress, 14 spend limit, 16 another `run` supervises this home, 17 the demo refused a directory. `run --once` and
+`evaluate reading` exit with 130 when stopped.
 
 ## Configuration
 
@@ -744,8 +745,8 @@ exercised, by December 2026:
   not show, the report did not mention the other readings, and on the second day the reading slots went to the
   previous day's leftovers before the new papers were rated.
 - The changes made after the last trial (the comparison rule, the report's "Also read" list, `collect
-  --await-ratings` and its follow-up pass, the waits after failed requests, the rate-limit rule) have run in offline
-  tests only, not live.
+  --await-ratings` and its follow-up pass, the waits after failed requests, the rate-limit rule, `evaluate ranking
+  --labels`, `evaluate reading`) have run in offline tests only, not live.
 - The dashboard, looked at in one Chromium-based browser on a Mac, at phone, laptop and wall-screen sizes, on demo
   data.
 

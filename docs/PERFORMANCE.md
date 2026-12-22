@@ -113,6 +113,11 @@ first three were measured on the workstation with an earlier version, the demo o
 - `paperwatch capacity --hours 24` shows, per role, call times and outcomes, minutes per review, and the estimated
   readings per day. It also shows llama.cpp's own timings: prompt and generation speed, the share of prompt tokens
   served from the server's cache, and how many drafted tokens were accepted.
+- `paperwatch evaluate reading pairs.md` compares the two ways of reading a full text: the whole text in one call, or
+  section by section, which is what a local model does by default (28 model-minutes a paper above). It reads ten papers
+  both ways and writes the readings side by side for you to judge. What each way cost, which one was which, and the
+  setting to change (`[reading] single_pass_max_characters`) stand at the end of the file. Nobody has measured the
+  single call yet, neither its time nor its quality.
 - The timeline in the dashboard's activity view shows every model call by role, with rejected answers hatched.
 - To compare llama-server settings, let paperwatch run a day with each and compare `capacity`. Per-call numbers vary
   a lot with the paper, so judge by medians over many calls, not by a single paper.
