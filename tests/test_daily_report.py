@@ -562,6 +562,26 @@ def test_a_changed_result_and_a_new_assumption_make_an_update():
     assert changes[1].description == "supported assumptions changed: 1 new, 0 no longer stated"
 
 
+@pytest.mark.parametrize("read_first", ["pdf", "html"])
+def test_a_superscript_that_only_the_pdf_text_lost_is_no_changed_result(read_first):
+    """One version was read from its PDF, whose text prints 10^6 as 106, the other from arXiv's HTML version."""
+    text = "The monitor was trained for {steps} steps at a rate of {rate} and rejected 7 of 9 plans. " * 2
+    pdf_text = text.format(steps="106", rate="3 × 10−4")
+    html_text = text.format(steps="10^6", rate="3 × 10^{-4}")
+
+    def reading(paper_text: str, claimed_steps: str, edition_id: str) -> ReviewedVersion:
+        sentence = paper_text.partition(". ")[0]
+        results = [result_of(sentence, f"Training took {claimed_steps} steps.")]
+        return version(review_with(results), edition_id, 70, edition_id, text=paper_text)
+
+    of_the_pdf, of_the_html = reading(pdf_text, "106", "e_pdf"), reading(html_text, "10^6", "e_html")
+    reported, newer = (of_the_pdf, of_the_html) if read_first == "pdf" else (of_the_html, of_the_pdf)
+    assert describe_material_revision_changes(reported, newer) == []
+
+    longer_training = reading(html_text.replace("10^6", "10^7"), "10^7", "e_longer")
+    assert change_kinds(reported, longer_training) == ["numeric_results"]
+
+
 def test_without_both_full_texts_nothing_is_said_about_numbers_or_assumptions():
     corrected_result = RESULT_SENTENCE.replace("7 of", "8 of")
     reported = version(review_with([result_of(RESULT_SENTENCE)]), "aaa", 70, "e_v1", text=FIRST_VERSION_TEXT)

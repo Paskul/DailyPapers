@@ -14,7 +14,9 @@ depends on what the newer review read:
         reading_priority    the best topic score moved by at least READING_PRIORITY_CHANGE_FOR_UPDATE points
     Two readings of one text pick other results and word their assumptions differently, so the first two compare each
     reading with the TEXT of the other version, never the two readings with each other. Without both texts (a cached
-    text is gone, or one reading saw only the abstract) nothing is said about them.
+    text is gone, or one reading saw only the abstract) nothing is said about them. One version may have been read
+    from its PDF, whose text prints 10^6 as 106, and the other from arXiv's HTML version, which keeps the mark: that
+    is no change.
   * the same version read from other text (usually the full text after the abstract): the paper did not change, and
     two independent readings almost never state the same set of numbers or word their assumptions alike, so those
     differences would announce changes the paper never made. Only a flipped evidence verdict or a reading priority
@@ -56,6 +58,7 @@ REWORDED_SENTENCE_MINIMUM_SHARED_WORDS = 3
 # A passage stands in the other version when at least this share of its sentences does.
 UNCHANGED_PASSAGE_SENTENCE_SHARE = 0.5
 SENTENCE_BREAK_PATTERN = re.compile(r"(?<=[.!?])\s+|\n\s*\n|\f")
+SCRIPT_MARK_PATTERN = re.compile(r"[\^_](?:\{([^{}]*)\}|(?=[\w+−-]))")  # "10^{-4}", "10^6", "x_i"
 GENERATION_SUFFIX_MARKER = ":generation:"
 
 
@@ -182,8 +185,8 @@ class _VersionText:
         self._text = text
 
     @cached_property
-    def _quotable_text(self) -> QuotableText:
-        return QuotableText(self._text)
+    def _quotable_texts(self) -> list[QuotableText]:
+        return [QuotableText(form) for form in {self._text, _as_a_pdf_prints_it(self._text)}]
 
     @cached_property
     def _letters_and_digits(self) -> str:
@@ -191,7 +194,7 @@ class _VersionText:
 
     @cached_property
     def _stated_numbers(self) -> set[str]:
-        return find_numbers_backed_by_passage(self._text)
+        return _numbers_stated_in(self._text)
 
     @cached_property
     def _windows(self) -> list[tuple[str, set[str]]]:
@@ -201,7 +204,7 @@ class _VersionText:
         return [(window, content_words(window)) for window in windows]
 
     def quotes(self, excerpt: str) -> bool:
-        return self._quotable_text.holds(excerpt)
+        return any(quotable_text.holds(excerpt) for quotable_text in self._quotable_texts)
 
     def states_number(self, number: str) -> bool:
         return number_is_backed(number, self._stated_numbers)
@@ -221,7 +224,7 @@ class _VersionText:
         ]
         if not same_statements:
             return [number for number in numbers if not self.states_number(number)]
-        numbers_there = set().union(*map(find_numbers_backed_by_passage, same_statements))
+        numbers_there = set().union(*map(_numbers_stated_in, same_statements))
         return [number for number in numbers if not number_is_backed(number, numbers_there)]
 
     def holds_passage(self, passage_text: str) -> bool:
@@ -233,6 +236,16 @@ class _VersionText:
 def split_into_sentences(text: str) -> list[str]:
     """Sentences as far as punctuation and paragraph or page breaks tell them; good enough to compare two versions."""
     return [" ".join(sentence.split()) for sentence in SENTENCE_BREAK_PATTERN.split(text) if sentence.strip()]
+
+
+def _as_a_pdf_prints_it(text: str) -> str:
+    """`text` with raised and lowered digits and letters on the line, as the text of a PDF has them."""
+    return SCRIPT_MARK_PATTERN.sub(lambda script: script[1] or "", text)
+
+
+def _numbers_stated_in(text: str) -> set[str]:
+    """The numbers `text` states, in both forms: "10^6" also counts as the 106 of a PDF's text."""
+    return set().union(*map(find_numbers_backed_by_passage, {text, _as_a_pdf_prints_it(text)}))
 
 
 def _letters_and_digits(text: str) -> str:
