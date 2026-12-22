@@ -550,6 +550,16 @@ def _find_llama_server_processes() -> list[tuple[int, str, list[str], dict[str, 
 
 def _check_extractor_sandbox(app: AppContext) -> list[CheckResult]:
     extractor_settings = app.config.extractor
+    if not extractor_settings.image:  # a supported setup (`build_extractor_image = false`): no PDF is parsed
+        return [
+            CheckResult(
+                "extractor",
+                "pinned image",
+                WARN,
+                "extractor.image is not set: PDFs are not parsed",
+                hint="run deploy/build_extractor_image.sh and put the printed id in config.toml",
+            )
+        ]
     runtime_path = shutil.which(extractor_settings.container_runtime)
     if runtime_path is None:
         return [
@@ -562,17 +572,6 @@ def _check_extractor_sandbox(app: AppContext) -> list[CheckResult]:
             )
         ]
     results = [CheckResult("extractor", "container runtime", PASS, runtime_path)]
-    if not extractor_settings.image:
-        results.append(
-            CheckResult(
-                "extractor",
-                "pinned image",
-                FAIL,
-                "extractor.image is not set",
-                hint="run deploy/build_extractor_image.sh and put the printed id in config.toml",
-            )
-        )
-        return results
     try:
         image_present = (
             subprocess.run(  # noqa: S603  # fixed program and arguments, no shell

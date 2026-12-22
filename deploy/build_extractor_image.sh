@@ -59,7 +59,11 @@ elif id -u "$COLLECTOR_ACCOUNT" >/dev/null 2>&1; then
     (cd / && sudo -u "$COLLECTOR_ACCOUNT" -H env "XDG_RUNTIME_DIR=/run/user/$COLLECTOR_UID" \
         podman load --input "$ARCHIVE_DIR/extractor.tar")
     (cd / && sudo -u "$COLLECTOR_ACCOUNT" -H env "XDG_RUNTIME_DIR=/run/user/$COLLECTOR_UID" \
-        podman image exists "$IMAGE_ID") && echo "loaded into $COLLECTOR_ACCOUNT's image store"
+        podman image exists "$IMAGE_ID") || {
+        echo "the image $IMAGE_ID is not in $COLLECTOR_ACCOUNT's image store after loading it" >&2
+        exit 1
+    }
+    echo "loaded into $COLLECTOR_ACCOUNT's image store"
 else
     echo "account $COLLECTOR_ACCOUNT does not exist yet; image left in your own store only"
 fi
