@@ -226,9 +226,8 @@ def _back_up_and_migrate(database_path: Path, schema_version: int) -> DatabaseIn
     try:
         version_after = apply_schema_migrations(connection, schema_version)
     except DatabaseError as failure:
-        failure.operator_hint = (
-            f"the failed migration changed nothing, and a copy of the database from before is {backup_path}"
-        )
+        unchanged = f"the failed migration changed nothing, and a copy of the database from before is {backup_path}"
+        failure.operator_hint = f"{failure.operator_hint}; {unchanged}" if failure.operator_hint else unchanged
         raise
     finally:
         connection.close()
@@ -256,15 +255,16 @@ def open_initialized_database(database_path: Path) -> sqlite3.Connection:
 
 @contextmanager
 def write_transaction(connection: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
-    """BEGIN IMMEDIATE ... COMMIT, rolling back on any exception. Keep the body short and free of network calls."""
+    """BEGIN IMMEDIATE ... COMMIT, rolling back on any exception and raising that exception. Keep the body short and
+    free of network calls."""
     connection.execute("BEGIN IMMEDIATE")
     try:
         yield connection
-    except BaseException:
-        connection.execute("ROLLBACK")
-        raise
-    else:
         connection.execute("COMMIT")
+    except BaseException:
+        if connection.in_transaction:  # after some errors, such as a full disk, SQLite has rolled back by itself
+            connection.execute("ROLLBACK")
+        raise
 
 
 @contextmanager

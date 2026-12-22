@@ -34,6 +34,7 @@ from paperwatch.app.operator_requests import apply_operator_requests
 from paperwatch.app.worker.batch_steps import run_batch_steps_between_jobs
 from paperwatch.app.worker.job_admission import JobAdmission
 from paperwatch.app.worker.work_cycle import (
+    DiskFullWhileSaving,
     WorkCycleOutcome,
     WorkCycleReport,
     release_jobs_left_running_at_stop,
@@ -57,6 +58,7 @@ from paperwatch.storage.service_health import read_service_health_state
 
 LOGGER = logging.getLogger(__name__)
 RETRY_AFTER_LOCK_TIMEOUT_SECONDS = 5.0
+RETRY_AFTER_FULL_DISK_SECONDS = 600.0  # each try calls the model again (a hosted one is paid again) and may be lost too
 MINIMUM_IDLE_SLEEP_SECONDS = 1.0
 # How long after a stop request job threads may finish the model call they are in. Well below the 60 s the supervisor
 # and the systemd unit give the worker before they kill it, so the jobs are always released, never charged.
@@ -209,6 +211,8 @@ def seconds_until_next_cycle(app: AppContext, cycle_report: WorkCycleReport) -> 
         if paused_until is None:
             return MINIMUM_IDLE_SLEEP_SECONDS
         return min(idle_poll_seconds, max(MINIMUM_IDLE_SLEEP_SECONDS, (paused_until - utc_now()).total_seconds()))
+    if isinstance(cycle_report.failure, DiskFullWhileSaving):
+        return RETRY_AFTER_FULL_DISK_SECONDS
     if cycle_report.outcome == WorkCycleOutcome.JOB_RELEASED_UNCHARGED:
         return RETRY_AFTER_LOCK_TIMEOUT_SECONDS
     return 0.0  # a job just finished or failed: look for the next one immediately

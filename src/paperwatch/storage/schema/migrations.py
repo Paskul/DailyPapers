@@ -20,6 +20,7 @@ from collections import Counter
 from dataclasses import dataclass
 
 from paperwatch.core.errors import DatabaseError
+from paperwatch.storage.database_failures import DISK_FULL_HINT, is_disk_full_error
 from paperwatch.storage.schema import SCHEMA_VERSION
 
 
@@ -80,7 +81,8 @@ def _apply_migration(connection: sqlite3.Connection, migration: SchemaMigration,
             connection.execute("ROLLBACK")
         if isinstance(migration_error, sqlite3.Error):
             raise DatabaseError(
-                f"schema migration to version {version_after} ({migration.description}) failed: {migration_error}"
+                f"schema migration to version {version_after} ({migration.description}) failed: {migration_error}",
+                operator_hint=DISK_FULL_HINT if is_disk_full_error(migration_error) else None,
             ) from migration_error
         raise
 

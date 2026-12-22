@@ -7,12 +7,23 @@ from pathlib import Path
 
 from paperwatch.core.errors import DatabaseError
 
+DISK_FULL_HINT = (
+    "free some space on the disk that holds the paperwatch home, then try again; what was saved before is still there"
+)
+
+
+def is_disk_full_error(error: BaseException) -> bool:
+    """True for SQLite's "database or disk is full". Nothing is wrong with the work whose result was being saved."""
+    return isinstance(error, sqlite3.OperationalError) and "disk is full" in str(error)
+
 
 def database_failure(database_path: Path, action: str, sqlite_error: sqlite3.Error) -> DatabaseError:
-    """The error for a SQLite failure that is not "this is the wrong kind of file": a permission problem, a read-only
-    place, a lock held by another process, or damage, each with the hint that fits."""
+    """The error for a SQLite failure that is not "this is the wrong kind of file": a full disk, a permission problem, a
+    read-only place, a lock held by another process, or damage, each with the hint that fits."""
     message = str(sqlite_error).lower()
-    if "locked" in message or "busy" in message:
+    if is_disk_full_error(sqlite_error):
+        hint = DISK_FULL_HINT
+    elif "locked" in message or "busy" in message:
         hint = (
             "another paperwatch process holds the database; wait for it to finish, or stop it "
             "(`paperwatch status` shows what is running), then try again"
