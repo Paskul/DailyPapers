@@ -311,7 +311,7 @@ monthly_limit_usd = 30.0
 
 [models.hosted]
 backend = "anthropic"
-model = "claude-sonnet-5-5"
+model = "claude-sonnet-5-6"
 api_key_file = "secrets/anthropic_api_key"   # relative to the home; mode 0600, owned by you
 
 [roles.abstract_triage]
@@ -325,8 +325,9 @@ on the local model. `paperwatch doctor` lists every model, says which roles are 
 checks the key file. The key is read from `api_key_file` (only when it is a regular file of yours with no group or
 world access) or from `ANTHROPIC_API_KEY`; never put it in `config.toml`.
 
-**Cost.** Built-in prices, in US dollars per million tokens of input / output: `claude-opus-5-5` 4 / 20,
-`claude-sonnet-5-5` 2 / 10, `claude-haiku-5-5` 0.10 / 0.50 (prompts up to 100,000 tokens). A full reading of a long
+**Cost.** Built-in prices, in US dollars per million tokens of input / output: `claude-opus-5-6` and
+`claude-opus-5-5` 4 / 20, `claude-sonnet-5-6` and `claude-sonnet-5-5` 2 / 10, `claude-haiku-5-5` 0.10 / 0.50 (prompts
+up to 100,000 tokens). The provider requires 30-day data retention for `claude-opus-5-6`. A full reading of a long
 paper takes about six calls; with the mean token counts measured on a local reasoning model
 ([docs/PERFORMANCE.md](docs/PERFORMANCE.md)), four section readings, a review and an assessment come to about 60,000
 input and 34,000 output tokens, which would cost about $0.46 at Sonnet prices. This is an estimate from local token

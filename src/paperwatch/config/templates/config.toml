@@ -33,7 +33,7 @@ inference_lock_wait_seconds = 3600       # a local model serves one request at a
 #
 # [models.hosted]
 # backend = "anthropic"
-# model = "claude-sonnet-5-5"            # known models carry their limits and prices; others need
+# model = "claude-sonnet-5-6"            # known models carry their limits and prices; others need
 #                                        #   context_window_tokens, max_output_tokens and the prices below
 # input_usd_per_mtok = 0.0               # price overrides in US dollars per million tokens; 0 = the built-in table
 # output_usd_per_mtok = 0.0

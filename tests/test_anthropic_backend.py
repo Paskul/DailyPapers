@@ -30,6 +30,7 @@ from paperwatch.models.anthropic_backend import (
     STREAMING_OUTPUT_TOKEN_THRESHOLD,
     AnthropicBackend,
 )
+from paperwatch.models.anthropic_models import anthropic_model_capabilities
 from paperwatch.models.types import CheckStatus, StopReason, StructuredRequest
 from paperwatch.roles.base import run_role_once, run_role_with_one_repair
 from paperwatch.roles.comparison import COMPARISON_ROLE
@@ -147,6 +148,23 @@ def stored_calls(app: Any) -> list[sqlite3.Row]:
 
 
 # ---- the request and the response ------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("model_id", "input_price", "cache_read_price"),
+    [
+        ("claude-opus-5-6", 4.0, 0.20),
+        ("claude-sonnet-5-6", 2.0, 0.10),
+    ],
+)
+def test_the_5_6_models_need_no_limits_or_prices_in_the_settings(model_id, input_price, cache_read_price):
+    capabilities = anthropic_model_capabilities(ModelSettings(backend="anthropic", model=model_id), "model")
+    assert (capabilities.context_window_tokens, capabilities.max_output_tokens) == (1_000_000, 128_000)
+    assert capabilities.price is not None
+    assert (capabilities.price.input_usd_per_mtok, capabilities.price.cache_read_usd_per_mtok) == (
+        input_price,
+        cache_read_price,
+    )
 
 
 def test_a_normal_request_returns_the_answer_usage_and_identity(fake_server, api_key_file):

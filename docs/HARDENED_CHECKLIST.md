@@ -37,7 +37,7 @@ on a Linux server (Debian 13 or Ubuntu 24.04, systemd, nftables, rootless Podman
 
 With a hosted model (all of these refusals with `./setup.sh --check`, which changes nothing):
 
-16. Add `[models.h]` with `backend = "anthropic"`, `model = "claude-sonnet-5-5"`, `api_key_file =
+16. Add `[models.h]` with `backend = "anthropic"`, `model = "claude-sonnet-5-6"`, `api_key_file =
     "model-credentials/anthropic_api_key"`, route `[roles.reviewer] model = "h"`, set `[privacy]
     allow_hosted_models = true`. With a `uv.lock` that does not pin the `anthropic` extra: refused, "run `uv lock` ...".
     After `uv lock`: refused until the key exists in `settings/model-credentials/anthropic_api_key`; refused while it

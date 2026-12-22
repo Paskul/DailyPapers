@@ -1,6 +1,6 @@
 """Capabilities and prices of the Anthropic models paperwatch knows, and how settings override them.
 
-Written from the Anthropic documentation on 2026-12-18. Prices change: a model that is missing here, or whose price
+Written from the Anthropic documentation on 2026-12-21. Prices change: a model that is missing here, or whose price
 changed, is configured with `context_window_tokens`, `max_output_tokens` and the `*_usd_per_mtok` keys of its
 `[models.<name>]` table. An unknown model without those overrides is a configuration error, so a hosted call always
 has a price and counts toward the spend limits.
@@ -14,7 +14,7 @@ from paperwatch.config import REFUSAL_FALLBACK_DEFAULT, ModelSettings
 from paperwatch.core.errors import ConfigurationError
 from paperwatch.models.types import ModelCapabilities, ModelPrice
 
-PRICE_TABLE_DATE = "2026-12-18"
+PRICE_TABLE_DATE = "2026-12-21"
 ANTHROPIC_REASONING_LEVELS = ("low", "medium", "high", "xhigh", "max")
 
 
@@ -31,10 +31,12 @@ ANTHROPIC_PRICES: dict[str, ModelPrice] = {
     "claude-fable-5-2": ModelPrice(8.0, 40.0, 0.20, 10.0),
     "claude-fable-5-1": ModelPrice(10.0, 50.0, 0.25, 12.50),
     "claude-fable-5": ModelPrice(10.0, 50.0, 1.0, 12.50),
+    "claude-opus-5-6": ModelPrice(4.0, 20.0, 0.20, 5.0),
     "claude-opus-5-5": ModelPrice(4.0, 20.0, 0.20, 5.0),
     "claude-opus-5": ModelPrice(5.0, 25.0, 0.50, 6.25),
     "claude-opus-4-8": ModelPrice(5.0, 25.0, 0.50, 6.25),
     "claude-opus-4-7": ModelPrice(5.0, 25.0, 0.50, 6.25),
+    "claude-sonnet-5-6": ModelPrice(2.0, 10.0, 0.10, 2.50),
     "claude-sonnet-5-5": ModelPrice(2.0, 10.0, 0.10, 2.50),
     "claude-sonnet-5": ModelPrice(2.0, 10.0, 0.20, 2.50),
     "claude-sonnet-4-6": ModelPrice(3.0, 15.0, 0.30, 3.75),
@@ -52,7 +54,13 @@ ANTHROPIC_PRICES: dict[str, ModelPrice] = {
 # The models a [models.<name>] table may name without overrides: their limits and prices.
 KNOWN_ANTHROPIC_MODELS: dict[str, KnownAnthropicModel] = {
     model_id: KnownAnthropicModel(1_000_000, 128_000, ANTHROPIC_PRICES[model_id])
-    for model_id in ("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5")
+    for model_id in (
+        "claude-opus-5-6",
+        "claude-sonnet-5-6",
+        "claude-opus-5-5",
+        "claude-sonnet-5-5",
+        "claude-haiku-5-5",
+    )
 }
 
 
