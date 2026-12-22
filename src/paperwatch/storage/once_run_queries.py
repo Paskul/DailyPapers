@@ -15,7 +15,7 @@ UNFINISHED_JOB_STATUSES = ("queued", "running", "waiting_for_batch")
 @dataclass(frozen=True)
 class RunResultCounts:
     papers_found: int  # catalogued for the first time
-    abstracts_rated: int  # abstract-triage ratings given (paper and topic pairs)
+    abstracts_rated: int  # papers whose abstract was rated, for one topic or several
     readings: int  # reviews completed
     readings_from_abstract_only: int
     comparisons: int
@@ -50,7 +50,7 @@ def count_results_since(connection: sqlite3.Connection, since: str) -> RunResult
     }
     return RunResultCounts(
         papers_found=count("SELECT COUNT(*) FROM papers WHERE discovered_at >= ?"),
-        abstracts_rated=count("SELECT COUNT(*) FROM abstract_triage_ratings WHERE rated_at >= ?"),
+        abstracts_rated=count("SELECT COUNT(DISTINCT paper_id) FROM abstract_triage_ratings WHERE rated_at >= ?"),
         readings=count("SELECT COUNT(*) FROM reviews WHERE completed_at >= ?"),
         readings_from_abstract_only=count(
             "SELECT COUNT(*) FROM reviews WHERE completed_at >= ? AND coverage = 'abstract_only'"

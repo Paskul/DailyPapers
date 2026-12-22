@@ -126,10 +126,11 @@ def load_paper_triage(
     ]
 
 
-def count_ratings_made_between(connection: sqlite3.Connection, start_timestamp: str, end_timestamp: str) -> int:
-    """Abstract ratings the model made in [start, end), current or not (a scan of the ratings table)."""
+def count_abstracts_rated_between(connection: sqlite3.Connection, start_timestamp: str, end_timestamp: str) -> int:
+    """Papers whose abstract the model rated in [start, end), for one topic or several, current or not (a scan of the
+    ratings table)."""
     row = connection.execute(
-        "SELECT COUNT(*) FROM abstract_triage_ratings WHERE rated_at >= ? AND rated_at < ?",
+        "SELECT COUNT(DISTINCT paper_id) FROM abstract_triage_ratings WHERE rated_at >= ? AND rated_at < ?",
         (start_timestamp, end_timestamp),
     ).fetchone()
     return int(row[0])

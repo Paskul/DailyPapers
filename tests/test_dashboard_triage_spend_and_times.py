@@ -4,6 +4,7 @@ parts of hosted spend, the report time zone for the page, and the notice that sa
 from __future__ import annotations
 
 import json
+import sqlite3
 from types import SimpleNamespace
 
 import pytest
@@ -24,7 +25,7 @@ from paperwatch.storage.abstract_triage_store import (
     replace_topic_shortlist,
     store_topic_triage_run,
 )
-from paperwatch.storage.dashboard_triage_queries import load_paper_triage
+from paperwatch.storage.dashboard_triage_queries import count_abstracts_rated_between, load_paper_triage
 from paperwatch.storage.database import write_transaction
 from paperwatch.storage.title_only_notes import NewTitleOnlyNote, NoteReason, record_title_only_note
 from paperwatch.topics.active_topics import load_active_topics
@@ -120,6 +121,16 @@ def test_the_overview_counts_the_short_lists_todays_ratings_empty_slots_and_note
     assert (triage["listed"], triage["rated"], triage["waiting"], triage["empty_slots"]) == (3, 2, 1, 2)
     [topic_line] = triage["topics"]
     assert topic_line["topic_key"] == "team-safety" and topic_line["rated_by_rating"]["4"] == 1
+
+
+def test_an_abstract_rated_for_two_topics_counts_once_in_the_funnel_of_the_day():
+    connection = sqlite3.connect(":memory:")
+    connection.execute("CREATE TABLE abstract_triage_ratings (paper_id TEXT, topic_id TEXT, rated_at TEXT)")
+    connection.executemany(
+        "INSERT INTO abstract_triage_ratings VALUES (?, ?, '2026-12-01T08:00:00Z')",
+        [("p_1", "tpc_a"), ("p_1", "tpc_b"), ("p_2", "tpc_a")],
+    )
+    assert count_abstracts_rated_between(connection, "2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z") == 2
 
 
 def test_the_topic_shows_its_short_list_with_ratings_and_its_funnel_counts_notes(triage_server):

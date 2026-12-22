@@ -237,9 +237,9 @@ short plain-text refusal with the headers above, the connection is closed, and t
   open batches.
 - `funnel` counts today's (in `timezone`) papers: `found` new candidates, `scored` and `ranked` by screening,
   `promoted` to reading, `text_ready` with a full text, `read` reviewed, `in_report` in today's report.
-  `shortlisted` is the number of papers on the abstract-triage short lists now (as of the last promotion run) and
-  `triaged` the abstracts the model rated today; both are `null` when no topic has a short list (before the first
-  collect). `noted` counts today's papers noted, not read (relevant by title, nothing to read), and `noted_by_topic`
+  `shortlisted` is the number of places taken on the topics' abstract-triage short lists now (as of the last promotion
+  run) and `triaged` the abstracts the model rated today (once each, also when several topics asked); both are `null`
+  when no topic has a short list (before the first collect). `noted` counts today's papers noted, not read (relevant by title, nothing to read), and `noted_by_topic`
   the same per topic key (`""` for a note without a topic). `promoted_by_reason` splits today's `promoted` by reason
   (`new_release`, `topic_share`, `spare_slot`, `direct`, `reference`, and `near_cutoff` in the rows of earlier
   versions; only reasons that occurred); `new_release` is the new-release share of the reading slots. `excluded_by_kind` counts the papers

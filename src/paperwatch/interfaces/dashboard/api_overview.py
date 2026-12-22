@@ -31,7 +31,7 @@ from paperwatch.storage.dashboard_overview_queries import (
     load_report_headline_items,
     load_service_states,
 )
-from paperwatch.storage.dashboard_triage_queries import count_notes_by_topic_key_between, count_ratings_made_between
+from paperwatch.storage.dashboard_triage_queries import count_abstracts_rated_between, count_notes_by_topic_key_between
 from paperwatch.storage.hosted_call_reservations import ReservedSpend
 from paperwatch.storage.process_liveness import is_process_token_alive
 from paperwatch.storage.promotion_exclusions import count_stored_exclusions_by_kind
@@ -67,7 +67,7 @@ def build_overview(request: ApiRequest, snapshot: Mapping[str, Any]) -> dict[str
             **asdict(funnel),
             # on the short lists now (as of the last promotion run), and abstracts rated today; None without a list
             "shortlisted": None if triage is None else triage["listed"],
-            "triaged": None if triage is None else count_ratings_made_between(connection, day_start, next_day_start),
+            "triaged": None if triage is None else count_abstracts_rated_between(connection, day_start, next_day_start),
             # noted, not read today: relevant by title, but no abstract and no text to read
             "noted": sum(noted_by_topic.values()),
             "noted_by_topic": noted_by_topic,
