@@ -159,8 +159,8 @@ def _results_passage(passages: list[Mapping[str, Any]]) -> Mapping[str, Any]:
 
 def build_fake_review(role_input: Mapping[str, Any]) -> dict[str, Any]:
     """A review that files the paper's own sentences where they belong: the first passage as the research question,
-    the second as the method, the third as the evaluation setting, the one that states a number as the result, and the first one after the
-    second that sounds like a concession as the limitation. A text of fewer than three usable passages leaves the rest out."""
+    the second as the method, the third as the evaluation setting, the one that states a number as the result, and the first other one
+    after the second that sounds like a concession as the limitation. A text of fewer than three usable passages leaves the rest out."""
     if role_input["reading_mode"] == "passages":
         passages = [passage for passage in role_input["passages"] if len(passage["text"].split()) >= 3]
         quotable = _first_quotable_passage(passages)
@@ -183,12 +183,20 @@ def build_fake_review(role_input: Mapping[str, Any]) -> dict[str, Any]:
     }
     if passages:
         by_position = {position: passage for position, passage in enumerate(passages)}
-        concession = next((passage for passage in passages[2:] if LIMITATION_CUE_PATTERN.search(passage["text"])), None)
+        results_passage = _results_passage(passages)
+        concession = next(
+            (
+                passage
+                for passage in passages[2:]
+                if passage is not results_passage and LIMITATION_CUE_PATTERN.search(passage["text"])
+            ),
+            None,
+        )
         review["one_sentence_summary"] = _quoted_words(by_position.get(1, by_position[0])["text"])
         review["research_question"] = _statement(by_position[0])
         review["method"] = _statement(by_position.get(1))
         review["evaluation_setting"] = _statement(by_position.get(2))
-        review["results"] = [_finding_of(_results_passage(passages))]
+        review["results"] = [_finding_of(results_passage)]
         if concession is not None:
             review["limitations"] = [
                 {
