@@ -1099,6 +1099,7 @@ def test_collect_twice_in_a_row_admits_nothing_new_and_status_shows_coverage(app
     assert "arXiv feed cs.RO: last complete poll 2026-11-16T11:00:00Z" in status_output
     assert "Historical search team-safety:" in status_output and "window searches:" in status_output
     assert 'OpenAlex recent "runtime assurance" [team-safety]' in status_output
+    assert 'OpenAlex late listings "runtime assurance" [team-safety]' in status_output
     assert "Source text:" in status_output and "Collection: 2 new candidates admitted today" in status_output
 
 

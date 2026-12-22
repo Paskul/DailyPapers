@@ -35,6 +35,7 @@ from paperwatch.pipeline.comparisons.comparison_queue import count_comparison_jo
 from paperwatch.pipeline.discovery.current_releases import (
     ARXIV_FEED_CHECKPOINT_PREFIX,
     ARXIV_RECOVERY_CHECKPOINT_PREFIX,
+    OPENALEX_LATE_CHECKPOINT_PREFIX,
     OPENALEX_RECENT_CHECKPOINT_PREFIX,
 )
 from paperwatch.pipeline.discovery.historical_search import (
@@ -528,16 +529,20 @@ def _print_collection_coverage(app: AppContext, topics: tuple[ActiveTopic, ...],
                 f"    {recovery_checkpoint.search_key}: {recovery_checkpoint.candidates_admitted} recovered so far; "
                 f"{_describe_coverage(recovery_checkpoint)}"
             )
-    for recent_checkpoint in load_source_checkpoints_with_prefix(connection, OPENALEX_RECENT_CHECKPOINT_PREFIX):
-        window = (
-            f"{recent_checkpoint.query_parameters.get('window_first_date')}.."
-            f"{recent_checkpoint.query_parameters.get('window_last_date')}"
-        )
-        print(
-            f'  OpenAlex recent "{recent_checkpoint.query_parameters.get("public_value")}" '
-            f"[{topic_keys.get(recent_checkpoint.topic_id or '', '-')}]: window {window}, last complete sweep "
-            f"{recent_checkpoint.last_completed_interval_end or 'never'}; {_describe_coverage(recent_checkpoint)}"
-        )
+    for label, checkpoint_prefix in (
+        ("OpenAlex recent", OPENALEX_RECENT_CHECKPOINT_PREFIX),
+        ("OpenAlex late listings", OPENALEX_LATE_CHECKPOINT_PREFIX),
+    ):
+        for window_checkpoint in load_source_checkpoints_with_prefix(connection, checkpoint_prefix):
+            window = (
+                f"{window_checkpoint.query_parameters.get('window_first_date')}.."
+                f"{window_checkpoint.query_parameters.get('window_last_date')}"
+            )
+            print(
+                f'  {label} "{window_checkpoint.query_parameters.get("public_value")}" '
+                f"[{topic_keys.get(window_checkpoint.topic_id or '', '-')}]: window {window}, last complete sweep "
+                f"{window_checkpoint.last_completed_interval_end or 'never'}; {_describe_coverage(window_checkpoint)}"
+            )
 
     query_catalog = build_public_query_catalog(topics)
     for topic in topics:

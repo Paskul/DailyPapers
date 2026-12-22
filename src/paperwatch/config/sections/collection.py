@@ -30,8 +30,9 @@ class CollectionSettings:
     # a safety bound, not a relevance filter. When it binds, records are cut in the order the provider returned them.
     candidate_safety_limit_per_run: int = 20000
     # A candidate that was never promoted, is no seed, example paper or historical-search find of a live topic, and
-    # scores below the promotion range is deleted with its scores and cached embedding this many days after it was found (0 keeps every candidate).
-    # A paper found again later is simply a new candidate. See storage/candidate_retention.py.
+    # scores below the promotion range is deleted with its scores and cached embedding this many days after it was
+    # found (0 keeps every candidate). A paper found again later is simply a new candidate. See
+    # storage/candidate_retention.py.
     candidate_retention_days: int = 90
     # Records a provider states to be of one of these work types (OpenAlex's vocabulary) or in a language not listed
     # here (ISO 639 codes) are not admitted as candidates, and are counted per route. Unknown types and languages

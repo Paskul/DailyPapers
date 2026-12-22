@@ -216,9 +216,9 @@ openalex_daily_cost_limit_usd = 0.0      # 0 = OpenAlex's whole daily allowance 
 candidate_safety_limit_per_run = 20000    # new papers one run may add from provider routes. Every record a feed,
                                           #   search or expansion route returns becomes a candidate for screening;
                                           #   this only stops a runaway provider, cutting in the provider's order
-candidate_retention_days = 90             # a candidate never promoted, no seed or historical-search find, and scored below the promotion range
-                                          #   is deleted (with its scores) this many days after it was found;
-                                          #   0 keeps every candidate
+candidate_retention_days = 90             # a candidate never promoted, scored below the promotion range, and
+                                          #   neither a seed nor found by a topic's historical search, is deleted
+                                          #   (with its scores) this many days after it was found; 0 keeps them all
 # A record whose provider states one of these work types (OpenAlex's vocabulary, help.openalex.org/data/work-types),
 # or a language not listed in `languages` (ISO 639 codes), is not admitted; each route counts what it left out.
 # Unknown types and languages always pass (arXiv states neither); seeds and example papers are never left out.
