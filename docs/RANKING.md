@@ -289,8 +289,8 @@ stage of its collection:
   to evaluate such systems; 2 = benchmarks and domain evaluations; 1 = the technique in general; 0 = off topic, not
   a paper, or a copy of an example paper). A paper outside the 125 counts as 0.
 
-Each setting ran the production path offline (`collect --skip-searches` on a copy of the trial's database) and the
-top 30 by fused score were scored. The grades and titles are not part of the repository; only the numbers are.
+Each setting ran the production path offline (`collect --skip-searches` on a copy of the trial's database; to repeat it
+offline, also set `[collection] daily_source_text_budget = 0`) and the top 30 by fused score were scored. The grades and titles are not part of the repository; only the numbers are.
 
 Before possible copies were kept out and before `normalization` existed:
 

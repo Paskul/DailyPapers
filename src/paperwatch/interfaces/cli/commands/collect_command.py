@@ -2,11 +2,12 @@
 
 The collector is the only component allowed to contact paper providers (its process arms the collector egress
 policy), and it does so only through paperwatch.providers.provider_gateway.ProviderGateway's fixed operations.
-`--fixture FILE` replaces the live searches with recorded records (a replay); `--skip-searches` skips them. If the
-embedding model is unavailable, every other stage still runs and the command ends with the screening failure
-(exit code 12) so the problem is visible. `--await-ratings` (what `paperwatch run` passes to the collect that
-searches) keeps the reading slots of a topic whose new papers wait for abstract ratings open for the follow-up
-collect without searches; by hand, without it, a collect promotes from the ratings that exist.
+`--fixture FILE` replaces the live searches with recorded records (a replay, which contacts no provider);
+`--skip-searches` skips them, and still fetches the full text of the papers it promotes. If the embedding model is
+unavailable, every other stage still runs and the command ends with the screening failure (exit code 12) so the
+problem is visible. `--await-ratings` (what `paperwatch run` passes to the collect that searches) keeps the reading
+slots of a topic whose new papers wait for abstract ratings open for the follow-up collect without searches; by hand,
+without it, a collect promotes from the ratings that exist.
 """
 
 from __future__ import annotations
@@ -39,6 +40,7 @@ def run_collect_command(
         app,
         fixture_paths=fixture_paths,
         run_live_searches=run_live_searches,
+        fetch_source_texts=not fixture_paths,
         run_mode=run_mode,
         report_line=print_line_now,
         build_gateway=build_gateway,

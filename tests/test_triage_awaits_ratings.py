@@ -10,7 +10,10 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from fake_arxiv_html import arxiv_html_paper
+from fake_paper_providers import FakePaperProviders
 from test_abstract_triage import collect, promoted, work_until_idle
+from test_collection import make_gateway
 from test_dashboard_writes import _append
 
 from paperwatch.app.collect_run import run_collection
@@ -19,10 +22,12 @@ from paperwatch.app.corpus_loading import load_corpus_into_database
 from paperwatch.app.demo_home import create_demo_home
 from paperwatch.app.scheduler.scheduler_run import read_run_history
 from paperwatch.core.graded_corpus import load_graded_corpus
+from paperwatch.core.paper_records import CollectedPaperRecord
 from paperwatch.interfaces.cli.commands.collect_command import run_collect_command
 from paperwatch.models.types import StructuredRequest
 from paperwatch.roles.fake_answers import build_fake_model_client
 from paperwatch.storage.abstract_triage_store import load_slots_awaiting_ratings_since
+from paperwatch.storage.catalog import record_collected_paper
 from paperwatch.storage.database import write_transaction
 
 TITLE_KEY_CHARACTERS = 60
@@ -253,4 +258,38 @@ def test_a_collect_without_searches_never_waits_even_with_the_option(tmp_path):
     )
     assert len(promoted(app)) == 30 and "kept open" not in triage_line(lines)
     assert topic_run(app, topic_b)["slots_awaiting_ratings"] == 0
+    app.close()
+
+
+def test_a_paper_promoted_in_the_follow_up_pass_is_read_in_full(tmp_path):
+    """The follow-up pass promotes the day's papers, so it is the one that must fetch their text: if it asked no
+    provider, each of them would be read from its abstract."""
+    ratings = ScriptedRatings(default=0)
+    app = home_with_topics(tmp_path, ratings, topic_count=1, daily_limit=10)
+    [topic] = app.load_active_topics()
+    ratings.by_topic_and_title[(topic.topic_key, title_key(topic.question))] = 4
+    paper = CollectedPaperRecord(
+        provider="arxiv",
+        provider_paper_id="2612.00001v1",
+        title=topic.question,
+        authors=("A. Synthetic",),
+        abstract=f"SYNTHETIC abstract. {topic.question}",
+        first_published_date="2026-12-01",
+        latest_revision_date=None,
+        source_version="v1",
+        discovery_route="arxiv-feed:cs.IR",
+    )
+    paper_id = record_collected_paper(app.connection, paper).paper_id
+    collect(app)
+    work_until_idle(app)
+    assert promoted(app) == []
+
+    providers = FakePaperProviders(arxiv_html_pages={"2612.00001v1": arxiv_html_paper()})
+    arguments = argparse.Namespace(fixture_paths=None, skip_searches=True)
+    assert run_collect_command(app, arguments, build_gateway=lambda: make_gateway(app, providers)) == 0
+    assert [row["paper_id"] for row in promoted(app)] == [paper_id]
+    assert [request.url.path for request in providers.sent_requests] == ["/html/2612.00001v1"]
+    work_until_idle(app)
+    [review] = app.connection.execute("SELECT coverage FROM reviews WHERE paper_id = ?", (paper_id,)).fetchall()
+    assert review["coverage"] == "full_text"
     app.close()

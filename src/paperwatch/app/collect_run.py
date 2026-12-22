@@ -10,7 +10,8 @@ Stages of one run:
   2. Papers (paperwatch.pipeline.discovery): current releases first (arXiv category feeds, recovery of releases
      missed during downtime, recent OpenAlex windows), then each topic's finite historical search, all within the
      run's candidate safety limit (every record a provider returns is a candidate; screening decides relevance).
-     `--fixture FILE` replaces these live searches with recorded records (a replay); `--skip-searches` skips them.
+     `--fixture FILE` replaces these live searches with recorded records (a replay); `--skip-searches` skips them
+     (what follows a rating step: the papers it promotes still get their text in step 4).
   2a. Expansion routes (live runs only, paperwatch.pipeline.discovery.expansion_stage): works citing each topic's
      seeds and well-rated readings, semantic search for each approved phrase, and papers similar to the seeds
      (Semantic Scholar recommendations, OpenAlex related works), each with its own switch in [discovery].
@@ -29,12 +30,13 @@ Stages of one run:
   3b. Follow-up work (no network): queue the research role's choice of references for each fetched
      parent, admit choices that waited for the daily reference limit, and queue comparisons the daily comparison
      limit held back for recent reviews.
-  4. Source text: for papers queued for review (reference readings included), a local file, else (live runs only) a
-     capped download; then text extraction in the sandbox when the extractor image is configured. A paper whose full
-     text was extracted gets its reading switched to the full text. The readings promoted in step 3,
-     and the reference readings chosen since the last run, are held until this stage ends, so the worker does not
-     read an abstract seconds before the PDF arrives. A paper whose text a provider could not deliver yet (paused,
-     out of budget) keeps its reading held for the next run, for at most collection.source_text_maximum_hold_hours.
+  4. Source text: for papers queued for review (reference readings included), a local file, else (not in a replay) a
+     capped download: arXiv's HTML version, or a PDF, whose text is extracted in the sandbox when the extractor image
+     is configured. A paper whose full text arrived gets its reading switched to the full text. The readings promoted
+     in step 3, and the reference readings chosen since the last run, are held until this stage ends, so the worker
+     does not read an abstract seconds before the text arrives. A paper whose text a provider could not deliver yet
+     (paused, out of budget) keeps its reading held for the next run, for at most
+     collection.source_text_maximum_hold_hours.
   5. Research profile: print each topic's input mode (keywords, seeds, or both) and anything missing.
 
 Re-collecting is always safe: the catalog resolves each record to its canonical paper, every page commits with its
@@ -102,6 +104,7 @@ def run_collection(
     *,
     fixture_paths: list[Path],
     run_live_searches: bool,
+    fetch_source_texts: bool = False,
     run_mode: str,
     report_line: Callable[[str], None],
     build_gateway: Callable[[], ProviderGateway] | None = None,
@@ -109,6 +112,9 @@ def run_collection(
 ) -> PaperwatchError | None:
     """Run every stage of one collection and return the screening failure, if the embedding model was unavailable
     (every other stage still ran). `report_line` receives the run's report for the operator, line by line.
+
+    `fetch_source_texts`: whether providers may be asked for the text of the papers queued for review, with or
+    without searches. Without both the run contacts nobody (a replay, the demo).
 
     `build_gateway` lets tests inject a gateway with a recorded transport; production uses the collector's. One
     gateway serves the whole run; it (and the credentials file) is created only if a stage needs a provider.
@@ -136,6 +142,7 @@ def run_collection(
             fixture_paths,
             run_live_searches,
             report_line,
+            fetch_source_texts=fetch_source_texts,
             await_ratings=await_ratings and (run_live_searches or bool(fixture_paths)),
         )
         if screening_failure is not None:
@@ -151,7 +158,8 @@ def _run_collect_stages(
     run_live_searches: bool,
     report_line: Callable[[str], None],
     *,
-    await_ratings: bool = False,
+    fetch_source_texts: bool,
+    await_ratings: bool,
 ) -> PaperwatchError | None:
     """The stages of one run, each recorded in the activity log (the dashboard shows which one is running)."""
 
@@ -246,7 +254,7 @@ def _run_collect_stages(
             source_text_result = acquire_source_texts(
                 collection_context,
                 source_text_settings(app.config),
-                allow_network=run_live_searches,
+                allow_network=fetch_source_texts,
                 report_progress=report_line,
             )
         _report_lines(report_line, source_text_result.report_lines)
@@ -272,7 +280,7 @@ def _run_collect_stages(
                 papers_waiting_for_text=source_text_result.papers_waiting_for_text
                 if source_text_result is not None
                 else frozenset(),
-                downloads_possible_in_this_run=run_live_searches,
+                downloads_possible_in_this_run=fetch_source_texts,
                 extractor_can_run=describe_extractor_readiness(app.config.extractor).ready,
                 maximum_hold=timedelta(hours=collection_settings.source_text_maximum_hold_hours),
                 moment=utc_now(),

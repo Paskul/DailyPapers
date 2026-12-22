@@ -284,7 +284,7 @@ and tests/test_possible_copy_rule.py.
    triage jobs), source text (downloads and extraction), retention.
 2. `work`: triage jobs rate the short lists; under `paperwatch run`, the collect that searches runs with
    `--await-ratings` (it keeps the slots of a topic whose new papers wait for a rating open), and a
-   `collect --skip-searches` then promotes from all the ratings; reading jobs read the promoted papers; reference choices, comparisons, re-assessments and phrase
-   suggestions follow, in priority classes.
+   `collect --skip-searches` then promotes from all the ratings and fetches the text of the promoted papers; reading
+   jobs read them; reference choices, comparisons, re-assessments and phrase suggestions follow, in priority classes.
 3. `report`: at the cutoff, the day's reviews are frozen into a snapshot, the writer role writes the overview, and the
    report and notes are rendered. A report never changes once published.

@@ -44,8 +44,8 @@ class Collector:
         items = [FeedItem(synthetic_paper(arxiv_id, date(2026, 11, 13)), "new") for arxiv_id in arxiv_ids]
         self.arxiv.feeds["cs.RO"] = (date(2026, 11, 16), items)
 
-    def collect(self) -> None:
-        collect(self.app, self.arxiv)
+    def collect(self, *, skip_searches: bool = False) -> None:
+        collect(self.app, self.arxiv, skip_searches=skip_searches)
 
     def requested_paths(self, path_prefix: str) -> list[str]:
         return [request.url.path for request in self.arxiv.requests_to(ARXIV_HOST, path_prefix)]
@@ -205,6 +205,20 @@ def test_without_the_extractor_a_paper_waits_while_arxiv_is_rate_limiting(withou
     without_extractor.collect()
     assert without_extractor.text_row_of("2611.10600")["text_route"] == "arxiv_html"
     assert without_extractor.may_be_read_now("2611.10600")
+
+
+def test_a_collect_without_searches_fetches_the_texts_of_the_papers_it_finds_queued(without_extractor):
+    """`paperwatch run` promotes the day's papers in a `collect --skip-searches`, once their abstracts are rated."""
+    without_extractor.arxiv.arxiv_html_pages["2611.10650v1"] = arxiv_html_paper()
+    without_extractor.arxiv.statuses_before_success[(ARXIV_HOST, "/html/")] = [429, 429]
+    without_extractor.announce("2611.10650")
+    without_extractor.collect()
+    without_extractor.clock.advance(hours=1)
+    requests_before = len(without_extractor.arxiv.sent_requests)
+    without_extractor.collect(skip_searches=True)
+    assert without_extractor.text_row_of("2611.10650")["extraction_status"] == "extracted"
+    new_requests = without_extractor.arxiv.sent_requests[requests_before:]
+    assert [request.url.path for request in new_requests] == ["/html/2611.10650v1"]
 
 
 def test_a_paper_without_an_html_version_gets_its_pdf_once_the_extractor_is_set_up(without_extractor, tmp_path):
