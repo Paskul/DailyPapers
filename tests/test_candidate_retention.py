@@ -401,6 +401,29 @@ def test_replacing_a_topic_many_times_leaves_no_candidate_protected_by_the_archi
     assert paper_exists(app, promoted) and not any(paper_exists(app, candidate) for candidate in candidates)
 
 
+def test_the_finds_of_a_live_topic_s_historical_search_are_kept_until_the_topic_is_replaced(app):
+    from paperwatch.topics.topic_operations import TopicContent, replace_topic
+
+    old_topic = topic_id_by_key(app.connection, "team-safety")
+    promoted = add_candidate(app, "2608.00080")
+    add_score(app, promoted, 0.60)
+    promote(app, promoted, 0.60)
+    older_paper = add_candidate(app, "2608.00081", route=f"history:{old_topic}:arxiv:keywords:abc")
+    add_score(app, older_paper, 0.10)
+
+    assert delete_expired_candidates(app.connection, retention_days=90, moment=NOW).papers_deleted == 0
+
+    replace_topic(app.connection, "team-safety", TopicContent(question="PRIVATE-QUESTION: v2"), created_by="cli")
+    live_topic = topic_id_by_key(app.connection, "team-safety")
+    add_score_for_topic(app, older_paper, live_topic, 0.10)
+    add_score_for_topic(app, promoted, live_topic, 0.60)
+    promote_for_topic(app, add_candidate(app, "2608.00082"), live_topic, 0.50)
+
+    delete_expired_candidates(app.connection, retention_days=90, moment=NOW)
+
+    assert not paper_exists(app, older_paper)
+
+
 def test_a_candidate_scored_only_by_an_archived_topic_waits_for_a_live_score(app):
     from paperwatch.topics.topic_operations import TopicContent, replace_topic
 

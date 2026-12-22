@@ -16,6 +16,7 @@ import argparse
 import itertools
 import re
 import sys
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
@@ -31,8 +32,9 @@ from fake_paper_providers import (
     search_windows_sent,
 )
 
-from paperwatch.app.context import provider_gateway_settings
+from paperwatch.app.context import AppContext, provider_gateway_settings
 from paperwatch.app.worker.work_cycle import run_single_work_cycle
+from paperwatch.config.sections.collection import CollectionSettings
 from paperwatch.core import clock
 from paperwatch.core.errors import SourceAccessDenied
 from paperwatch.core.paper_records import CollectedPaperRecord
@@ -40,6 +42,7 @@ from paperwatch.core.publication_dates import ReleaseClass, classify_release, de
 from paperwatch.interfaces.cli.commands.collect_command import run_collect_command
 from paperwatch.interfaces.cli.commands.report_command import run_report_command
 from paperwatch.pipeline.collection_context import CollectionContext
+from paperwatch.pipeline.discovery import current_releases
 from paperwatch.pipeline.discovery.historical_search import (
     historical_queries_for_topic,
     history_plan_key,
@@ -60,6 +63,7 @@ from paperwatch.providers.provider_gateway import ProviderGateway
 from paperwatch.providers.provider_pauses import provider_operation_service_name
 from paperwatch.providers.provider_rules import load_provider_access_rules, packaged_provider_rules_path
 from paperwatch.providers.public_query_catalog import build_public_query_catalog
+from paperwatch.roles.fake_answers import build_fake_model_client
 from paperwatch.storage.catalog import load_discovery_routes, load_paper, record_collected_paper
 from paperwatch.storage.database import write_transaction
 from paperwatch.storage.dispatch_order import JobPriorityClass
@@ -68,6 +72,7 @@ from paperwatch.storage.source_checkpoints import (
     load_existing_source_checkpoint,
     load_source_checkpoint,
     load_source_checkpoints_with_prefix,
+    save_source_checkpoint,
 )
 from paperwatch.topics.research_profile import load_active_seed_library_paper_ids
 from paperwatch.topics.topic_operations import TopicContent, add_operator_phrase, replace_topic, retire_phrase
@@ -469,7 +474,7 @@ def _openalex_paper(app, work_id: str):
 
 def test_a_historical_search_reaches_its_cap_and_keeps_its_cursors(tmp_path, providers):
     app = open_app(
-        tmp_path, historical_candidates_per_topic=("300", "5"), historical_pages_per_topic_per_run=("6", "20")
+        tmp_path, historical_candidates_per_topic=("8000", "5"), historical_pages_per_topic_per_run=("6", "20")
     )
     try:
         for band_start_year in (2025, 2020, 2015):
@@ -516,7 +521,7 @@ def test_zero_historical_candidates_switches_the_historical_search_and_gap_searc
     from paperwatch.pipeline.discovery.historical_search import plan_budget_share
     from paperwatch.pipeline.discovery.research_branches import offer_unused_branches
 
-    app = open_app(tmp_path, historical_candidates_per_topic=("300", "0"))
+    app = open_app(tmp_path, historical_candidates_per_topic=("8000", "0"))
     try:
         providers.arxiv_papers.append(synthetic_paper("2002.00001", date(2020, 2, 1), phrase=True))
         collect(app, providers)
@@ -1233,7 +1238,7 @@ def admitted_publication_dates_by_window(app) -> list[list[str]]:
 
 def test_historical_candidates_decay_exponentially_with_age_and_old_picks_are_the_most_cited(tmp_path, providers):
     app = open_app(
-        tmp_path, historical_candidates_per_topic=("300", "160"), historical_pages_per_topic_per_run=("6", "200")
+        tmp_path, historical_candidates_per_topic=("8000", "160"), historical_pages_per_topic_per_run=("6", "200")
     )
     try:
         providers.openalex_works += uniform_literature_1940_to_2026()
@@ -1293,7 +1298,7 @@ def test_historical_candidates_decay_exponentially_with_age_and_old_picks_are_th
 
 def test_the_share_of_an_empty_era_flows_to_the_windows_that_still_have_papers(tmp_path, providers):
     app = open_app(
-        tmp_path, historical_candidates_per_topic=("300", "120"), historical_pages_per_topic_per_run=("6", "200")
+        tmp_path, historical_candidates_per_topic=("8000", "120"), historical_pages_per_topic_per_run=("6", "200")
     )
     try:
         providers.openalex_works += uniform_literature_1940_to_2026(first_year=2016)  # nothing before 2016
@@ -1348,7 +1353,7 @@ def _phrase_plans(app, topic_key: str = "team-safety"):
 def test_each_approved_phrase_has_its_own_plan_and_a_new_phrase_restarts_no_other(app, providers, test_clock, capsys):
     collect(app, providers)
     [first_plan] = _phrase_plans(app).values()
-    assert first_plan.candidate_budget == 300
+    assert first_plan.candidate_budget == 8000
 
     add_operator_phrase(app.connection, "team-safety", "mobile robot verification", decided_by="test")
     test_clock.advance(hours=1)
@@ -1356,7 +1361,7 @@ def test_each_approved_phrase_has_its_own_plan_and_a_new_phrase_restarts_no_othe
     plans = _phrase_plans(app)
     assert set(plans) == {PHRASE, "mobile robot verification"}
     assert plans[PHRASE].search_key == first_plan.search_key  # the first phrase's plan continues
-    assert plans[PHRASE].candidate_budget == 300 and plans["mobile robot verification"].candidate_budget == 150
+    assert plans[PHRASE].candidate_budget == 8000 and plans["mobile robot verification"].candidate_budget == 4000
 
     retire_phrase(app.connection, "team-safety", "mobile robot verification", decided_by="test")
     test_clock.advance(hours=1)
@@ -1396,6 +1401,124 @@ def test_a_replaced_topic_s_historical_plans_stop(app, providers, test_clock):
     assert any("warehouse robot fleets" in query for query in later_queries)
     assert set(_phrase_plans(app)) == {"warehouse robot fleets"}
     assert load_source_checkpoints_with_prefix(app.connection, f"history-plan:{old_topic_id}:")  # kept as history
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# A raised historical budget, and works OpenAlex lists late
+# --------------------------------------------------------------------------------------------------------------------
+
+
+def _history_paper(index: int) -> FakeArxivPaper:
+    return synthetic_paper(f"2503.{index:05d}", date(2025, 3, 1) + timedelta(days=index % 28), phrase=True)
+
+
+def test_a_historical_plan_that_finished_under_the_old_default_goes_on_after_the_upgrade(
+    tmp_path, providers, test_clock
+):
+    providers.arxiv_papers = [_history_paper(index) for index in range(1, 41)]
+    app = open_app(
+        tmp_path, historical_candidates_per_topic=("8000", "5"), historical_pages_per_topic_per_run=("6", "40")
+    )
+    try:
+        collect(app, providers, page_size=100)
+        [plan] = _phrase_plans(app).values()
+        assert plan.coverage_status == "capped" and len(_arxiv_ids_from_route(app, "history:")) == 5
+        with write_transaction(app.connection):  # what an earlier version stored: no record of the setting
+            parameters = {k: v for k, v in plan.query_parameters.items() if k != "candidates_per_topic"}
+            save_source_checkpoint(app.connection, replace(plan, query_parameters=parameters))
+    finally:
+        app.close()
+
+    config_path = tmp_path / "home" / "config.toml"
+    config_text = config_path.read_text()
+    config_path.write_text(  # the line earlier versions wrote into every settings file
+        config_text.replace("historical_candidates_per_topic = 5", "historical_candidates_per_topic = 300")
+    )
+    upgraded = AppContext.load(tmp_path / "home", model_backend=build_fake_model_client())
+    try:
+        assert upgraded.config.collection.historical_candidates_per_topic == 8000
+        test_clock.advance(hours=6)
+        requests_before = len(providers.requests_to("export.arxiv.org", "/api/query"))
+        collect(upgraded, providers, page_size=100)
+        [plan] = _phrase_plans(upgraded).values()
+        assert plan.candidate_budget == 8000 and plan.candidates_admitted == 40
+        assert _arxiv_ids_from_route(upgraded, "history:") == {paper.arxiv_id for paper in providers.arxiv_papers}
+        pages = len(providers.requests_to("export.arxiv.org", "/api/query")) - requests_before
+        assert pages <= upgraded.config.collection.historical_pages_per_topic_per_run
+    finally:
+        upgraded.close()
+
+
+@pytest.mark.parametrize(("written", "used"), [(300, 8000), (299, 299), (0, 0), (20000, 20000)])
+def test_only_the_old_default_of_the_historical_budget_is_read_as_the_new_one(written, used):
+    assert CollectionSettings(historical_candidates_per_topic=written).historical_candidates_per_topic == used
+
+
+def _late_pass_requests(providers) -> list:
+    """OpenAlex searches whose window ends where the recent window of 14 days starts."""
+    last_date = (clock.utc_now() - timedelta(days=14)).date().isoformat()
+    return [
+        request
+        for request in providers.requests_to("api.openalex.org", "/works")
+        if f"to_publication_date:{last_date}" in request.url.params.get("filter", "")
+        and request.url.params.get("search") == PHRASE
+    ]
+
+
+def _openalex_work(number: int, published_days_ago: int) -> FakeOpenAlexWork:
+    return FakeOpenAlexWork(
+        work_id=f"W77{number:05d}",
+        title=f"A {PHRASE} study {number}",
+        abstract=f"Synthetic work {number} about {PHRASE}.",
+        publication_date=(clock.utc_now() - timedelta(days=published_days_ago)).date(),
+        doi=f"10.5555/late.{number}",
+    )
+
+
+@pytest.mark.parametrize("published_days_ago", [16, 40, 90])
+def test_a_work_listed_long_after_its_publication_date_is_found_once_by_the_weekly_pass(
+    tmp_path, providers, test_clock, published_days_ago
+):
+    app = open_app(tmp_path, historical_candidates_per_topic=("8000", "0"))
+    try:
+        collect(app, providers)
+        assert len(_late_pass_requests(providers)) == 1
+        test_clock.advance(days=3)
+        providers.openalex_works.append(_openalex_work(1, published_days_ago))  # OpenAlex lists it now
+        collect(app, providers)  # behind the recent window, and the weekly pass is not due
+        assert not _arxiv_ids_from_route(app, "openalex-recent:") and not _late_pass_requests(providers)
+
+        test_clock.advance(days=4)
+        collect(app, providers)
+        assert len(_late_pass_requests(providers)) == 1
+        assert len(app.connection.execute("SELECT paper_id FROM papers WHERE title LIKE '%study 1'").fetchall()) == 1
+    finally:
+        app.close()
+
+
+def test_the_weekly_pass_reads_a_bounded_number_of_pages_and_continues_where_it_was_cut_off(
+    tmp_path, providers, test_clock, monkeypatch
+):
+    monkeypatch.setattr(current_releases, "OPENALEX_LATE_SWEEP_PAGES", 2)
+    providers.openalex_works = [_openalex_work(number, 40) for number in range(1, 251)]
+    app = open_app(tmp_path, historical_candidates_per_topic=("8000", "0"), pages_per_search_per_run=("10", "1"))
+    try:
+        cursors = []
+        for _run in range(3):
+            requests_before = len(providers.sent_requests)
+            collect(app, providers, page_size=100, credentials=OPENALEX_TEST_KEY)
+            last_date = (clock.utc_now() - timedelta(days=14)).date().isoformat()
+            cursors += [
+                request.url.params["cursor"]
+                for request in providers.sent_requests[requests_before:]
+                if f"to_publication_date:{last_date}" in request.url.params.get("filter", "")
+            ]
+            test_clock.advance(minutes=10)
+        assert cursors == ["*", "page100"]  # one page per run, two in the pass, then none until next week
+        [checkpoint] = load_source_checkpoints_with_prefix(app.connection, "openalex-late:")
+        assert checkpoint.coverage_status == "exhausted" and checkpoint.query_parameters["pages_fetched"] == 2
+    finally:
+        app.close()
 
 
 # --------------------------------------------------------------------------------------------------------------------

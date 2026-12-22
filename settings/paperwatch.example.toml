@@ -216,7 +216,7 @@ openalex_daily_cost_limit_usd = 0.0      # 0 = OpenAlex's whole daily allowance 
 candidate_safety_limit_per_run = 20000    # new papers one run may add from provider routes. Every record a feed,
                                           #   search or expansion route returns becomes a candidate for screening;
                                           #   this only stops a runaway provider, cutting in the provider's order
-candidate_retention_days = 90             # a candidate never promoted, no seed, and scored below the promotion range
+candidate_retention_days = 90             # a candidate never promoted, no seed or historical-search find, and scored below the promotion range
                                           #   is deleted (with its scores) this many days after it was found;
                                           #   0 keeps every candidate
 # A record whose provider states one of these work types (OpenAlex's vocabulary, help.openalex.org/data/work-types),
@@ -231,9 +231,10 @@ excluded_work_types = [                   # not a readable research text: data, 
 ]
 languages = ["en"]                        # the pinned embedding model is English-only: its score for a text in
                                           #   another language means little. [] admits every language
-historical_candidates_per_topic = 300     # per topic: each approved phrase gets its own finite historical search
-                                          #   with an equal share, fixed when that phrase's search starts;
-                                          #   0 switches the historical search off, research-role gap searches too
+historical_candidates_per_topic = 8000    # per topic: each approved phrase gets its own finite historical search
+                                          #   with an equal share; raising this deepens searches already started;
+                                          #   0 switches the historical search off, research-role gap searches too.
+                                          #   300, the earlier default, is read as the current default
 # The historical search weights publication years exponentially toward the present: candidates per year halve
 # every `historical_half_life_years`, down to `historical_earliest_year`. The curve is cut into
 # `historical_window_count` windows of equal weight (narrow recent ones, one wide old one), each with an equal share.
@@ -246,6 +247,7 @@ historical_pages_per_topic_per_run = 6    # bounds one run (arXiv needs 3 s betw
 pages_per_search_per_run = 10             # missed-release recovery and recent OpenAlex windows
 openalex_recent_window_days = 14          # recent window; also the overlap re-checked for late-indexed works
 openalex_recent_sweep_interval_hours = 12 # one recent OpenAlex sweep per query at most this often
+openalex_late_window_days = 90            # once a week, search this far back again for works listed late; 0 is off
 daily_source_text_budget = 30             # full-text downloads per UTC day for papers queued for review;
                                           #   0 switches downloads off: a reading uses a file from local_sources_dir
                                           #   if there is one; else a paper with an abstract is read from it, and a

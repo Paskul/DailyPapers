@@ -205,7 +205,7 @@ def test_citing_works_window_refuses_pages_openalex_cannot_serve_and_inverted_da
         CitingWorksWindow(date(2024, 1, 2), date(2024, 1, 1))
 
 
-def test_citing_works_walk_reads_every_page_then_rechecks_only_newer_works(app, providers):
+def test_citing_works_walk_reads_every_page_then_rechecks_only_the_last_90_days(app, providers):
     first_day = date(2020, 1, 1)
     providers.openalex_works += [citing_work(number, first_day + timedelta(days=number)) for number in range(1, 251)]
     gateway = make_gateway(app, providers)
@@ -219,10 +219,30 @@ def test_citing_works_walk_reads_every_page_then_rechecks_only_newer_works(app, 
 
     providers.openalex_works += [citing_work(number, date(2026, 12, 1)) for number in (900, 901)]
     walk, rechecked_work_ids = walk_to_the_end(gateway, walk, route)
-    assert set(rechecked_work_ids) == {"W5000000250", "W5000000900", "W5000000901"}  # boundary day is re-read
+    recent_again = {f"W50{number:08d}" for number in range(160, 251)}  # within 90 days of the newest one seen
+    assert set(rechecked_work_ids) == recent_again | {"W5000000900", "W5000000901"}
     assert len(providers.sent_requests) == requests_for_first_walk + 1
-    assert "from_publication_date:2020-09-07" in providers.sent_requests[-1].url.params["filter"]
+    assert "from_publication_date:2020-06-09" in providers.sent_requests[-1].url.params["filter"]
     assert walk.earliest_date == date(2026, 12, 1)
+
+
+@pytest.mark.parametrize("days_before_newest", [6, 13, 37, 90])
+def test_a_citing_work_listed_after_the_walk_passed_its_date_is_found_by_one_recheck_page(
+    app, providers, days_before_newest
+):
+    newest = date(2026, 11, 2)
+    providers.openalex_works += [citing_work(1, newest), citing_work(2, date(2025, 3, 3))]
+    gateway = make_gateway(app, providers)
+    walk, _ = walk_to_the_end(gateway, CitingWorksWalk(), "test:citing")
+
+    providers.openalex_works.append(citing_work(3, newest - timedelta(days=days_before_newest)))  # listed late
+    requests_before = len(providers.sent_requests)
+    walk, rechecked_work_ids = walk_to_the_end(gateway, walk, "test:citing")
+
+    assert rechecked_work_ids.count("W5000000003") == 1
+    assert "W5000000002" not in rechecked_work_ids  # the older history is not walked again
+    assert len(providers.sent_requests) == requests_before + 1
+    assert walk.earliest_date == newest  # the next re-check starts from the same day, not 90 days further back
 
 
 def test_citing_works_walk_pages_inside_a_day_with_more_works_than_a_page(app, providers):
@@ -250,7 +270,7 @@ def test_a_citing_work_dated_after_the_run_day_does_not_push_the_recheck_into_th
     providers.openalex_works.append(citing_work(4, date(2026, 12, 20)))  # published after the first walk
     _, rechecked_work_ids = walk_to_the_end(gateway, walk, "test:citing", run_day=date(2026, 12, 21))
     assert "W5000000004" in rechecked_work_ids
-    assert "from_publication_date:2026-12-18" in providers.sent_requests[-1].url.params["filter"]
+    assert "from_publication_date:2026-09-19" in providers.sent_requests[-1].url.params["filter"]
 
 
 def test_a_damaged_walk_checkpoint_restarts_the_walk_and_never_shapes_a_request():

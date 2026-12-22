@@ -6,8 +6,9 @@ source_checkpoints.cursor) and passes back on the next run:
     first walk     no lower bound; each page moves `latest_date` back to the oldest publication date it held, so the
                    next request asks for works published up to that day (inclusive) instead of a deeper page number.
                    New citing works that appear meanwhile are newer, so they never shift the walk.
-    re-check       once a walk reaches the end, the next one starts at the newest date it saw (inclusive) and walks
-                   back to it: only citing works published since then are fetched again.
+    re-check       once a walk reaches the end, the next one walks back to RECHECK_LOOKBACK before the newest date
+                   seen (inclusive). OpenAlex lists many works weeks after their publication date, so only reading
+                   those days again finds them; older citing works are not fetched again.
 
 Only days up to the run's own day count as seen: a citing work dated later (in-press and issue dates are often months
 ahead) is catalogued, but it does not move the next re-check's lower bound past today, which would skip every work
@@ -29,17 +30,19 @@ from paperwatch.core.errors import SourceAccessDenied
 from paperwatch.core.paper_records import ParsedSearchPage
 from paperwatch.providers.provider_requests import (
     CITING_WORKS_PAGE_SIZE,
+    EARLIEST_PUBLICATION_YEAR,
     OPENALEX_BASIC_PAGING_RESULT_LIMIT,
     CitingWorksWindow,
 )
 
 DAY_PRECISION_DATE_LENGTH = len("2026-01-31")
+RECHECK_LOOKBACK = timedelta(days=90)  # a citing work listed later than this is not found
 MAXIMUM_PAGE_NUMBER = OPENALEX_BASIC_PAGING_RESULT_LIMIT // CITING_WORKS_PAGE_SIZE
 
 
 @dataclass(frozen=True)
 class CitingWorksWalk:
-    earliest_date: date | None = None  # lower bound of the current walk (inclusive); None: the whole history
+    earliest_date: date | None = None  # the walk's newest date seen before it began; None: the whole history
     latest_date: date | None = None  # works up to this day (inclusive) are still to be read; None: the newest
     page_number: int = 1  # page within the current window (more than one only inside a crowded day)
     newest_date_seen: date | None = None  # newest publication date read so far, never after the run's day
@@ -51,7 +54,10 @@ class CitingWorksWalk:
         return self.completed_walks > 0
 
     def request_window(self) -> CitingWorksWindow:
-        return CitingWorksWindow(self.earliest_date, self.latest_date, self.page_number)
+        earliest_date = self.earliest_date
+        if earliest_date and self.is_rechecking:
+            earliest_date = max(date(EARLIEST_PUBLICATION_YEAR, 1, 1), earliest_date - RECHECK_LOOKBACK)
+        return CitingWorksWindow(earliest_date, self.latest_date, self.page_number)
 
     def after_page(self, page: ParsedSearchPage, *, run_day: date) -> CitingWorksWalk:
         """The walk after one page of results came back for `request_window()`, on `run_day` (UTC). Dates after

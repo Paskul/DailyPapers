@@ -14,6 +14,9 @@ from paperwatch.core.work_kinds import (
     WORK_TYPE_PATTERN,
 )
 
+DEFAULT_HISTORICAL_CANDIDATES_PER_TOPIC = 8000
+PREVIOUS_DEFAULT_HISTORICAL_CANDIDATES_PER_TOPIC = 300
+
 
 @dataclass(frozen=True)
 class CollectionSettings:
@@ -26,8 +29,8 @@ class CollectionSettings:
     # New papers one run may add from provider routes (feeds, searches, expansion routes). Generous on purpose: it is
     # a safety bound, not a relevance filter. When it binds, records are cut in the order the provider returned them.
     candidate_safety_limit_per_run: int = 20000
-    # A candidate that was never promoted, is no seed or example paper, and scores below the promotion range is
-    # deleted with its scores and cached embedding this many days after it was found (0 keeps every candidate).
+    # A candidate that was never promoted, is no seed, example paper or historical-search find of a live topic, and
+    # scores below the promotion range is deleted with its scores and cached embedding this many days after it was found (0 keeps every candidate).
     # A paper found again later is simply a new candidate. See storage/candidate_retention.py.
     candidate_retention_days: int = 90
     # Records a provider states to be of one of these work types (OpenAlex's vocabulary) or in a language not listed
@@ -36,7 +39,9 @@ class CollectionSettings:
     # pinned embedding model is English-only, so its score for a text in another language means little.
     excluded_work_types: tuple[str, ...] = DEFAULT_EXCLUDED_WORK_TYPES
     languages: tuple[str, ...] = DEFAULT_LANGUAGES
-    historical_candidates_per_topic: int = 300  # divided equally between the historical plans of a topic's phrases
+    # Divided equally between the historical plans of a topic's phrases. 8,000 keeps every record of the first page
+    # of all (phrase, provider, window) searches of a topic with five phrases (5 x 16 x 100), which are fetched anyway.
+    historical_candidates_per_topic: int = DEFAULT_HISTORICAL_CANDIDATES_PER_TOPIC
     # Recency-weighted historical windows (paperwatch.pipeline.discovery.recency_schedule): candidates per publication year
     # decay exponentially with age, halving every `historical_half_life_years`, down to the floor year.
     historical_earliest_year: int = 1940
@@ -47,6 +52,9 @@ class CollectionSettings:
     pages_per_search_per_run: int = 10  # missed-release recovery and recent OpenAlex windows
     openalex_recent_window_days: int = 14  # recent window; also how far back each sweep re-checks late indexing
     openalex_recent_sweep_interval_hours: int = 12  # a recent OpenAlex sweep per query at most this often
+    # Once a week, per phrase, the publication dates back to this many days are searched again for works OpenAlex
+    # listed after the recent window had passed them (0, or not more than the recent window: off).
+    openalex_late_window_days: int = 90
     daily_source_text_budget: int = 30  # full-text DOWNLOADS per UTC day (local files are free)
     local_sources_dir: str = "local_sources"  # PDFs/XML you place here, named by arXiv id or DOI
     # Readings that `collect` queues wait until the same run has acquired their source text (so the worker does not
@@ -63,6 +71,11 @@ class CollectionSettings:
     # Raw downloads (.pdf/.xml) above this total are removed oldest first once their text is extracted
     # and no reading of the paper is pending; the extracted text, the reviews, and the reports are always kept.
     source_cache_limit_megabytes: int = 4096
+
+    def __post_init__(self) -> None:
+        # Earlier versions wrote their default as a line in every settings file, so that value means "the default".
+        if self.historical_candidates_per_topic == PREVIOUS_DEFAULT_HISTORICAL_CANDIDATES_PER_TOPIC:
+            object.__setattr__(self, "historical_candidates_per_topic", DEFAULT_HISTORICAL_CANDIDATES_PER_TOPIC)
 
 
 COLLECTION_RANGES = {
