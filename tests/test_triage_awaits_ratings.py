@@ -250,3 +250,30 @@ def test_a_collect_without_searches_never_waits_even_with_the_option(tmp_path):
     assert len(promoted(app)) == 30 and "kept open" not in triage_line(lines)
     assert topic_run(app, topic_b)["slots_awaiting_ratings"] == 0
     app.close()
+
+
+def test_the_scheduler_sees_when_the_last_collect_used_up_the_days_slots(tmp_path):
+    app = home_with_topics(tmp_path, ScriptedRatings(), topic_count=1, daily_limit=4)
+    searching_collect(app, tmp_path, await_ratings=True)
+    assert read_run_history(app.connection).reading_slots_used_up_at is None  # kept open for the ratings
+    work_until_idle(app)
+    collect(app)
+    assert len(promoted(app)) == 4
+    assert read_run_history(app.connection).reading_slots_used_up_at is not None
+    app.close()
+
+
+def test_a_share_that_other_topics_used_is_not_counted_as_empty(tmp_path):
+    ratings = ScriptedRatings()
+    app = home_with_topics(tmp_path, ratings, topic_count=2, daily_limit=30)
+    (topic_a, key_a), (topic_b, _key_b) = topics(app)
+    titles = [title_key(row["title"]) for row in app.connection.execute("SELECT title FROM papers")]
+    ratings.by_topic_and_title = {(key_a, title): 0 for title in titles}  # nothing is worth reading for topic A
+    collect(app)
+    work_until_idle(app)
+    collect(app)
+    by_topic = app.connection.execute("SELECT topic_id, COUNT(*) FROM paper_promotions GROUP BY topic_id").fetchall()
+    assert [tuple(row) for row in by_topic] == [(topic_b, 30)]  # its own 15 slots and the 15 of topic A
+    assert topic_run(app, topic_a)["empty_slots"] == topic_run(app, topic_b)["empty_slots"] == 0
+    assert read_run_history(app.connection).reading_slots_used_up_at is not None
+    app.close()

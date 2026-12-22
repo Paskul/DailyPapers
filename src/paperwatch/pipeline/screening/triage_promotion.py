@@ -320,6 +320,7 @@ def mark_shortlists_and_queue_triage(
         is_near_duplicate=is_near_duplicate,
     )
     topics_to_queue: list[tuple[str, str]] = []
+    summary.empty_slots = unused_slots = max(0, slots.remaining_slots - len(decisions) - held_slots)
     for topic_id, topic_ranking in ranking.topics.items():
         relevance = relevance_by_topic_id[topic_id]
         shortlist = shortlists[topic_id]
@@ -330,6 +331,9 @@ def mark_shortlists_and_queue_triage(
             0, slots.remaining_share_by_topic_id.get(topic_id, 0) - promoted_count_by_topic.get(topic_id, 0)
         )
         topic_awaits = topic_id in choice.awaiting_topic_ids
+        # What other topics took of this one's share is used, not empty.
+        empty_slots = 0 if topic_awaits else min(open_share, unused_slots)
+        unused_slots -= empty_slots
         store_topic_triage_run(
             connection,
             TopicTriageRun(
@@ -339,7 +343,7 @@ def mark_shortlists_and_queue_triage(
                 shortlist_size=shortlist.count(ShortlistInclusion.TOP),
                 new_release_count=shortlist.count(ShortlistInclusion.NEW_RELEASE),
                 exploration_count=shortlist.count(ShortlistInclusion.EXPLORATION),
-                empty_slots=0 if topic_awaits else open_share,
+                empty_slots=empty_slots,
                 fell_back=topic_id in inputs.rules.fallback_topic_ids,
                 # At least one: the scheduler reads "a follow-up is owed" from it, also when only spare slots wait.
                 slots_awaiting_ratings=max(1, open_share) if topic_awaits and held_slots else 0,
@@ -352,7 +356,6 @@ def mark_shortlists_and_queue_triage(
         if waiting:
             topics_to_queue.append((topic_id, relevance))
     clear_shortlists_except(connection, ranking.topics)
-    summary.empty_slots = max(0, slots.remaining_slots - len(decisions) - held_slots)
     summary.awaiting_topic_count = len(choice.awaiting_topic_ids) if held_slots else 0
     summary.slots_awaiting_ratings = held_slots
     summary.jobs_queued = queue_abstract_triage_jobs(

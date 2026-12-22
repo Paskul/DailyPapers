@@ -438,6 +438,16 @@ def load_slots_awaiting_ratings_since(connection: sqlite3.Connection) -> str | N
     return str(row["marked_at"]) if row["marked_at"] is not None else None
 
 
+def load_reading_slots_used_up_at(connection: sqlite3.Connection) -> str | None:
+    """When the last promotion run marked its lists, if it left no reading slot of its day (None: it left some, kept
+    open for ratings or empty because too few papers were rated well enough, or no run is on record)."""
+    row = connection.execute(
+        """SELECT MAX(marked_at) AS marked_at, MAX(slots_awaiting_ratings + empty_slots) AS most_slots_left
+           FROM abstract_triage_topic_runs"""
+    ).fetchone()
+    return str(row["marked_at"]) if row["most_slots_left"] == 0 else None
+
+
 def topic_has_open_triage_job(connection: sqlite3.Connection, topic_id: str) -> bool:
     """A triage job of the topic is queued, running or parked: a second one must not be queued."""
     return (

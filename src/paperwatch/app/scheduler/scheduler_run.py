@@ -22,7 +22,10 @@ from paperwatch.app.scheduler.supervisor import (
 from paperwatch.app.unfinished_reports import load_report_dates_to_finish
 from paperwatch.config.sections.paths import PROCESS_RUN_DIR_NAME
 from paperwatch.core.clock import parse_utc_timestamp, utc_now
-from paperwatch.storage.abstract_triage_store import load_slots_awaiting_ratings_since
+from paperwatch.storage.abstract_triage_store import (
+    load_reading_slots_used_up_at,
+    load_slots_awaiting_ratings_since,
+)
 from paperwatch.storage.activity_log import (
     COMPONENT_SCHEDULER,
     OUTCOME_FAILED,
@@ -61,6 +64,9 @@ def read_run_history(connection: sqlite3.Connection, process_run_dir: Path | Non
         last_triage_finished_at=load_last_triage_finished_at(connection),
         slots_awaiting_ratings_since=parse_utc_timestamp(since)
         if (since := load_slots_awaiting_ratings_since(connection)) is not None
+        else None,
+        reading_slots_used_up_at=parse_utc_timestamp(used_up_at)
+        if (used_up_at := load_reading_slots_used_up_at(connection)) is not None
         else None,
         unfinished_report_dates=load_report_dates_to_finish(connection, is_writer_alive),
     )

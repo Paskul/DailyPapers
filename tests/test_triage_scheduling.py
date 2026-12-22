@@ -29,6 +29,29 @@ def test_ratings_after_the_last_collect_make_a_collect_without_searches_due_once
     assert not find_due_runs(SCHEDULE, NEW_YORK_REPORT, utc(2026, 6, 10, 12, 0), followed_up).follow_up_collect_due
 
 
+def test_ratings_that_arrive_when_the_days_reading_slots_are_used_up_wait_for_the_scheduled_collect():
+    collected = utc(2026, 6, 10, 10, 30, 5)
+    slots_used_up = replace(
+        history(last_collect=collected, published={"2026-06-10"}),
+        last_triage_finished_at=collected + timedelta(minutes=2),
+        reading_slots_used_up_at=collected + timedelta(minutes=1),
+    )
+    assert not find_due_runs(SCHEDULE, NEW_YORK_REPORT, utc(2026, 6, 10, 12, 0), slots_used_up).follow_up_collect_due
+    assert find_due_runs(SCHEDULE, NEW_YORK_REPORT, utc(2026, 6, 11, 10, 31), slots_used_up).collect_due
+
+
+def test_ratings_that_arrive_after_midnight_get_the_new_days_slots_at_once():
+    late_schedule = ScheduleSettings(collect_times=("23:50",))  # New York summer: 03:50 UTC
+    collected = utc(2026, 6, 10, 3, 50, 5)
+    rated_past_midnight = replace(
+        history(last_collect=collected, published={"2026-06-09"}),
+        last_triage_finished_at=utc(2026, 6, 10, 4, 2),
+        reading_slots_used_up_at=collected + timedelta(minutes=1),
+    )
+    now = utc(2026, 6, 10, 4, 3)
+    assert find_due_runs(late_schedule, NEW_YORK_REPORT, now, rated_past_midnight).follow_up_collect_due
+
+
 def test_ratings_from_before_the_last_collect_make_nothing_due_and_a_scheduled_collect_wins():
     collected = utc(2026, 6, 10, 10, 30, 5)
     old_ratings = replace(
@@ -121,7 +144,12 @@ def test_once_promotes_from_the_ratings_that_exist_when_the_rating_step_failed(t
     (world.directory / "jobs_left").write_text("0")
     events = once_with(world, count_triage_jobs_due_now=lambda: 1)  # the rating job never succeeds
     assert events.count("work start --once") == ONCE_MODE_WORK_FAILURE_LIMIT
-    assert events[-4:] == ["collect start --skip-searches", "collect end", "report start --now", "report end"]
+    assert events[-4:] == [
+        "collect start --skip-searches",
+        "collect end",
+        "report start --now",
+        "report end",
+    ]
 
 
 def test_once_runs_the_follow_up_when_slots_were_kept_open_though_no_rating_job_was_due(tmp_path):

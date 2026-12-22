@@ -6,10 +6,11 @@ The schedule is the one the systemd units follow ([setup] daily_schedule = true)
   * `report` at [report] publish_time plus REPORT_START_DELAY (the latest due report), and at once for an older report
     that was started and never published (the same command finishes it first, paperwatch.app.unfinished_reports);
   * `work` all the time (the supervisor keeps it running; nothing here decides about it);
-  * with abstract triage, a follow-up `collect --skip-searches` that promotes from the ratings the scheduled collect
-    asked for: when ratings finished after the last collect started, or, if that collect kept slots open for them,
-    at the latest FOLLOW_UP_COLLECT_LONGEST_WAIT after it started (a rating job that fails or waits, a hosted model
-    out of budget, must not leave the day's slots open until the next scheduled collect).
+  * a follow-up `collect --skip-searches --fetch-texts` that promotes from the ratings the scheduled collect asked for,
+    and fetches the full text of what it promotes: when ratings finished after the last collect started, unless the
+    reading slots of that day are used up (then the next scheduled collect uses them), or, if that collect kept slots
+    open for ratings, at the latest FOLLOW_UP_COLLECT_LONGEST_WAIT after it started (a rating job that fails or waits,
+    a hosted model out of budget, must not leave the day's slots open until the next scheduled collect).
 
 A run that was missed while the machine was off runs once, at the next decision, and only once however many were
 missed: the collector catches up by itself, and `report` publishes the latest due date (whose opening covers the gap).
@@ -64,6 +65,8 @@ class RunHistory:
     last_triage_finished_at: datetime | None = None  # the last abstract-triage job that finished
     # When the last promotion run that kept slots open for a follow-up pass ran (None: the last run kept none).
     slots_awaiting_ratings_since: datetime | None = None
+    # When the last promotion run ran, if it left no reading slot of its day (None: it left some, or none ran yet).
+    reading_slots_used_up_at: datetime | None = None
     # Reports that were started, never published, and not set aside after too many tries (YYYY-MM-DD).
     unfinished_report_dates: frozenset[str] = frozenset()
 
@@ -107,8 +110,11 @@ def find_due_runs(
     )
 
     last_collect = history.last_collect_started_at
-    ratings_arrived = history.last_triage_finished_at is not None and (
-        last_collect is not None and history.last_triage_finished_at > last_collect
+    ratings_arrived = (
+        history.last_triage_finished_at is not None
+        and last_collect is not None
+        and history.last_triage_finished_at > last_collect
+        and not _is_same_day(history.last_triage_finished_at, history.reading_slots_used_up_at, timezone)
     )
     # Kept open by the last collect itself (its promotion ran after it started): no collect has started since.
     slots_waited_long_enough = (
@@ -177,6 +183,10 @@ def _scheduled_moments(now: datetime, clock_times: list[time], timezone: ZoneInf
         for clock_time in clock_times
     }
     return iter(sorted(moments))
+
+
+def _is_same_day(moment: datetime, other_moment: datetime | None, timezone: ZoneInfo) -> bool:
+    return other_moment is not None and moment.astimezone(timezone).date() == other_moment.astimezone(timezone).date()
 
 
 def _latest_moment_at_or_before(now: datetime, clock_times: list[time], timezone: ZoneInfo) -> datetime | None:

@@ -50,7 +50,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
@@ -376,12 +376,11 @@ class Supervisor:
             for moment in (stored_history.first_collect_started_at, self._collect_started_at)
             if moment is not None
         ]
-        history = RunHistory(
+        history = replace(
+            stored_history,
             first_collect_started_at=min(first_collect_times) if first_collect_times else None,
             last_collect_started_at=max(collect_times) if collect_times else None,
             published_report_dates=stored_history.published_report_dates | self._finished_report_dates,
-            last_triage_finished_at=stored_history.last_triage_finished_at,
-            slots_awaiting_ratings_since=stored_history.slots_awaiting_ratings_since,
             unfinished_report_dates=stored_history.unfinished_report_dates - self._finished_report_dates,
         )
         return find_due_runs(self.settings.schedule, self.settings.report, self.hooks.now(), history)
