@@ -224,7 +224,7 @@ directory itself belongs to you.
 worker account may connect to the configured local model servers only (one firewall rule per loopback address and
 port); its systemd sandbox allows IP traffic to this machine only. The collector account may resolve names and open
 HTTPS connections to public addresses, and can never reach the hosted model API: the firewall drops its connections
-to the API's addresses. The developers have not run the hardened deployment on a real host; the README lists the
+to the API's addresses. The developers have not run the hardened deployment on a server of their own; the README lists the
 checks to make after installing.
 
 **Hosted model opt-in.** When `[privacy] allow_hosted_models = true` and at least one role is routed to a hosted

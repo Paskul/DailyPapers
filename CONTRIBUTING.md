@@ -30,6 +30,9 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs   # optional: `git blame`
 
 The hook runs these checks on the files of each commit. CI runs all of them on every push and pull request, plus the
 tests on Python 3.12 to 3.14 on Linux and on macOS, the PDF sandbox with real Podman, and CodeQL.
+A separate workflow, [deployment.yml](.github/workflows/deployment.yml), runs the Docker setup and `./setup.sh` in
+hardened mode on a fresh machine: on changes to their files, weekly, and by hand. It needs Linux, so it has no
+command to run on your own machine; `tests/test_hardened_deployment.py` covers the script logic with stand-ins.
 On GitHub, each failed test is also an annotation on the run's page (`tests/conftest.py`): it names the test and its
 message without the log, which GitHub shows only to signed-in accounts.
 

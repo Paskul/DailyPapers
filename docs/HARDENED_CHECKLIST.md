@@ -1,7 +1,12 @@
 # Checklist for the hardened deployment
 
-This version's hardened deployment has not been run on a real host; an earlier version (0.1) ran one-day trials on one
-server in this mode. After installing the [hardened deployment](../README.md#setup-script-and-the-hardened-linux-deployment)
+The developers have not run this version's hardened deployment on a server of their own; an earlier version (0.1) ran
+one-day trials on one server in this mode. The [Deployment workflow](../.github/workflows/deployment.yml) is set up to
+install it on a fresh Ubuntu machine of GitHub's and to check, without a model: the first refusals of items 1 and 2,
+accounts and file modes, the extractor image, the access check from both accounts, what each account can reach, the
+units and timers, a second `./setup.sh` that changes nothing, the dashboard after a new login, and the removal of the
+schedule and dashboard service. See its latest run. It does not reboot, run a model, collect papers, or use a hosted
+model. After installing the [hardened deployment](../README.md#setup-script-and-the-hardened-linux-deployment)
 on a Linux server (Debian 13 or Ubuntu 24.04, systemd, nftables, rootless Podman), check:
 
 1. `./setup.sh --check` without `settings/paperwatch.toml`: exit 1, the "does not exist" message, no file created,

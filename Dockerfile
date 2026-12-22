@@ -1,5 +1,6 @@
 # paperwatch in a container: the local mode, `paperwatch run --dashboard`, as a non-root user with the home on a
-# volume. UNTESTED: no container runtime was available when this file was written. Read it before you use it.
+# volume. The developers have not run it on a machine of their own: .github/workflows/deployment.yml is set up to build
+# and start it on GitHub's machines; see its latest run. Read it before you use it.
 #
 # What it is not: the hardened deployment (separate accounts, firewall rules) and the PDF extractor. Papers are read
 # from their abstracts, because the extractor sandbox would need a container runtime inside this container.
