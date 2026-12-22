@@ -23,10 +23,11 @@ supervisor says so in the activity log, and keeps everything else running.
 Time limits: a collect or report that runs longer than its limit (paperwatch.app.scheduler.time_limits, the limits of
 the systemd units) is stopped like a child at the end, and that counts as a failure, so the usual retry follows.
 
-Stopping: the first SIGINT or SIGTERM stops the children one after another (collect, report, work, then the
-dashboard), each with SIGTERM and, if it has not exited within its grace period, SIGKILL. A second signal kills the
-remaining children at once and exits. Children run in their own session, so a Ctrl+C in the terminal reaches only the
-supervisor, which then stops them in that order.
+Stopping: the first SIGINT, SIGTERM or SIGHUP (the terminal was closed) stops the children one after another (collect,
+report, work, then the dashboard), each with SIGTERM and, if it has not exited within its grace period, SIGKILL. A
+second SIGINT or SIGTERM kills the remaining children at once and exits. Children run in their own session, so a Ctrl+C
+in the terminal, or its end, reaches only the supervisor, which then stops them in that order. A SIGHUP that was
+ignored when the supervisor started (`nohup paperwatch run &`) stays ignored.
 
 Output: children run unbuffered (PYTHONUNBUFFERED), so each line reaches <state>/logs/<command>.log when it is
 printed, stamped with that time. The supervisor's own events (a child started, exited, failed) go to its output and
@@ -192,20 +193,24 @@ class Supervisor:
     # ---- control ---------------------------------------------------------------------------------------------------
 
     def request_stop(self) -> None:
-        """What SIGINT and SIGTERM do: the first stops the children in order, the second at once. Takes no lock (it
-        runs inside a signal handler); the loops notice it within one tick."""
+        """What a stop signal does: the first stops the children in order, the second at once. Takes no lock (it runs
+        inside a signal handler); the loops notice it within one tick."""
         self._stop_requests += 1
 
     @contextmanager
     def signals_handled(self) -> Iterator[None]:
-        """Route SIGINT and SIGTERM to request_stop for the duration (call from the main thread)."""
+        """Route SIGINT, SIGTERM and SIGHUP to request_stop for the duration (call from the main thread)."""
 
-        def handle_signal(_signal_number: int, _frame: object) -> None:
-            self.request_stop()
+        def handle_signal(signal_number: int, _frame: object) -> None:
+            # One closed terminal can send SIGHUP twice (the shell and the system): that is no second request.
+            if signal_number != signal.SIGHUP or not self._stop_requests:
+                self.request_stop()
 
+        stop_signals = [signal.SIGINT, signal.SIGTERM]
+        if signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:
+            stop_signals.append(signal.SIGHUP)
         previous_handlers = {
-            signal_number: signal.signal(signal_number, handle_signal)
-            for signal_number in (signal.SIGINT, signal.SIGTERM)
+            signal_number: signal.signal(signal_number, handle_signal) for signal_number in stop_signals
         }
         try:
             yield

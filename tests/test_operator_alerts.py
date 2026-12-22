@@ -5,7 +5,6 @@ is told when a collection, a report or the worker is missing, and a home that is
 from __future__ import annotations
 
 import argparse
-import contextlib
 import os
 import signal
 import subprocess
@@ -298,9 +297,7 @@ def test_the_plan_says_that_run_keeps_the_schedule_until_run_is_killed_and_then_
     finally:
         run_process.kill()
         run_process.wait(10)
-        for pid_text in (world.directory / "pids.txt").read_text().split():  # its commands outlived it
-            with contextlib.suppress(ProcessLookupError):
-                os.kill(int(pid_text), signal.SIGKILL)
+        world.kill_stubs_left_running()  # its commands outlived it
         app.close()
 
 

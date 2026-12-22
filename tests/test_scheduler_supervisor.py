@@ -139,11 +139,20 @@ class StubWorld:
             assert time.monotonic() < deadline, f"timed out; events {self.events()}, emitted {self.emitted}"
             time.sleep(0.02)
 
-    def assert_no_stub_left_running(self) -> None:
+    def kill_stubs_left_running(self) -> list[str]:
+        """Kill the stubs that still run and return their process ids. `ps` tells a stub from a later process that got
+        the same number."""
         pids_path = self.directory / "pids.txt"
+        left_running = []
         for pid_text in pids_path.read_text().split() if pids_path.exists() else []:
-            with pytest.raises(ProcessLookupError):
-                os.kill(int(pid_text), 0)
+            command = ["ps", "-ww", "-p", pid_text, "-o", "command="]
+            if str(self.directory) in subprocess.run(command, capture_output=True, text=True, check=False).stdout:
+                os.kill(int(pid_text), signal.SIGKILL)
+                left_running.append(pid_text)
+        return left_running
+
+    def assert_no_stub_left_running(self) -> None:
+        assert self.kill_stubs_left_running() == []
 
 
 def start_in_thread(supervisor: Supervisor) -> threading.Thread:
@@ -462,6 +471,30 @@ supervisor = Supervisor(
 with supervisor.signals_handled():
     sys.exit(supervisor.run_forever())
 """
+
+
+def test_a_second_sighup_from_the_same_closed_terminal_does_not_cut_the_ordered_stop_short(tmp_path):
+    world = StubWorld(tmp_path, {"work": "ignore_stop", "dashboard": "run"}, history=COLLECTED_RECENTLY)
+    script_path = tmp_path / "supervisor_under_signals.py"
+    script_path.write_text(SUPERVISOR_UNDER_SIGNALS)
+    supervisor_process = subprocess.Popen(
+        [sys.executable, str(script_path), str(world.directory), str(tmp_path / "state")],
+        stdout=subprocess.PIPE,
+        text=True,
+        env={**os.environ, "PYTHONPATH": str(Path(__file__).parent.parent / "src")},
+    )
+    try:
+        world.wait_for(lambda: {"work start", "dashboard start"} <= set(world.events()))
+        supervisor_process.send_signal(signal.SIGHUP)
+        world.wait_for(lambda: "work ignored" in world.events())
+        supervisor_process.send_signal(signal.SIGHUP)
+        output, _ = supervisor_process.communicate(timeout=20)
+    finally:
+        if supervisor_process.poll() is None:
+            supervisor_process.kill()
+    assert "work ignored the stop request for 0.5 s; killed" in output  # it had its whole grace period
+    assert "second stop request" not in output and world.events()[-1] == "dashboard stop"
+    world.assert_no_stub_left_running()
 
 
 def test_sigterm_stops_the_children_in_order_and_the_supervisor_exits(tmp_path):

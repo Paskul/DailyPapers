@@ -390,8 +390,9 @@ in that run, and keeps the files that wait; nothing is marked failed.
 - A command that exits unexpectedly is started again after a growing delay. A failed `collect` is retried up to 3
   times for one scheduled collect time. A `collect` that runs longer than 2 hours is stopped and counts as failed; so
   is a `report` that runs 20 minutes longer than `[report] writer_deadline_minutes` (50 minutes by default).
-- Ctrl+C or SIGTERM stops the commands in order; one that does not stop within 60 seconds is killed. Only one `run`
-  per home: a second one exits with code 16.
+- Ctrl+C, SIGTERM or closing the terminal stops the commands in order; one that does not stop within 60 seconds is
+  killed. `nohup paperwatch run &` goes on without its terminal. Only one `run` per home: a second one exits with
+  code 16.
 - While `run` lives, `paperwatch status` and the dashboard say that it keeps the schedule. When something stops, they
   say so: `run` itself was killed or crashed, a collection or report should have ended by now (counted from the
   configured times), readings that no worker takes, an unfinished report. That holds for a home that `run` or the
