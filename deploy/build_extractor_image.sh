@@ -56,9 +56,13 @@ elif id -u "$COLLECTOR_ACCOUNT" >/dev/null 2>&1; then
     podman save --format oci-archive --output "$ARCHIVE_DIR/extractor.tar" "$BUILD_TAG"
     chmod 0644 "$ARCHIVE_DIR/extractor.tar"
     COLLECTOR_UID="$(id -u "$COLLECTOR_ACCOUNT")"
-    (cd / && sudo -u "$COLLECTOR_ACCOUNT" -H env "XDG_RUNTIME_DIR=/run/user/$COLLECTOR_UID" \
+    # sudo can pass on XDG_CONFIG_HOME and XDG_DATA_HOME from /etc/environment; if they name your own directories,
+    # the collector's Podman cannot read them and stops.
+    (cd / && sudo -u "$COLLECTOR_ACCOUNT" -H env -u XDG_CONFIG_HOME -u XDG_DATA_HOME \
+        "XDG_RUNTIME_DIR=/run/user/$COLLECTOR_UID" \
         podman load --input "$ARCHIVE_DIR/extractor.tar")
-    (cd / && sudo -u "$COLLECTOR_ACCOUNT" -H env "XDG_RUNTIME_DIR=/run/user/$COLLECTOR_UID" \
+    (cd / && sudo -u "$COLLECTOR_ACCOUNT" -H env -u XDG_CONFIG_HOME -u XDG_DATA_HOME \
+        "XDG_RUNTIME_DIR=/run/user/$COLLECTOR_UID" \
         podman image exists "$IMAGE_ID") || {
         echo "the image $IMAGE_ID is not in $COLLECTOR_ACCOUNT's image store after loading it" >&2
         exit 1

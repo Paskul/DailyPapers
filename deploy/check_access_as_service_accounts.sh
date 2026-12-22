@@ -31,7 +31,8 @@ for ACCOUNT_AND_COMPONENT in "paperwatch-collector collector" "paperwatch-worker
     # cd / : the service account cannot read the caller's working directory.
     COMPONENT_ARGUMENTS=()
     if [[ "$COMPONENT" == worker ]]; then COMPONENT_ARGUMENTS=("${PROBE_ADDRESS_ARGUMENTS[@]}"); fi
-    (cd / && sudo -u "$ACCOUNT" -H env "XDG_RUNTIME_DIR=/run/user/$ACCOUNT_UID" \
+    (cd / && sudo -u "$ACCOUNT" -H env -u XDG_CONFIG_HOME -u XDG_DATA_HOME \
+        "XDG_RUNTIME_DIR=/run/user/$ACCOUNT_UID" \
         "$PAPERWATCH_BIN" --home "$PAPERWATCH_HOME" access-check --component "$COMPONENT" \
         "${COMPONENT_ARGUMENTS[@]}") || overall_status=1
     echo

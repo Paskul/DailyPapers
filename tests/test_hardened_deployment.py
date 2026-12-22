@@ -844,6 +844,34 @@ def test_an_extractor_image_that_did_not_reach_the_collector_fails_the_build(tmp
     assert "not in paperwatch-collector's image store" in result.stderr
 
 
+def test_the_collectors_podman_never_reads_the_callers_configuration(tmp_path):
+    """sudo passes on XDG_CONFIG_HOME from /etc/environment, and the collector cannot read the caller's directory."""
+    stand_ins = tmp_path / "bin"
+    stand_ins.mkdir()
+    programs = {
+        "podman": f'case "$*" in *inspect*) echo {"a" * 64} ;; save*) : > "$5" ;; '
+        '"load "*|"image exists "*) [[ -z "${XDG_CONFIG_HOME:-}${XDG_DATA_HOME:-}" ]] || exit 125 ;; esac',
+        "sudo": 'shift 3; export XDG_CONFIG_HOME=/home/you/.config XDG_DATA_HOME=/home/you/.local/share; exec "$@"',
+        "id": "echo 999",
+    }
+    for name, body in programs.items():
+        (stand_ins / name).write_text(f"#!/bin/bash\n{body}\n")
+        (stand_ins / name).chmod(0o755)
+    result = subprocess.run(
+        ["bash", str(REPOSITORY_DIR / "deploy" / "build_extractor_image.sh")],
+        env={"PATH": f"{stand_ins}{os.pathsep}{os.environ['PATH']}"},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "loaded into paperwatch-collector's image store" in result.stdout
+    for script in ("setup.sh", "deploy/build_extractor_image.sh", "deploy/check_access_as_service_accounts.sh"):
+        text = (REPOSITORY_DIR / script).read_text(encoding="utf-8")
+        assert text.count('"XDG_RUNTIME_DIR=/run/user/') == text.count("env -u XDG_CONFIG_HOME -u XDG_DATA_HOME ")
+
+
 def test_access_check_accepts_a_deployment_without_the_pdf_extractor(initialized_home):
     """`[setup] build_extractor_image = false` must not make setup's access check fail."""
     app = AppContext.load(initialized_home.home_dir)

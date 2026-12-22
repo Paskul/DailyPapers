@@ -267,7 +267,8 @@ extractor_image_present() {  # <image id> <runtime>
     [[ -n "$1" ]] || return 1
     if [[ "$SETUP_MODE" == hardened ]]; then
         local collector_uid; collector_uid="$(id -u "$COLLECTOR_ACCOUNT")"
-        (cd / && sudo -u "$COLLECTOR_ACCOUNT" -H env "XDG_RUNTIME_DIR=/run/user/$collector_uid" \
+        (cd / && sudo -u "$COLLECTOR_ACCOUNT" -H env -u XDG_CONFIG_HOME -u XDG_DATA_HOME \
+            "XDG_RUNTIME_DIR=/run/user/$collector_uid" \
             podman image exists "$1")
     else
         "$2" image inspect "$1" >/dev/null 2>&1
