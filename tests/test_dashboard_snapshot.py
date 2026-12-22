@@ -39,7 +39,7 @@ from paperwatch.storage.activity_log import finish_activity, recorded_activity, 
 from paperwatch.storage.read_only_database import open_read_only_database
 from paperwatch.storage.schema import SCHEMA_VERSION
 
-NO_SCHEDULE = ScheduleState(schedule_source="none", moments=())
+NO_SCHEDULE = ScheduleState()
 
 
 class Arguments(argparse.Namespace):
@@ -267,16 +267,23 @@ def test_schedule_reads_the_daily_timers(tmp_path):
     ).items():
         (daily_dir / name).write_text(text)
     daily = read_schedule_state(
+        home_dir=app.config.home_dir,
         window_start=installed_at,
         window_end=installed_at + timedelta(days=2),
         unit_dirs=(daily_dir,),
         stamp_dirs=(),
         query_systemd=False,
     )
-    assert daily.schedule_source == "daily"
     collects = [moment for moment in daily.moments if moment.kind == "collect"]
     reports = [moment for moment in daily.moments if moment.kind == "report"]
     assert len(collects) == 8 and len(reports) == 2  # 4 times a day, 2 days; one report a day
+    of_another_home = read_schedule_state(
+        home_dir=tmp_path / "another-home",
+        window_start=installed_at,
+        window_end=installed_at + timedelta(days=2),
+        unit_dirs=(daily_dir,),
+    )
+    assert of_another_home == ScheduleState()
 
 
 def test_calendar_expressions_and_systemctl_output_are_parsed():

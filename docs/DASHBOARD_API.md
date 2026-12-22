@@ -180,7 +180,7 @@ short plain-text refusal with the headers above, the connection is closed, and t
   "local_date": "2026-12-19",
   "now": { "worker": {...}, "collector": {...}, "report": {...}, "model": {...} },
   "next_events": [ { "at": "2026-12-19T06:30:00Z", "kind": "collect", "label": "Collect papers",
-                     "source": "config", "installed": false, "past": false } ],
+                     "source": "run", "installed": true, "past": false } ],
   "estimate": { "minutes_until_cutoff": 1371, "cutoff": "2026-12-19T23:59:00Z", "queued_readings": 0,
                 "mean_minutes_per_reading": 0.0, "readings_before_cutoff": 0, ... },
   "budgets": [ { "label": "New candidates", "used": 0, "limit": null, "note": "..." } ],
@@ -222,6 +222,9 @@ short plain-text refusal with the headers above, the connection is closed, and t
   `interfaces/dashboard/dashboard_server.py`); `now.worker.state` is one of `working`, `idle`, `paused`, `stopped`,
   `not_running`. `now.collector.last_run` is the last collect run that ended, however long ago; `null` in a home that
   never collected.
+- `next_events`: `source` is what runs the moment: `daily` (the installed timers of this home), `run`
+  (`paperwatch run`, while it lives) or `config` (nothing: it is only the configured time). `installed` is false for
+  `config` alone. In `/api/snapshot`, `plan.schedule_source` is `daily`, `run` or `none`.
 - The next report (`now.report`'s cutoff, `estimate.cutoff`, the status answer's `next_cutoff` and
   `next_report_date`) is the first report whose cutoff is still ahead **and** whose date has no published report:
   after today's report was published early or by `report --now`, it is tomorrow's. `next_events` (and the
@@ -258,6 +261,8 @@ short plain-text refusal with the headers above, the connection is closed, and t
   first. Every alert has `kind`, `severity` (`warning` or `error`), `subject` and `message`; `next_step` (what to do,
   with commands in backticks), `count`, `paused_until`, `last_error` (stored error text) and `topic_key` stand in the
   alerts that have them. A time in a message is the stored UTC time: the page shows it in the report's zone. The kinds:
+  - `run_gone` (`error`, `last_error` when it failed): `paperwatch run` kept the schedule and ended without being
+    stopped.
   - `collect_overdue`, `report_overdue`, `readings_waiting` (all `error`): a scheduled collection has not followed two
     hours after its time, the report of a date is not published 20 minutes after the writer's deadline, or jobs wait
     and no worker has run for longer than a report takes. They are told only in a home whose schedule `paperwatch run`

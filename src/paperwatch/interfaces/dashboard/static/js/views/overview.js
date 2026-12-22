@@ -37,6 +37,12 @@ const WALL_OVERVIEW_MS = 60000;
 const WALL_REPORT_MS = 30000;
 const MAXIMUM_ALERTS = 4;
 
+// What runs the next events (their `source`), said once under them; the daily timers need no word.
+const SCHEDULE_NOTES = {
+  run: "Runs with `paperwatch run`.",
+  config: "Configured times: nothing runs them until `paperwatch run` is started.",
+};
+
 const WORKER_STATES = {
   working: ["busy", "Working"],
   idle: ["good", "Idle: nothing due"],
@@ -433,11 +439,13 @@ function renderQueue(overview) {
       list.append(
         h("li", "", [
           el("span", "when", formatDayTime(event.at)),
-          el("span", "", `${event.label}${event.installed ? "" : " (configured, no timer installed)"}`),
+          el("span", "", event.label),
         ]),
       );
     }
     nodes.push(list);
+    const note = SCHEDULE_NOTES[upcoming[0].source];
+    if (note) nodes.push(prose("p", "subtle", note));
   } else {
     nodes.push(prose("p", "subtle", "Nothing is scheduled. `paperwatch run` keeps it running every day."));
   }

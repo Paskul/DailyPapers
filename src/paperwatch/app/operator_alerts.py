@@ -7,9 +7,9 @@ starts nothing.
 The dashboard may show `kind`, `severity`, `subject`, `message` and `count` to visitors who see only the pipeline's state, so
 those hold no error text, topic key or paper title. Such text has fields of its own.
 
-A missed collection, a missed report and readings that no worker takes are told only in a home whose schedule somebody
-keeps (paperwatch.app.scheduler.schedule_keeper). A new home, a demo home and a home that is run by hand are not late for
-anything: `status` and the dashboard say when they last ran, and nothing more.
+A `paperwatch run` that is gone, a missed collection, a missed report and readings that no worker takes are told only in
+a home whose schedule somebody keeps (paperwatch.app.scheduler.schedule_keeper). A new home, a demo home and a home that
+is run by hand are not late for anything: `status` and the dashboard say when they last ran, and nothing more.
 """
 
 from __future__ import annotations
@@ -66,6 +66,9 @@ POSSIBLY_PAID_LOOKBACK = timedelta(days=30)
 SINCE_EVER = ""  # sorts before every stored timestamp
 
 EXTRACTOR_MISSING = "extractor_missing"
+RUN_AGAIN = (
+    "start `paperwatch run` again (nothing keeps the schedule now), or run a day by hand with `paperwatch run --once`"
+)
 
 ProcessCheck = Callable[[str | None], bool]  # tells from a process token whether that process lives
 
@@ -128,6 +131,21 @@ def _missed_schedule(
     keeping = load_schedule_keeping(connection, app_config)
     if not keeping.owner_counts_on_it:
         return
+    lost_run = keeping.lost_daily_run
+    if lost_run is not None:
+        yield OperatorAlert(
+            "run_gone",
+            AlertSeverity.ERROR,
+            "schedule",
+            f"paperwatch run, started at {format_utc_timestamp(lost_run.started_at)}, "
+            + (
+                f"failed at {format_utc_timestamp(lost_run.finished_at)}"
+                if lost_run.finished_at is not None
+                else "ended without being stopped (killed, crashed, or the machine went off)"
+            ),
+            next_step=RUN_AGAIN,
+            last_error=lost_run.failure,
+        )
     history = read_run_history(connection, app_config.process_run_dir)
     overdue = find_overdue_runs(app_config.schedule, app_config.report, now, history)
     if overdue.missed_collect_time is not None:
@@ -195,7 +213,7 @@ def _how_to_go_on(keeping: ScheduleKeeping, command: str, service_name: str) -> 
         return f"`journalctl {scope_option}-u {service_name}` says why"
     if keeping.daily_run_is_alive:
         return f"`state/logs/{command}.log` in the home says why"
-    return "nothing keeps the schedule any more: start `paperwatch run` again"
+    return RUN_AGAIN
 
 
 def _unfinished_reports(connection: sqlite3.Connection, is_alive: ProcessCheck) -> Iterator[OperatorAlert]:

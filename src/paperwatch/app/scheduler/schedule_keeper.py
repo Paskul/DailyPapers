@@ -52,6 +52,15 @@ class ScheduleKeeping:
         """Whether the owner counts on the schedule, so that a missed collection or report must be told."""
         return self.timer_unit_dir is not None or self.daily_run is not None
 
+    @property
+    def lost_daily_run(self) -> SchedulerRun | None:
+        """The last `paperwatch run`, when the schedule needs it and it ended without being stopped: it failed, was
+        killed, or went off with the machine. One that was stopped is not lost: whoever stopped it knows."""
+        if self.keeper != ScheduleKeeper.NOBODY or self.daily_run is None:
+            return None
+        was_stopped = self.daily_run.finished_at is not None and self.daily_run.failure is None
+        return None if was_stopped else self.daily_run
+
     def describe(self) -> str:
         """For `paperwatch status`, e.g. 'kept by `paperwatch run` since 2026-11-29T08:00:00Z'."""
         if self.timer_unit_dir is not None:

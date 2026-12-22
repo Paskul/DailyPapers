@@ -391,10 +391,10 @@ in that run, and keeps the files that wait; nothing is marked failed.
   times for one scheduled collect time.
 - Ctrl+C or SIGTERM stops the commands in order; one that does not stop within 60 seconds is killed. Only one `run`
   per home: a second one exits with code 16.
-- When something stops, `paperwatch status` and the dashboard say so: a collection or report that should have ended by
-  now (counted from the configured times), readings that no worker takes, an unfinished report. That holds for a home
-  that `run` or the daily timers keep. In a home you run by hand nothing is late; both say when papers were last
-  collected.
+- While `run` lives, `paperwatch status` and the dashboard say that it keeps the schedule. When something stops, they
+  say so: `run` itself was killed or crashed, a collection or report should have ended by now (counted from the
+  configured times), readings that no worker takes, an unfinished report. That holds for a home that `run` or the
+  daily timers keep. In a home you run by hand nothing is late; both say when papers were last collected.
 - `--dashboard` also keeps the dashboard running; `--port`, `--listen-address` and `--allow-host` are passed to it.
 - Each command's output goes to `<home>/state/logs/<command>.log`.
 

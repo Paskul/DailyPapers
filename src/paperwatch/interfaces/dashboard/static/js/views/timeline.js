@@ -3,7 +3,7 @@
 // `root` is the activity view's element; every part draws into its own child, found by data-part.
 
 import { meter } from "../charts.js";
-import { el, liveUntil, svg, table } from "../dom.js";
+import { el, liveUntil, prose, svg, table } from "../dom.js";
 import {
   formatDayLabel,
   formatDayTime,
@@ -55,6 +55,11 @@ const EVENT_FILTERS = {
   collect: ["Collect", (event) => event.kind === "collect"],
 };
 const SEVERITY_LABELS = { good: "OK", bad: "PROBLEM", warn: "NOTE", info: "" };
+const PLANNED_BY = {
+  daily: "scheduled by the daily timers",
+  run: "runs with paperwatch run",
+  config: "configured, but nothing runs it on its own",
+};
 
 function part(root, name) {
   return root.querySelector(`[data-part="${name}"]`);
@@ -365,11 +370,7 @@ function renderTimeline(root, snapshot) {
       lines: [
         [moment.label, true],
         [`${formatDayTime(moment.at)} (${relativeTo(moment.at)})`],
-        [
-          moment.installed
-            ? `scheduled by the ${moment.source} timers`
-            : "configured, but no timer is installed: it will not run on its own",
-        ],
+        [PLANNED_BY[moment.source] || ""],
       ],
     });
     svgRoot.append(hit);
@@ -446,9 +447,10 @@ function renderPlan(container, plan) {
   container.replaceChildren();
   const sourceText = {
     daily: "Schedule: the daily timers.",
-    none: "No timers are installed: nothing runs on its own (the configured times are shown dashed).",
+    run: "Schedule: runs with `paperwatch run`.",
+    none: "Nothing runs on its own (the configured times are shown dashed). `paperwatch run` keeps them.",
   };
-  container.append(el("p", "subtle", sourceText[plan.schedule_source] || ""));
+  container.append(prose("p", "subtle", sourceText[plan.schedule_source] || ""));
   const list = el("ul", "plan-list");
   const upcoming = plan.moments.filter((moment) => !moment.past);
   for (const moment of upcoming) {

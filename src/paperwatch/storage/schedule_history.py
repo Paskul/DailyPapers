@@ -8,7 +8,13 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from paperwatch.core.clock import format_utc_timestamp, parse_utc_timestamp
-from paperwatch.storage.activity_log import COMPONENT_SCHEDULER, COMPONENT_WORKER, STEP_DAILY_RUN, STEP_RUN_ONCE
+from paperwatch.storage.activity_log import (
+    COMPONENT_SCHEDULER,
+    COMPONENT_WORKER,
+    OUTCOME_FAILED,
+    STEP_DAILY_RUN,
+    STEP_RUN_ONCE,
+)
 from paperwatch.storage.jobs import CLAIMABLE_JOB_SQL
 from paperwatch.storage.reports import load_published_report_dates
 
@@ -101,13 +107,14 @@ class SchedulerRun:
     is_once: bool
     started_at: datetime
     finished_at: datetime | None  # None while it runs, and after it died without being stopped
+    failure: str | None  # the error that ended it; None when it was stopped, or has not ended
     process_token: str | None
 
 
 def load_last_scheduler_run(connection: sqlite3.Connection) -> SchedulerRun | None:
     """The newest one of either kind: it tells whether the home is kept by `paperwatch run` or run by hand."""
     row = connection.execute(
-        """SELECT step, started_at, finished_at, process_token FROM activity_log
+        """SELECT step, started_at, finished_at, outcome, note, process_token FROM activity_log
            WHERE parent_activity_id IS NULL AND component = ? AND step IN (?, ?)
            ORDER BY started_at DESC, rowid DESC LIMIT 1""",
         (COMPONENT_SCHEDULER, STEP_DAILY_RUN, STEP_RUN_ONCE),
@@ -118,6 +125,7 @@ def load_last_scheduler_run(connection: sqlite3.Connection) -> SchedulerRun | No
         is_once=row["step"] == STEP_RUN_ONCE,
         started_at=parse_utc_timestamp(row["started_at"]),
         finished_at=parse_utc_timestamp(row["finished_at"]) if row["finished_at"] else None,
+        failure=(row["note"] or "no reason recorded") if row["outcome"] == OUTCOME_FAILED else None,
         process_token=row["process_token"],
     )
 

@@ -5,14 +5,20 @@ is told when a collection, a report or the worker is missing, and a home that is
 from __future__ import annotations
 
 import argparse
+import contextlib
+import os
+import signal
+import subprocess
+import sys
 from datetime import timedelta
 from pathlib import Path
 
 import pytest
-from conftest import EXAMPLE_TOPIC_TOML, apply_test_topics
+from conftest import EXAMPLE_TOPIC_TOML, apply_test_topics, build_in_process_app
 from test_collection import test_clock  # noqa: F401  (pytest fixture)
 from test_daily_report import add_reviewed_papers, app, publish  # noqa: F401  (pytest fixtures)
 from test_dashboard_reports_pauses_and_alerts import api_request, pause, snapshot_at
+from test_scheduler_supervisor import COLLECTED_RECENTLY, StubWorld
 
 from paperwatch.app.context import supervisor_settings
 from paperwatch.app.operator_alerts import find_operator_alerts
@@ -20,7 +26,7 @@ from paperwatch.app.scheduler import schedule_keeper
 from paperwatch.app.scheduler.schedule_keeper import ScheduleKeeper, load_schedule_keeping
 from paperwatch.app.scheduler.scheduler_run import build_supervisor, recorded_scheduler_run
 from paperwatch.config.unit_names import DAILY_COLLECT_SERVICE
-from paperwatch.core.clock import format_utc_timestamp
+from paperwatch.core.clock import format_utc_timestamp, utc_now
 from paperwatch.deployment.daily_schedule import SCOPE_USER, render_daily_units
 from paperwatch.interfaces.cli.commands.status_command import run_status_command
 from paperwatch.interfaces.dashboard.api_overview import build_overview
@@ -138,7 +144,9 @@ def test_a_home_kept_by_run_is_told_what_is_missing_since_run_stopped(app, test_
     )
     for kind in SCHEDULE_ALERTS:
         assert alerts[kind].severity == "error"
-        assert alerts[kind].next_step == "nothing keeps the schedule any more: start `paperwatch run` again"
+        assert (alerts[kind].next_step or "").startswith(
+            "start `paperwatch run` again (nothing keeps the schedule now)"
+        )
 
 
 @pytest.mark.parametrize("last_use", ["never used", "by hand", "run --once", "run --once after run was stopped"])
@@ -235,3 +243,73 @@ def test_run_keeps_one_row_open_while_it_lives_and_pruning_never_takes_the_last_
     test_clock.advance(days=40)
     assert prune_old_activity(app.connection) > 0
     assert load_schedule_keeping(app.connection, app.config).owner_counts_on_it
+
+
+RUN_WITH_STUB_COMMANDS = """
+import dataclasses, sys
+from pathlib import Path
+from paperwatch.app.context import supervisor_settings
+from paperwatch.app.scheduler.scheduler_run import build_supervisor
+from paperwatch.config import load_app_config
+from paperwatch.storage.database import open_initialized_database
+from paperwatch.storage.process_liveness import claim_process_token
+
+home_dir, stub_dir = Path(sys.argv[1]), Path(sys.argv[2])
+app_config = load_app_config(home_dir)
+claim_process_token(app_config.process_run_dir)
+supervisor = build_supervisor(
+    supervisor_settings(app_config, dashboard_arguments=None),
+    open_initialized_database(app_config.database_path),
+    home_dir=home_dir,
+    emit=lambda line: None,
+)
+supervisor.hooks = dataclasses.replace(
+    supervisor.hooks,
+    command_line=lambda command, arguments: [sys.executable, str(stub_dir / "stub.py"), str(stub_dir), str(command)],
+)
+supervisor.run_forever()
+"""
+
+
+def test_the_plan_says_that_run_keeps_the_schedule_until_run_is_killed_and_then_an_alert_does(tmp_path, capsys):
+    app = build_in_process_app(tmp_path / "home")  # noqa: F811
+    world = StubWorld(tmp_path, {"work": "run"}, history=COLLECTED_RECENTLY)
+    script_path = tmp_path / "run_with_stub_commands.py"
+    script_path.write_text(RUN_WITH_STUB_COMMANDS)
+    run_process = subprocess.Popen(
+        [sys.executable, str(script_path), str(app.config.home_dir), str(world.directory)],
+        env={**os.environ, "PYTHONPATH": str(Path(__file__).parent.parent / "src")},
+    )
+    try:
+        world.wait_for(lambda: "work start" in world.events())
+        plan = snapshot_at(app, utc_now())["plan"]
+        assert plan["schedule_source"] == "run" and plan["moments"]
+        assert all(moment["installed"] and moment["source"] == "run" for moment in plan["moments"])
+        assert "Schedule: kept by `paperwatch run` since " in status_text(app, capsys)
+        assert "run_gone" not in alerts_by_kind(app, utc_now())
+
+        run_process.send_signal(signal.SIGKILL)  # nothing of it can say goodbye
+        run_process.wait(10)
+        plan = snapshot_at(app, utc_now())["plan"]
+        assert plan["schedule_source"] == "none" and not any(moment["installed"] for moment in plan["moments"])
+        alert = alerts_by_kind(app, utc_now())["run_gone"]
+        assert alert.severity == "error" and "ended without being stopped" in alert.message
+        assert alert.message in status_text(app, capsys)
+    finally:
+        run_process.kill()
+        run_process.wait(10)
+        for pid_text in (world.directory / "pids.txt").read_text().split():  # its commands outlived it
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(int(pid_text), signal.SIGKILL)
+        app.close()
+
+
+def test_a_run_that_failed_is_told_with_its_error_until_the_schedule_runs_again(app, test_clock):  # noqa: F811
+    with pytest.raises(OSError), recorded_scheduler_run(app.connection, STEP_DAILY_RUN):
+        raise OSError("No space left on device")
+    alert = alerts_by_kind(app, test_clock())["run_gone"]
+    assert alert.message == "paperwatch run, started at 2026-11-16T11:00:00Z, failed at 2026-11-16T11:00:00Z"
+    assert alert.last_error == "OSError: No space left on device"  # for the operator only: not in the message
+    test_clock.advance(minutes=1)
+    run_until_stopped(app)
+    assert "run_gone" not in alerts_by_kind(app, test_clock())
