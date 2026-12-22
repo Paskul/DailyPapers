@@ -586,6 +586,19 @@ function renderReview(detail, chooseReview) {
   return nodes;
 }
 
+// The rating that counted in the score (`scoring.applied_ratings`), and where the model proposed another, why. The
+// words are those of the Markdown reading note (rendering/notes.py).
+export function countedRating(name, rating, scoring) {
+  const proposed = rating ? rating.rating : null;
+  const applied = scoring ? scoring.applied_ratings : null;
+  if (!applied) return { value: proposed, remark: "" };
+  if (!Object.hasOwn(applied, name)) return { value: null, remark: "comparison unavailable" };
+  const value = applied[name];
+  const asked = scoring.proposed_ratings ? scoring.proposed_ratings[name] : proposed;
+  const differs = asked !== undefined && asked !== null && asked !== value;
+  return { value, remark: differs ? `proposed ${asked}; capped at 1 for an abstract-only review` : "" };
+}
+
 function renderAssessments(assessments) {
   const panel = section("Topic assessments", "panel");
   if (!assessments.length) {
@@ -603,8 +616,11 @@ function renderAssessments(assessments) {
     );
     const ratings = (assessment.content && assessment.content.ratings) || {};
     const rows = [];
+    const scoring = assessment.content ? assessment.content.scoring : null;
     for (const [name, rating] of Object.entries(ratings)) {
-      const row = [RATING_WORDS[name] || words(name), ratingMarks(rating ? rating.rating : null)];
+      const counted = countedRating(name, rating, scoring);
+      const value = h("span", "", [ratingMarks(counted.value), counted.remark ? ` (${counted.remark})` : ""]);
+      const row = [RATING_WORDS[name] || words(name), value];
       row.push(showPrivate() && rating && rating.explanation ? rating.explanation : "");
       rows.push(row);
     }
@@ -612,17 +628,13 @@ function renderAssessments(assessments) {
       table(
         [
           ["Rating", ""],
-          ["Value", "nowrap"],
+          ["Value", ""],
           [showPrivate() ? "Why" : "", ""],
         ],
         rows,
         `Ratings for ${assessment.topic_key}`,
       ),
     );
-    const scoring = assessment.content ? assessment.content.scoring : null;
-    if (scoring && scoring.evidence_strength_capped_for_abstract_only) {
-      block.append(el("p", "subtle", "Evidence strength was capped because only the abstract was read."));
-    }
     if (showPrivate() && assessment.content && assessment.content.rationale)
       block.append(el("p", "private-text", assessment.content.rationale));
     panel.append(block);
