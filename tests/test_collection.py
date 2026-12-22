@@ -1643,7 +1643,8 @@ def test_status_says_when_readings_are_read_from_their_abstracts_and_which_setti
         assert "Full text:" not in capsys.readouterr().out
     finally:
         working.close()
-    without_extractor = open_app(tmp_path / "without")
+    no_runtime = ('"podman"', f'"{tmp_path / "no-such-runtime"}"')  # some machines that run the tests have Podman
+    without_extractor = open_app(tmp_path / "without", container_runtime=no_runtime)
     try:
         run_status_command(without_extractor, argparse.Namespace(show_everything=True))
         output = capsys.readouterr().out
@@ -1651,7 +1652,7 @@ def test_status_says_when_readings_are_read_from_their_abstracts_and_which_setti
         assert output.count("no container runtime") == 1  # the line about the extractor says it, right before this one
     finally:
         without_extractor.close()
-    neither = open_app(tmp_path / "neither", daily_source_text_budget=("30", "0"))
+    neither = open_app(tmp_path / "neither", container_runtime=no_runtime, daily_source_text_budget=("30", "0"))
     try:
         run_status_command(neither, argparse.Namespace(show_everything=True))
         assert "Full text: none can come, so every reading is made from the abstract" in capsys.readouterr().out
