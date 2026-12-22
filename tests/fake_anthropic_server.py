@@ -4,7 +4,7 @@ It serves POST /v1/messages (a plain JSON message, or a server-sent-event stream
 GET /v1/models/{id}. Every messages request body is recorded so tests can inspect exactly what reached the "API". The
 test scripts what the next requests get through `scripted_outcomes`; an empty queue answers normally.
 
-Outcomes: "normal", "refusal", "max_tokens", "400", "401", "429" (with `retry_after_seconds`), "529", "drop" (the connection
+Outcomes: "normal", "refusal", "max_tokens", "stop:<reason>" (the normal answer with that stop reason), "400", "401", "429" (with `retry_after_seconds`), "529", "drop" (the connection
 is closed without any response), and the server-side fallback: "fallback" (the requested model declines with
 `refusal_category` before any output and `fallback_model` answers), "fallback_mid_stream" (the requested model
 writes part of the answer, declines, and `fallback_model` continues it), "fallback_refusal" (both decline). A
@@ -286,8 +286,8 @@ class FakeAnthropicServer:
 
     def _batch_result(self, forced_outcome: str | None, params: dict[str, Any]) -> dict[str, Any]:
         outcome = forced_outcome or self.batch_outcome_for(params)
-        if outcome in ("succeeded", "refusal"):
-            message = self._build_message("refusal" if outcome == "refusal" else "normal", params)
+        if outcome in ("succeeded", "refusal") or outcome.startswith("stop:"):
+            message = self._build_message("normal" if outcome == "succeeded" else outcome, params)
             return {"type": "succeeded", "message": message}
         if outcome == "errored":
             return {
@@ -352,6 +352,8 @@ class FakeAnthropicServer:
         elif outcome == "max_tokens":
             stop_reason = "max_tokens"
             answer_text = TRUNCATED_ANSWER_TEXT
+        elif outcome.startswith("stop:"):  # any stop reason, with whatever text had been written
+            stop_reason = outcome.removeprefix("stop:")
         content: list[dict[str, Any]] = []
         if self.include_thinking:
             content.append({"type": "thinking", "thinking": "(fake reasoning)", "signature": "x"})

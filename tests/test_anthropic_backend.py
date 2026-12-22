@@ -20,6 +20,7 @@ from paperwatch.core.errors import (
     ConfigurationError,
     ModelCredentialsRejected,
     ModelOutputInvalid,
+    ModelOutputRejectedAfterRepair,
     ModelOutputTruncated,
     ModelRefusedRequest,
     ModelServiceUnavailable,
@@ -257,6 +258,21 @@ def test_a_cut_off_answer_is_the_length_stop(fake_server, api_key_file):
 
 
 # ---- failures --------------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("stop_reason", ["schema_enforcement_failed", "pause_turn", "a_reason_added_later"])
+@pytest.mark.parametrize("max_output_tokens", [2048, 32_000])  # a plain and a streamed request
+def test_an_answer_that_did_not_finish_is_never_read_as_complete(
+    fake_server, api_key_file, stop_reason, max_output_tokens
+):
+    fake_server.scripted_outcomes = [f"stop:{stop_reason}"]
+
+    response = build_backend(fake_server, api_key_file).complete(build_request(max_output_tokens=max_output_tokens))
+
+    assert (response.stop, response.unusable_because) == (StopReason.UNUSABLE, stop_reason)
+    assert response.final_answer_text == ""
+    assert response.cost is not None
+    assert response.cost.usd > 0
 
 
 def test_a_rejected_key_is_credentials_rejected_and_the_message_never_shows_the_key(fake_server, api_key_file):
@@ -765,3 +781,24 @@ def test_a_refusal_without_a_category_is_named_as_such(
     (call,) = stored_calls(app)
     assert (call["outcome"], call["refusal_category"], call["fallback_used"]) == ("refused", None, 0)
     app.close()
+
+
+def test_an_unfinished_answer_is_sent_once_more_and_both_calls_are_counted(tmp_path, fake_server, api_key_file):
+    app = build_hosted_app(tmp_path, fake_server, api_key_file)
+    fake_server.scripted_outcomes = ["stop:schema_enforcement_failed"]
+
+    run_healthcheck(app, repair=True)
+
+    calls = stored_calls(app)
+    assert [call["outcome"] for call in calls] == ["invalid_output", "ok"]
+    assert all(call["cost_usd"] > 0 for call in calls)
+
+
+def test_an_answer_that_never_finishes_ends_after_one_repair(tmp_path, fake_server, api_key_file):
+    app = build_hosted_app(tmp_path, fake_server, api_key_file)
+    fake_server.scripted_outcomes = ["stop:schema_enforcement_failed"] * 5
+
+    with pytest.raises(ModelOutputRejectedAfterRepair, match="schema_enforcement_failed"):
+        run_healthcheck(app, repair=True)
+
+    assert len(fake_server.received_message_requests) == 2

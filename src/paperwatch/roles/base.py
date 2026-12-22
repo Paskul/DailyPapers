@@ -17,7 +17,8 @@ receives plain data and has zero tools.
      (models/spend_limits.py), then sends one fresh-context request with the role's hard time and output limits; the
      reservation is released when the call's cost is logged or the request certainly cost nothing, and kept as an
      unknown outcome otherwise (a timeout, a connection broken after sending, a stop),
-  5. treats a refusal as its own outcome (ModelRefusedRequest, never repaired) and a cut-off answer as truncated,
+  5. treats a refusal as its own outcome (ModelRefusedRequest, never repaired), a cut-off answer as truncated and an
+     answer the backend calls unusable as invalid,
      then parses the final answer (never the reasoning) as JSON and validates schema + semantics,
   6. logs the call (role, model, backend, identity, build, tokens, cost, outcome) to `model_calls`, and records it
      in the activity log while it runs (the monitor shows the call in progress, including the wait for a slot).
@@ -566,7 +567,8 @@ def resolve_reasoning_effort(model: RegisteredModel, role_limits: RoleLimits) ->
 
 
 def _raise_if_refused_or_cut_off(role_name: str, role_limits: RoleLimits, model_response: StructuredResponse) -> None:
-    """A refusal is its own outcome and is never repaired; a cut-off answer is truncated (repaired once)."""
+    """A refusal is its own outcome and is never repaired; a cut-off answer is truncated and an unusable one invalid
+    (each repaired once)."""
     if model_response.stop == StopReason.REFUSAL:
         fallback_note = (
             f"; the provider's fallback model {model_response.model_identity} declined it too"
@@ -579,6 +581,11 @@ def _raise_if_refused_or_cut_off(role_name: str, role_limits: RoleLimits, model_
             operator_hint="a refusal is not retried: the same input would be declined again; the paper's reading "
             "fails with this reason",
         )
+    if model_response.stop == StopReason.UNUSABLE:
+        problem = f"the answer was discarded: the request ended with '{model_response.unusable_because}'"
+        unusable = ModelOutputInvalid(f"role '{role_name}': {problem}", rejected_answer_text="", problems=(problem,))
+        unusable.model_response = model_response
+        raise unusable
     if model_response.stop == StopReason.LENGTH:
         truncation = ModelOutputTruncated(
             f"role '{role_name}' hit its output limit of {role_limits.max_output_tokens} tokens "

@@ -140,6 +140,27 @@ def test_parked_jobs_are_submitted_as_one_batch_answered_at_half_price_and_finis
     assert fake_server.received_message_requests == []
 
 
+def test_a_batch_answer_that_did_not_finish_is_stored_and_asked_for_once_more(tmp_path, fake_server, waiting_jobs):
+    fake_server.batch_outcome_for = lambda params: (
+        "succeeded" if "REPAIR REQUEST" in params["messages"][0]["content"] else "stop:schema_enforcement_failed"
+    )
+    app = batch_app(tmp_path, fake_server)
+    enqueue_test_jobs(app, 1)
+    run_until_idle(app)
+    steps(app)
+    report = steps(app, minutes_later=10)
+    assert report is not None and report.stored_results == 1
+    assert run_until_idle(app) == [WorkCycleOutcome.JOB_WAITING_FOR_BATCH]  # the repair is a batch request too
+    steps(app, minutes_later=20)
+    steps(app, minutes_later=30)
+    assert run_until_idle(app) == [WorkCycleOutcome.JOB_COMPLETED]
+    rows = app.connection.execute("SELECT outcome, cost_usd FROM model_calls ORDER BY rowid").fetchall()
+    assert rows[-1]["outcome"] == "ok"
+    assert {row["outcome"] for row in rows[:-1]} == {"invalid_output"}
+    # The unfinished result and the repair are each billed once; reading the stored result again costs nothing.
+    assert sum(row["cost_usd"] for row in rows) == pytest.approx(2 * FAKE_USAGE_COST * BATCH_PRICE_FACTOR)
+
+
 def test_a_batch_is_polled_no_more_often_than_the_interval(tmp_path, fake_server, waiting_jobs):
     fake_server.hold_batches_open = True
     app = batch_app(tmp_path, fake_server)
