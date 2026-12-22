@@ -3,8 +3,9 @@ what the model already answered (`TopicTriageProgress`).
 
 The ranking holds the papers that could still be promoted for the topic (its pool, minus what this run promoted,
 minus what fails the minimum screening score or the raw-score floor), ordered by fused score (ties by paper id). A
-paper rated below the minimum, or given up on, is CLOSED for the topic: it keeps its rank, but it gets no place, so
-the next best papers move up and the list works its way down the pool. The list:
+paper rated below the minimum, given up on, or rated and a near-duplicate of a paper already taken is CLOSED for the
+topic: it keeps its rank, but it gets no place, so the next best papers move up and the list works its way down the
+pool. The list:
   * top          the best `shortlist_multiple` x the topic's daily slots (at least one slot) that are not closed;
   * new_release  new releases below those, down to rank `new_release_window` x the short list's size, at most
                  `new_release_cap_per_run`, best first;
@@ -40,7 +41,7 @@ SHORT_LISTS_OFFERED_PER_DAY = 2  # one before the day's promotion, and one refil
 class TopicTriageProgress:
     """What the model already answered for one topic, under the topic's present definition."""
 
-    closed_paper_ids: frozenset[str] = frozenset()  # no place on the list: rated below the minimum, or given up on
+    closed_paper_ids: frozenset[str] = frozenset()  # no place on the list (module docstring)
     settled_paper_ids: frozenset[str] = frozenset()  # not offered (again): rated, whatever the rating, or given up on
     offered_today_paper_ids: frozenset[str] = frozenset()  # sent to the model today, rated or not
 

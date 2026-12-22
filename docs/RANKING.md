@@ -514,7 +514,8 @@ minimum is never read. A rating counts only under the topic's current definition
 The ratings are also labels of the learned fusion (3-4 relevant, 0-1 not, 2 none; weight 0.5, the weakest).
 
 **The list keeps moving.** A paper rated below the minimum leaves the topic's short list, and the next best paper by
-fused score takes its place, so the list works its way down the pool. A paper the model gave no usable answer for
+fused score takes its place, so the list works its way down the pool. So does a rated paper that is a near-duplicate
+of one already read or chosen. A paper the model gave no usable answer for
 three times leaves too, once the model has rated another paper of the topic since; while the model answers nothing,
 the list stays as it is instead of using up the pool. A topic sends the model at most two short lists of papers a day
 (60 for a topic with 10 daily slots), its new releases not counted; the next papers go the day after. Simulated for ten

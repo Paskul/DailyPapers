@@ -12,12 +12,17 @@ from conftest import build_in_process_app
 
 from paperwatch.app.context import AppContext
 from paperwatch.config import TriageSettings
+from paperwatch.core.abstract_triage import ShortlistInclusion
 from paperwatch.core.paper_records import CollectedPaperRecord
 from paperwatch.core.text_normalization import build_screening_document_text
 from paperwatch.pipeline.screening import review_promotion
 from paperwatch.pipeline.screening.near_duplicates import RedundancyTracker
 from paperwatch.pipeline.screening.screening_stage import run_screening_and_promotion
-from paperwatch.storage.abstract_triage_store import TriageRatingRecord, record_triage_answers
+from paperwatch.storage.abstract_triage_store import (
+    TriageRatingRecord,
+    load_shortlist_place,
+    record_triage_answers,
+)
 from paperwatch.storage.catalog import record_collected_paper
 from paperwatch.storage.database import write_transaction
 from paperwatch.storage.embedding_cache import hash_model_input_text, load_cached_vectors
@@ -180,6 +185,23 @@ def test_a_paper_that_another_collector_promoted_just_before_the_lock_is_compare
     screen_and_promote(app, daily_promotion_limit=3)
     assert promoted_paper_ids(app) == {first, other}  # the slot of `repeated` goes to the next different paper
     other_collector.close()
+    app.close()
+
+
+def test_a_near_duplicate_gives_its_place_on_the_short_list_to_the_next_paper(tmp_path):
+    app = build_in_process_app(tmp_path / "home", topics_toml=TOPIC_TOML)
+    read = add_candidate(app, 1, "A runtime monitor for the joint plans of a robot team", ABSTRACT)
+    repeated = add_candidate(app, 2, "Runtime monitor for the joint plans of a robot team, revised", ABSTRACT)
+    others = [add_candidate(app, number, f"Study {number}", f"Robot plan number {number}.") for number in range(3, 9)]
+    app.connection.commit()
+    rate(app, {read: 4, repeated: 4})
+    [topic] = app.load_active_topics()
+    for _collect in range(2):  # the second one has no slot left, and still knows that `repeated` needs no place
+        screen_and_promote(app, daily_promotion_limit=1)
+        assert promoted_paper_ids(app) == {read}
+        assert load_shortlist_place(app.connection, repeated, topic.topic_id) is None
+        places = [load_shortlist_place(app.connection, paper_id, topic.topic_id) for paper_id in others]
+        assert sum(place is not None and place.inclusion == ShortlistInclusion.TOP for place in places) == 3
     app.close()
 
 

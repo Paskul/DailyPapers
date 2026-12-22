@@ -297,6 +297,13 @@ def promote_screened_candidates(
                     if paper_id not in unpromotable  # a possible copy is no paper to compare with
                 },
             )
+
+        def is_near_duplicate(paper_id: str) -> bool:
+            return (
+                redundancy_tracker is not None
+                and redundancy_tracker.redundancy(paper_id) >= screening_settings.duplicate_similarity
+            )
+
         possible_match_partners = load_possible_match_partners(
             connection, [candidate.paper_id for candidate in promotion_candidates]
         )
@@ -331,6 +338,7 @@ def promote_screened_candidates(
             inputs=triage_inputs,
             screening_settings=screening_settings,
             triage_settings=triage_settings,
+            is_near_duplicate=is_near_duplicate,
             await_ratings=await_ratings,
         )
         decisions = choice.decisions
@@ -401,6 +409,7 @@ def promote_screened_candidates(
             relevance_by_topic_id=relevance_by_topic_id,
             screening_settings=screening_settings,
             triage_settings=triage_settings,
+            is_near_duplicate=is_near_duplicate,
             max_attempts_per_job=max_attempts_per_job,
             moment=moment,
         )

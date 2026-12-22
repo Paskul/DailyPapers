@@ -157,6 +157,7 @@ def choose_rated_promotions(
     inputs: TriageInputs,
     screening_settings: ScreeningSettings,
     triage_settings: TriageSettings,
+    is_near_duplicate: Callable[[str], bool],
     await_ratings: bool,
 ) -> RatedChoice:
     """Today's rated promotions. Without `await_ratings`: one selection from the ratings that exist. With it: the
@@ -176,6 +177,7 @@ def choose_rated_promotions(
         inputs=inputs,
         screening_settings=screening_settings,
         triage_settings=triage_settings,
+        is_near_duplicate=is_near_duplicate,
     )
     awaiting = topics_awaiting_ratings(shortlists, inputs)
     if not awaiting:
@@ -228,8 +230,11 @@ def plan_topic_shortlists(
     inputs: TriageInputs,
     screening_settings: ScreeningSettings,
     triage_settings: TriageSettings,
+    is_near_duplicate: Callable[[str], bool],
 ) -> dict[str, TopicShortlist]:
-    """{topic id: its short list} among the papers still promotable after `decisions`. Pure: stores nothing."""
+    """{topic id: its short list} among the papers still promotable after `decisions`. Stores nothing. A rated paper
+    that `is_near_duplicate` of a paper already taken is skipped by every selection, so it gets no place. Only papers
+    that would get one are compared: the caller holds the write lock."""
     promoted = {decision.paper_id for decision in decisions}
     by_id = {candidate.paper_id: candidate for candidate in candidates}
     shortlists: dict[str, TopicShortlist] = {}
@@ -254,15 +259,26 @@ def plan_topic_shortlists(
             for paper_id in sorted(fused, key=lambda paper_id: (-fused[paper_id], paper_id))
             if promotable(paper_id)
         ]
-        shortlists[topic_id] = mark_topic_shortlist(
-            topic_id,
-            ranked_paper_ids,
-            frozenset(paper_id for paper_id in ranked_paper_ids if by_id[paper_id].is_new_release),
-            slots.daily_share_by_topic_id.get(topic_id, 0),
-            triage_settings,
-            inputs.today,
-            inputs.progress_of_topic(topic_id),
-        )
+        progress = inputs.progress_of_topic(topic_id)
+        while True:
+            shortlist = mark_topic_shortlist(
+                topic_id,
+                ranked_paper_ids,
+                frozenset(paper_id for paper_id in ranked_paper_ids if by_id[paper_id].is_new_release),
+                slots.daily_share_by_topic_id.get(topic_id, 0),
+                triage_settings,
+                inputs.today,
+                progress,
+            )
+            near_duplicates = {
+                entry.paper_id
+                for entry in shortlist.entries
+                if topic_id in inputs.ratings.get(entry.paper_id, {}) and is_near_duplicate(entry.paper_id)
+            }
+            if not near_duplicates:
+                break
+            progress = replace(progress, closed_paper_ids=progress.closed_paper_ids | near_duplicates)
+        shortlists[topic_id] = shortlist
     return shortlists
 
 
@@ -277,6 +293,7 @@ def mark_shortlists_and_queue_triage(
     relevance_by_topic_id: Mapping[str, str],
     screening_settings: ScreeningSettings,
     triage_settings: TriageSettings,
+    is_near_duplicate: Callable[[str], bool],
     max_attempts_per_job: int,
     moment: datetime,
 ) -> TriageRunSummary:
@@ -300,6 +317,7 @@ def mark_shortlists_and_queue_triage(
         inputs=inputs,
         screening_settings=screening_settings,
         triage_settings=triage_settings,
+        is_near_duplicate=is_near_duplicate,
     )
     topics_to_queue: list[tuple[str, str]] = []
     for topic_id, topic_ranking in ranking.topics.items():
