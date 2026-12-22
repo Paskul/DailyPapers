@@ -305,7 +305,9 @@ def promote_screened_candidates(
         )
         rated_choice: RatedChoice | None = None
         if active_triage is not None:
-            triage_inputs = load_triage_inputs(connection, relevance_by_topic_id, active_triage, moment)
+            triage_inputs = load_triage_inputs(
+                connection, relevance_by_topic_id, active_triage, moment, utc_day_start_timestamp(moment)
+            )
             inputs = triage_inputs
 
             def select_rated(selection_slots: SlotsAvailable) -> list[PromotionDecision]:

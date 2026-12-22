@@ -52,8 +52,9 @@ The long tail is rejected answers, each of which costs a whole extra call. The s
 rejected section answers and one timeout. A review's minutes count every call of its job.
 
 The roles added since (abstract triage, comparisons, phrase suggestions, the report writer) were not timed on this
-machine. Abstract triage reads about 30 to 40 abstracts per call; with a hosted model it costs about 15,000 to 30,000
-input and 3,000 to 4,000 output tokens per topic and day (see the README, "Choosing a model").
+machine. Abstract triage reads about 30 to 40 abstracts per call and at most two short lists a day for each topic, plus
+its new releases; for a topic with 10 daily slots that is an estimated 25,000 to 40,000 input and 4,000 to 7,000 output
+tokens a day (see the README, "Choosing a model").
 
 ## Speculative decoding
 

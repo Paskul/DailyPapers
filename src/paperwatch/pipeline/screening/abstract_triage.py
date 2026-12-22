@@ -5,8 +5,9 @@ The flow of a candidate (settings: `[screening.triage]`, paperwatch.config.secti
      (review_promotion.py, rated_promotion_selection.py). Then it marks each topic's SHORT LIST among the papers that
      could still be promoted (triage_shortlist.py): the best `shortlist_multiple` x the topic's daily slots by fused
      score, the new releases within `new_release_window` short lists of the top, and a small exploration sample
-     from just below the list. When the list holds a paper without a current rating, `collect` queues one
-     `abstract_triage` job for the topic (`queue_abstract_triage_jobs`; never a second one while one is open).
+     from just below the list. A paper rated below `minimum_rating` has no place on it, so the list moves down the
+     pool, by a bounded number of papers a day. When the list holds a paper without a current rating, `collect` queues
+     one `abstract_triage` job for the topic (`queue_abstract_triage_jobs`; never a second one while one is open).
   2. The worker runs the job (`run_abstract_triage`): it reads the topic's short-listed papers that still wait,
      plans the model calls (`plan_triage_calls`: as many abstracts per call as fit the model's context window and
      the role's output limit, at most `maximum_batch_size`; a paper an earlier call left unrated goes into ever

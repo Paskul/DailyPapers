@@ -517,6 +517,15 @@ minimum is never read. A rating counts only under the topic's current definition
 With `[screening.triage] enabled = false`, promotion is by fused score alone and nothing of triage is read or
 written. The ratings are also labels of the learned fusion (3-4 relevant, 0-1 not, 2 none; weight 0.5, the weakest).
 
+**The list keeps moving.** A paper rated below the minimum leaves the topic's short list, and the next best paper by
+fused score takes its place, so the list works its way down the pool. A paper the model gave no usable answer for
+three times leaves too, once the model has rated another paper of the topic since; while the model answers nothing,
+the list stays as it is instead of using up the pool. A topic sends the model at most two short lists of papers a day
+(60 for a topic with 10 daily slots), its new releases not counted; the next papers go the day after. Simulated for ten
+days under the real schedule (3 topics, 3,068 candidates of which 332 deserve a 2 or higher, 30 slots a day): 300
+papers promoted, 30 every day, from about 180 rated abstracts a day. While papers rated too low kept their places, the
+same ten days promoted 109, and 10 of them came after the fourth day.
+
 **Awaiting ratings.** The collect that searches (`collect --await-ratings`, what `run` and `run --once` start) does
 not spend the reading slots of a topic whose new short list holds a paper that this collect sends to the model, nor the
 spare slots; the other topics' shares are filled as usual. A topic in fallback never waits, and neither does a topic

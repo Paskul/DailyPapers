@@ -209,7 +209,8 @@ deployment: see [Setup script](#setup-script-and-the-hardened-linux-deployment).
    ([docs/RANKING.md](docs/RANKING.md)).
 3. **Triage.** The model rates the abstracts of each topic's short list from 0 to 4 against the question. Only
    papers rated 2 or higher get a reading slot, the best ratings first. This step is called **promotion**: a promoted
-   paper is queued for a full reading. Slots that no well-rated paper fills stay empty. With abstract triage on,
+   paper is queued for a full reading. A paper rated lower leaves the short list and the next best one takes its place.
+   Slots that no well-rated paper fills stay empty. With abstract triage on,
    `paperwatch run` and `run --once` start the collect that searches as `collect --await-ratings`. A topic whose newly
    found papers still wait for a rating keeps its reading slots open, and the follow-up `collect --skip-searches`
    fills them from all ratings, best rated first, so the day's best papers are read the same day. The follow-up runs
@@ -330,10 +331,11 @@ world access) or from `ANTHROPIC_API_KEY`; never put it in `config.toml`.
 paper takes about six calls; with the mean token counts measured on a local reasoning model
 ([docs/PERFORMANCE.md](docs/PERFORMANCE.md)), four section readings, a review and an assessment come to about 60,000
 input and 34,000 output tokens, which would cost about $0.46 at Sonnet prices. This is an estimate from local token
-counts, not a measurement against the API; a hosted model's answers may be shorter or longer. Abstract triage costs about 15,000 to 30,000 input and 3,000
-to 4,000 output tokens per topic per day. With `batch = true` on a hosted model, calls that can wait go through the
-provider's batch interface at half the price; their jobs wait (most batches end within an hour, all within 24 hours).
-The report writer is never batched.
+counts, not a measurement against the API; a hosted model's answers may be shorter or longer. Abstract triage rates
+at most two short lists a day for each topic, plus its new releases: for a topic with 10 daily slots 60 to 90
+abstracts, an estimated 25,000 to 40,000 input and 4,000 to 7,000 output tokens. With `batch = true` on a hosted
+model, calls that can wait go through the provider's batch interface at half the price; their jobs wait (most batches
+end within an hour, all within 24 hours). The report writer is never batched.
 
 **Spend limits.** `[spend] daily_limit_usd` and `monthly_limit_usd` (report time zone; 0 = no hosted spending at
 all). Every hosted call reserves its worst case before it is sent; a call whose worst case does not fit is not sent,

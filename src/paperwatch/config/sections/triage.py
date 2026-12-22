@@ -4,7 +4,8 @@ After `collect` ranks the pools, each topic's short list is marked: its best `sh
 fused score, its new releases within `new_release_window` short lists of the top (at most
 `new_release_cap_per_run`), and an exploration sample of `exploration_per_topic` papers from just below the short
 list. The worker's `abstract_triage` job lets the model rate each unrated short-listed abstract 0-4 against the
-topic's question, and promotion reads in full only papers rated at least `minimum_rating`
+topic's question, and promotion reads in full only papers rated at least `minimum_rating`. A paper rated lower leaves
+the list and the next best one takes its place, at most two short lists of papers per topic and day
 (paperwatch.pipeline.screening.abstract_triage has the whole flow).
 """
 

@@ -286,25 +286,59 @@ def load_current_ratings(
     return ratings
 
 
-def load_given_up_paper_ids(
-    connection: sqlite3.Connection, relevance_by_topic_id: Mapping[str, str]
-) -> dict[str, frozenset[str]]:
-    """{topic id: papers offered MAXIMUM_UNANSWERED_OFFERS times without a current rating}: they are offered no more
+@dataclass(frozen=True)
+class GivenUpPapers:
+    """A topic's papers offered MAXIMUM_UNANSWERED_OFFERS times without a current rating: they are offered no more
     under the topic's present relevance, so a short list holding them waits for nothing."""
-    given_up: dict[str, frozenset[str]] = {}
+
+    paper_ids: frozenset[str] = frozenset()
+    # Of them, those last offered no later than the topic's latest rating: the model works, these papers do not. The
+    # rest may be the model's failure (it has rated nothing since).
+    model_rated_others_since: frozenset[str] = frozenset()
+
+
+def load_given_up_papers(
+    connection: sqlite3.Connection, relevance_by_topic_id: Mapping[str, str]
+) -> dict[str, GivenUpPapers]:
+    """{topic id: its given-up papers} for every given topic (at its present relevance) that has one."""
+    given_up: dict[str, GivenUpPapers] = {}
     for topic_id, relevance_sha256 in sorted(relevance_by_topic_id.items()):
-        paper_ids = frozenset(
+        definition = (topic_id, relevance_sha256, ABSTRACT_TRIAGE_PROMPT_VERSION)
+        rows = connection.execute(
+            """SELECT paper_id, last_offered_at FROM abstract_triage_ratings
+               WHERE topic_id = ? AND topic_relevance_sha256 = ? AND prompt_version = ? AND rating IS NULL
+                 AND unanswered_offers >= ?""",
+            (*definition, MAXIMUM_UNANSWERED_OFFERS),
+        ).fetchall()
+        if not rows:
+            continue
+        latest_rating_at = connection.execute(
+            """SELECT COALESCE(MAX(rated_at), '') FROM abstract_triage_ratings
+               WHERE topic_id = ? AND topic_relevance_sha256 = ? AND prompt_version = ? AND rating IS NOT NULL""",
+            definition,
+        ).fetchone()[0]
+        given_up[topic_id] = GivenUpPapers(
+            frozenset(row["paper_id"] for row in rows),
+            frozenset(row["paper_id"] for row in rows if row["last_offered_at"] <= latest_rating_at),
+        )
+    return given_up
+
+
+def load_paper_ids_offered_since(
+    connection: sqlite3.Connection, relevance_by_topic_id: Mapping[str, str], since: str
+) -> dict[str, frozenset[str]]:
+    """{topic id: papers sent to the model at or after `since` under the topic's present relevance}, rated or not."""
+    return {
+        topic_id: frozenset(
             row["paper_id"]
             for row in connection.execute(
                 """SELECT paper_id FROM abstract_triage_ratings
-                   WHERE topic_id = ? AND topic_relevance_sha256 = ? AND prompt_version = ? AND rating IS NULL
-                     AND unanswered_offers >= ?""",
-                (topic_id, relevance_sha256, ABSTRACT_TRIAGE_PROMPT_VERSION, MAXIMUM_UNANSWERED_OFFERS),
+                   WHERE topic_id = ? AND topic_relevance_sha256 = ? AND prompt_version = ? AND last_offered_at >= ?""",
+                (topic_id, relevance_sha256, ABSTRACT_TRIAGE_PROMPT_VERSION, since),
             )
         )
-        if paper_ids:
-            given_up[topic_id] = paper_ids
-    return given_up
+        for topic_id, relevance_sha256 in relevance_by_topic_id.items()
+    }
 
 
 def load_stored_rating(connection: sqlite3.Connection, paper_id: str, topic_id: str) -> StoredTriageRating | None:

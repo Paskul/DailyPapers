@@ -369,7 +369,9 @@ learned_relevant_assessment_score = 65  # an assessed reading at or above this (
 # Abstract triage: before anything is read in full, the model rates the abstracts of each topic's short list 0-4
 # against the topic's question, and only papers rated at least `minimum_rating` get a reading slot. The short list
 # is the best `shortlist_multiple` x the topic's daily slots by fused score, plus new releases near the top and a
-# small daily sample from just below it. The rating comes first, the fused score orders papers of one rating.
+# small daily sample from just below it. A paper rated lower leaves the list and the next best one takes its place;
+# a topic sends the model at most two short lists of papers a day, its new releases not counted. The rating comes
+# first, the fused score orders papers of one rating.
 # Slots that no well-rated paper fills stay empty; if the model is away, promotion falls back to the fused order.
 [screening.triage]
 enabled = true                  # false: promote by fused score alone, exactly as without triage
