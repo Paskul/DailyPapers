@@ -437,12 +437,7 @@ function renderQueue(overview) {
   if (upcoming.length) {
     const list = el("ul", "plain-list next-events");
     for (const event of upcoming) {
-      list.append(
-        h("li", "", [
-          el("span", "when", formatDayTime(event.at)),
-          el("span", "", event.label),
-        ]),
-      );
+      list.append(h("li", "", [el("span", "when", formatDayTime(event.at)), el("span", "", event.label)]));
     }
     nodes.push(list);
     const note = SCHEDULE_NOTES[upcoming[0].source];

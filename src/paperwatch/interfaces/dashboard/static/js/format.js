@@ -213,7 +213,9 @@ export function describeOperationPauses(pausedOperations) {
 
 // An alert's message with each stored UTC time in it shown in the report's time zone, like every other time.
 export function alertText(alert) {
-  return String(alert.message || "").replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z/g, (moment) => formatDayTime(moment));
+  return String(alert.message || "").replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z/g, (moment) =>
+    formatDayTime(moment),
+  );
 }
 
 // How a paper was found, in words: one label per discovery route kind (the part of a route before ":", as

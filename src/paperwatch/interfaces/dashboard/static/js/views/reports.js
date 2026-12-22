@@ -164,9 +164,7 @@ function renderReport(report) {
       body.append(el("p", "item-summary", item.one_sentence_summary));
     if (item.main_result) {
       const conditions = item.main_result.conditions ? ` (conditions: ${item.main_result.conditions})` : "";
-      body.append(
-        h("p", "item-result", [el("strong", "", "Main result: "), `${item.main_result.claim}${conditions}`]),
-      );
+      body.append(h("p", "item-result", [el("strong", "", "Main result: "), `${item.main_result.claim}${conditions}`]));
     }
     if (item.limitation) {
       const heading = item.limitation.inferred_by_reviewer
