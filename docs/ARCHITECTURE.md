@@ -18,8 +18,9 @@ paperwatch answers one question every day: *which papers are worth my time, and 
 3. **Screening** ranks every candidate for every active topic on the CPU (seven signals fused into one score), cuts a
    short list per topic, and has the model rate those abstracts (abstract triage). The best-rated papers are promoted
    to a full reading.
-4. **Reading** gets the full text through the extractor sandbox (or uses the abstract), reads it with a language
-   model in bounded sections, and stores a review whose every claim points at a passage of the paper.
+4. **Reading** gets the full text from arXiv's HTML version of a paper or, through the extractor sandbox, from its PDF
+   (or uses the abstract), reads it with a language model in bounded sections, and stores a review whose every claim
+   points at a passage of the paper.
 5. **Reporting** publishes one Markdown report per day and a permanent note per paper.
 6. The **dashboard** shows all of it and lets the operator steer topics and papers through a request inbox.
 
@@ -200,7 +201,7 @@ decides per call whether it waits for a batch. A changed prompt or schema bumps 
 | --- | --- | --- |
 | `discovery` | collector | feeds, keyword and historical searches, citing works, semantic search, related works, recommendations, core references, reference fetches, the research role's gap searches, phrase suggestions; `failed_request_waits` keeps a work, phrase or batch whose request was sent and failed waiting for a week |
 | `screening` | collector, worker | embeds every candidate, computes and fuses the signals, promotes, cuts the short lists, runs abstract triage (worker), notes title-only papers |
-| `fulltext` | collector | downloads source files, extracts text in the sandbox, cuts text into passages |
+| `fulltext` | collector | reads arXiv's HTML version of a paper, else downloads its PDF and extracts the text in the sandbox; cuts text into passages |
 | `reading` | worker | plans a reading that fits the model's context, runs the section reader, reviewer and topic assessor, re-assesses readings when a topic changes |
 | `comparisons` | worker | compares two reviews that address the same question; `comparison_queue` queues one only for a review whose best topic score reaches `report.minimum_reading_priority` |
 | `reporting` | report | freezes the day's reviews, asks the writer role for the overview, renders the report; `report_also_read` lists the readings the report does not rank |
@@ -222,7 +223,8 @@ claimed now (`job_admission`: every model a kind uses has a free slot and is not
 and commit or settle (`work_cycle`), the loop with its job threads and stop handling (`loop`), lease renewal
 (`lease_keeper`), the batch steps (`batch_steps`) and abstract triage (`triage_job`). `scheduler/` runs the daily
 cycle without systemd: `due_runs` (what is due and what is overdue, pure functions: the collect that searches, passed
-`--await-ratings`, and the follow-up `collect --skip-searches` once the ratings arrive or after 60 minutes),
+`--await-ratings`, and the follow-up `collect --skip-searches` once the ratings arrive or after 60 minutes, unless
+the day's reading slots are used),
 `supervisor` (child processes, restart delays, ordered stop, one instance per home), `schedule_keeper` (whether
 `paperwatch run`, the daily timers or nobody keeps the schedule), `time_limits` (when a hanging collect or report is
 stopped), `child_logs`, and the once mode's terminal view and closing summary. `demo_home` and `demo_run` build and
@@ -270,9 +272,11 @@ has tests; the main ones:
    (tests/test_markdown_inertness.py), `test_a_note_path_is_never_built_from_a_value_that_is_not_an_internal_id`
    (tests/test_output_paths.py), `test_no_script_turns_text_into_markup_or_code_or_names_another_address`
    (tests/test_dashboard_page.py).
-5. **PDFs are parsed only inside the extractor sandbox.**
-   `test_extractor_command_has_no_network_a_read_only_root_and_one_read_only_input` and
-   `test_both_runtimes_get_the_same_isolation_and_docker_never_runs_as_root` (tests/test_sandbox_and_egress.py).
+5. **PDFs and XML are parsed only inside the extractor sandbox; arXiv's HTML pages only by a parser written in
+   Python, within limits.** `test_extractor_command_has_no_network_a_read_only_root_and_one_read_only_input` and
+   `test_both_runtimes_get_the_same_isolation_and_docker_never_runs_as_root` (tests/test_sandbox_and_egress.py),
+   `test_limits_on_size_tags_nesting_and_output`, `test_a_hostile_page_costs_little` and
+   `test_no_address_of_the_page_is_kept` (tests/test_arxiv_html_text.py).
 6. **Nothing is sent to a hosted model unless the operator enabled it, and the dashboard cannot change the main
    database directly.** `test_the_dashboard_process_opens_the_main_database_read_only` and
    `test_a_signed_in_operator_request_waits_in_the_inbox_and_the_pipeline_applies_it` (tests/test_dashboard_writes.py).
@@ -293,7 +297,7 @@ and tests/test_possible_copy_rule.py.
    triage jobs), source text (downloads and extraction), retention.
 2. `work`: triage jobs rate the short lists; under `paperwatch run`, the collect that searches runs with
    `--await-ratings` (it keeps the slots of a topic whose new papers wait for a rating open), and a
-   `collect --skip-searches` then promotes from all the ratings; reading jobs read the promoted papers; reference choices, comparisons, re-assessments and phrase
-   suggestions follow, in priority classes.
+   `collect --skip-searches` then promotes from all the ratings and fetches the text of the promoted papers; reading
+   jobs read them; reference choices, comparisons, re-assessments and phrase suggestions follow, in priority classes.
 3. `report`: at the cutoff, the day's reviews are frozen into a snapshot, the writer role writes the overview, and the
    report and notes are rendered. A report never changes once published.

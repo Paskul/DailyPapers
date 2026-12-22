@@ -8,7 +8,7 @@
 #   docker compose run --rm paperwatch init
 #   docker compose run --rm paperwatch topic add my-topic --question "..." --phrase "..." --category cs.LG
 #   docker compose run --rm paperwatch embedder install     # downloads the screening model, about 436 MB
-#   docker compose run --rm paperwatch doctor               # expect a WARN for the extractor: abstracts only
+#   docker compose run --rm paperwatch doctor               # expect a WARN for the extractor: no PDF is read
 #   docker compose up -d
 #   docker compose exec paperwatch paperwatch --home /data dashboard token   # sign in to the dashboard as operator
 #   docker compose logs -f
@@ -22,9 +22,9 @@
 # Linux; on macOS and Windows it depends on your Docker Desktop version. From another machine, use an SSH tunnel or
 # `tailscale serve` on the host in front of 127.0.0.1:8765 (see the README, "The dashboard").
 #
-# What it does not give you: the PDF extractor (papers are read from their abstracts), and the hardened
-# deployment's separate accounts and firewall rules. Inside the container every command runs as one account; the
-# per-command egress policies of paperwatch itself still apply.
+# What it does not give you: the PDF extractor (papers without an HTML version on arXiv are read from their
+# abstracts), and the hardened deployment's separate accounts and firewall rules. Inside the container every command
+# runs as one account; the per-command egress policies of paperwatch itself still apply.
 
 services:
   paperwatch:

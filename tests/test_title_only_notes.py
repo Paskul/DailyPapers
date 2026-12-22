@@ -350,7 +350,8 @@ def promote_without_job(connection, paper_id: str, moment) -> None:
         (False, False, True, 1, False),  # this run could not download: wait for the next one
         (False, True, True, 1, True),  # nothing on its way: noted
         (True, True, True, 200, True),  # waited longer than the maximum hold: noted
-        (True, True, False, 1, True),  # the extractor cannot run: nothing can come
+        (True, True, False, 1, False),  # without the extractor, arXiv's HTML version can still come
+        (False, False, False, 1, True),  # nothing a later run could bring can be read: arXiv does not know the paper
     ],
 )
 def test_a_promoted_title_only_paper_is_noted_when_its_full_text_does_not_arrive(
@@ -396,6 +397,7 @@ def test_a_paper_has_a_text_to_read_only_when_it_is_extracted_or_can_be_extracte
     assert not paper_has_text_to_read(facts(has_acquired_text_to_extract=True), replace(ready, extractor_can_run=False))
     arxiv = facts(aliases=(("arxiv", "2101.00001"),))
     assert paper_has_text_to_read(arxiv, ready)
+    assert paper_has_text_to_read(arxiv, replace(ready, extractor_can_run=False))  # arXiv's HTML version needs none
     assert not paper_has_text_to_read(arxiv, replace(ready, network_downloads_allowed=False))
     assert not paper_has_text_to_read(replace(arxiv, unsuccessful_attempts=3), ready)
 

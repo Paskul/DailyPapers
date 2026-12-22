@@ -150,7 +150,8 @@ def build_argument_parser() -> argparse.ArgumentParser:
     collect_parser.add_argument(
         "--skip-searches",
         action="store_true",
-        help="sync seeds and use local source files only: no arXiv / OpenAlex searches or full-text downloads",
+        help="no arXiv / OpenAlex searches: promote from the ratings that exist, and fetch the full text of the papers "
+        "chosen",
     )
     collect_parser.add_argument(
         "--await-ratings",

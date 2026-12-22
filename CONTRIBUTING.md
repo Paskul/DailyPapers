@@ -125,8 +125,10 @@ security issue, so say so in the pull request if a change touches any of them.
    inserted only as text in the dashboard page (`textContent`, never `innerHTML`; `tests/test_dashboard_page.py`
    enforces this), and never reach a shell. Open state and output files with `core/regular_files.py`, which refuses
    a link.
-5. **PDFs are parsed only inside the extractor sandbox** (`pipeline/fulltext/sandboxed_extractor.py`): no network,
-   a read-only root, no capabilities, and limits on memory, processes, and time.
+5. **PDFs and XML are parsed only inside the extractor sandbox** (`pipeline/fulltext/sandboxed_extractor.py`): no
+   network, a read-only root, no capabilities, and limits on memory, processes, and time. arXiv's HTML pages are
+   parsed in the collector's process, only with the standard library's `html.parser` and within the limits of
+   `pipeline/fulltext/html_page.py`; nothing a page links to is ever loaded.
 6. **A hosted model is an explicit opt-in.** Nothing reaches a hosted service unless `[privacy]
    allow_hosted_models = true` and a role is routed to it; every hosted call reserves its worst case against
    `[spend]` before it is sent (`models/spend_limits.py`).

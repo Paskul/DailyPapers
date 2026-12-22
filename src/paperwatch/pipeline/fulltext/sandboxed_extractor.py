@@ -58,6 +58,10 @@ RUNTIME_ENVIRONMENT_VARIABLES = (
     "DOCKER_CONTEXT",
 )
 DOCKER_RUNTIME_NAME = "docker"
+WITHOUT_THE_EXTRACTOR = (
+    "PDF and XML files are not read (they are parsed only in the sandbox), so a paper is read from arXiv's HTML "
+    "version or, without one, from its abstract"
+)
 # Exit codes with which `podman run` and `docker run` report their own failure before the extractor ran: 125 the
 # runtime itself failed (daemon down, image not known), 126 the entrypoint could not be invoked, 127 it was not found.
 CONTAINER_RUNTIME_FAILURE_EXIT_CODES = frozenset({125, 126, 127})
@@ -76,13 +80,10 @@ class ExtractorReadiness:
 def describe_extractor_readiness(extractor_settings: ExtractorSettings) -> ExtractorReadiness:
     """Checks the image setting and that the container runtime is installed; starts nothing."""
     runtime_name = extractor_settings.container_runtime
-    without_runtime = (
-        "papers are read from their abstracts until it is set up (PDF and XML files are parsed only in the sandbox)"
-    )
     if shutil.which(runtime_name) is None:
         return ExtractorReadiness(
             False,
-            f"no container runtime '{runtime_name}' on this machine: source files are skipped and {without_runtime}",
+            f"no container runtime '{runtime_name}' on this machine: {WITHOUT_THE_EXTRACTOR}",
             hint=(
                 'install Podman (or Docker, with [extractor] container_runtime = "docker"), then build the image with '
                 'deploy/build_extractor_image.sh and put the image = "..." line it prints into the [extractor] table of '
@@ -92,7 +93,7 @@ def describe_extractor_readiness(extractor_settings: ExtractorSettings) -> Extra
     if not extractor_settings.image:
         return ExtractorReadiness(
             False,
-            f"{runtime_name} is installed but [extractor] image is not set: {without_runtime}",
+            f"{runtime_name} is installed but [extractor] image is not set: {WITHOUT_THE_EXTRACTOR}",
             hint=(
                 'build the image with deploy/build_extractor_image.sh and put the image = "..." line it prints into the '
                 '[extractor] table of config.toml, or run ./setup.sh, which does both (README.md, section "Full text")'
@@ -132,8 +133,7 @@ def check_extractor_runtime_answers_and_has_image(
     if "no such" in error_text.lower() or "not found" in error_text.lower() or "unable to find" in error_text.lower():
         return ExtractorReadiness(
             False,
-            f"{runtime_name} answers but has no image {extractor_settings.image[:19]}… "
-            "(papers are read from their abstracts until the image exists)",
+            f"{runtime_name} answers but has no image {extractor_settings.image[:19]}…: {WITHOUT_THE_EXTRACTOR}",
             (
                 'build the image with deploy/build_extractor_image.sh and put the image = "..." line it prints into the '
                 "[extractor] table of config.toml, or run ./setup.sh, which does both"

@@ -6,11 +6,11 @@ The schedule is the one the systemd units follow ([setup] daily_schedule = true)
   * `report` at [report] publish_time plus REPORT_START_DELAY (the latest due report), and at once for an older report
     that was started and never published (the same command finishes it first, paperwatch.app.unfinished_reports);
   * `work` all the time (the supervisor keeps it running; nothing here decides about it);
-  * a follow-up `collect --skip-searches --fetch-texts` that promotes from the ratings the scheduled collect asked for,
-    and fetches the full text of what it promotes: when ratings finished after the last collect started, unless the
-    reading slots of that day are used up (then the next scheduled collect uses them), or, if that collect kept slots
-    open for ratings, at the latest FOLLOW_UP_COLLECT_LONGEST_WAIT after it started (a rating job that fails or waits,
-    a hosted model out of budget, must not leave the day's slots open until the next scheduled collect).
+  * a follow-up `collect --skip-searches` that promotes from the ratings the scheduled collect asked for, and fetches
+    the full text of what it promotes: when ratings finished after the last collect started, unless the reading slots
+    of that day are used up (then the next scheduled collect uses them), or, if that collect kept slots open for
+    ratings, at the latest FOLLOW_UP_COLLECT_LONGEST_WAIT after it started (a rating job that fails or waits, a hosted
+    model out of budget, must not leave the day's slots open until the next scheduled collect).
 
 A run that was missed while the machine was off runs once, at the next decision, and only once however many were
 missed: the collector catches up by itself, and `report` publishes the latest due date (whose opening covers the gap).

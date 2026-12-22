@@ -451,6 +451,7 @@ def _missing_parts(app_config: AppConfig) -> Iterator[OperatorAlert]:
             EXTRACTOR_MISSING,
             AlertSeverity.WARNING,
             "extractor",
-            "no PDF extractor image is set up, so papers are read from their abstracts only",
+            "no PDF extractor image is set up, so papers without an HTML version on arXiv are read from their "
+            "abstracts",
             next_step="`paperwatch status collection` says how to set it up",
         )

@@ -110,7 +110,7 @@ def test_status_and_the_dashboard_name_the_same_things(app, test_clock, capsys):
     printed = status_text(app, capsys)
     for alert in alerts:
         if alert["kind"] == "extractor_missing":  # a working mode: `status` says it on a line of its own
-            assert "Reading: from abstracts only" in printed
+            assert "Reading: in full only what arXiv has as HTML" in printed
         else:
             assert alert["message"] in printed
     assert "topic empty-library: " in printed and "connection refused" in printed

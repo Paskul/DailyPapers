@@ -46,7 +46,7 @@ def print_status_summary(app: AppContext) -> None:
         *_reading_mode_lines(app),
     ]:
         print(line)
-    # Reading from abstracts only is a working mode, which the "Reading:" line above has said.
+    # A home without the PDF extractor is a working mode, which the "Reading:" line above has said.
     alerts = find_operator_alerts(app.connection, app.config, utc_now())
     attention = [_format_alert(alert) for alert in alerts if alert.kind != EXTRACTOR_MISSING]
     if attention:
@@ -133,13 +133,12 @@ def _queue_lines(app: AppContext) -> list[str]:
 
 
 def _reading_mode_lines(app: AppContext) -> list[str]:
-    """Said when readings are made from abstracts only, which is a working mode and not a fault."""
-    readiness = describe_extractor_readiness(app.config.extractor)
-    if not readiness.ready:
-        return [
-            "Reading: from abstracts only (the PDF extractor is not set up; `paperwatch status collection` says how)"
-        ]
-    if app.config.collection.daily_source_text_budget == 0:
+    """Said when some or all full texts cannot come, which is a working mode and not a fault."""
+    downloads_are_off = app.config.collection.daily_source_text_budget == 0
+    if not describe_extractor_readiness(app.config.extractor).ready:
+        what_is_read = "from abstracts only" if downloads_are_off else "in full only what arXiv has as HTML"
+        return [f"Reading: {what_is_read} (the PDF extractor is not set up; `paperwatch status collection` says how)"]
+    if downloads_are_off:
         return ["Reading: no full text is downloaded (daily_source_text_budget = 0); local files are still used"]
     return []
 

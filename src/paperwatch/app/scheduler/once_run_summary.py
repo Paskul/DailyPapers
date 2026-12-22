@@ -176,8 +176,8 @@ def _attention_lines(connection: sqlite3.Connection, context: _SummaryContext) -
         lines.append(f"provider {provider_name} is paused after errors: `{command} status providers` shows until when")
     if counts.readings_from_abstract_only and not describe_extractor_readiness(context.app_config.extractor).ready:
         lines.append(
-            f"the PDF extractor is not set up, so papers are read from their abstracts: `{command} status "
-            "collection` says how to set it up"
+            f"the PDF extractor is not set up, so papers without an HTML version on arXiv are read from their "
+            f"abstracts: `{command} status collection` says how to set it up"
         )
     if outcome.report_status not in (None, 0):
         lines.append(f"the report failed (status {outcome.report_status}): see {context.logs_dir / 'report.log'}")

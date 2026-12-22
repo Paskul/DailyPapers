@@ -347,14 +347,15 @@ install_hosted_model_keys() {  # hardened + hosted opt-in: settings/model-creden
 
 build_extractor_if_missing() {
     if [[ "$BUILD_EXTRACTOR_IMAGE" != 1 ]]; then
-        [[ -n "$CONFIGURED_EXTRACTOR_IMAGE" ]] || warn "no extractor image: papers are read from their abstracts"
+        [[ -n "$CONFIGURED_EXTRACTOR_IMAGE" ]] || warn "no extractor image: only arXiv papers with an HTML version are read in full"
         record_extractor_choice "" ""
         return
     fi
     local runtime
     if ! runtime="$(choose_container_runtime)"; then
         warn "no container runtime (Podman$([[ "$SETUP_MODE" == local ]] && echo ", or Docker")) is installed, so \
-there is no PDF extractor: papers are read from their abstracts. Re-run ./setup.sh after installing one."
+there is no PDF extractor: only arXiv papers with an HTML version are read in full. Re-run ./setup.sh once you have \
+one."
         record_extractor_choice "" ""
         return
     fi

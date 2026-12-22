@@ -500,8 +500,8 @@ function renderHealth(overview, providers) {
       extractorAlert ? "warning" : "good",
       extractorAlert
         ? isWallMode()
-          ? "abstracts only"
-          : "not set up: abstracts only"
+          ? "not set up"
+          : "not set up: no PDF is read"
         : isWallMode()
           ? "fine"
           : "no problem reported",

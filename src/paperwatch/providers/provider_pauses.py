@@ -37,6 +37,7 @@ OPERATION_DISPLAY_NAMES = {
     "feed": "category feed",
     "get_work": "single-work lookup",
     "get_works": "reference lookup",
+    "get_html": "HTML version download",
     "get_text": "full-text download",
     "list_seed_items": "seed collection",
     "citing_works": "citing works",

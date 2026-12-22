@@ -151,12 +151,12 @@ paperwatch run --once: /home/you/paperwatch; full logs in /home/you/paperwatch/s
 09:17:25 Rating abstracts
 09:24:30 Promoting from the ratings
 09:25:02 Reading: 30 jobs due now (more may follow from them)
-09:26:47   reading: review saved for paper p_57f496b17f27fec6 (abstract_only, 1 reading section, best reading priority 65/100)
-09:32:10 Publishing today's report
-Done in 20 min. 2,480 papers found, 128 abstracts rated, 30 read (30 from the abstract only: the PDF extractor is not set up), 5 comparisons, 0 failed.
+09:41:47   reading: review saved for paper p_57f496b17f27fec6 (full_text, 4 reading sections, best reading priority 65/100)
+14:52:10 Publishing today's report
+Done in 5 h 40 min. 2,480 papers found, 128 abstracts rated, 30 read (4 from the abstract only: the PDF extractor is not set up), 5 comparisons, 0 failed.
 Report: /home/you/paperwatch/output/daily/2026-12-19.md (3 papers; 27 more read, listed under "Also read")
 Needs attention:
-  - the PDF extractor is not set up, so papers are read from their abstracts: `paperwatch --home /home/you/paperwatch status collection` says how to set it up
+  - the PDF extractor is not set up, so papers without an HTML version on arXiv are read from their abstracts: `paperwatch --home /home/you/paperwatch status collection` says how to set it up
 Next: `paperwatch --home /home/you/paperwatch run --dashboard` keeps this running every day, with the dashboard;
       `paperwatch --home /home/you/paperwatch status` shows where everything stands; logs are in /home/you/paperwatch/state/logs
 ```
@@ -164,13 +164,15 @@ Next: `paperwatch --home /home/you/paperwatch run --dashboard` keeps this runnin
 The "Abstract triage" line is cut in the terminal; in `collect.log` it goes on to say how many slots the collect kept
 open for the ratings it has just asked for. That is why the first collect promotes nothing for a topic whose new
 papers still wait for a rating: the pass after the ratings, "Promoting from the ratings" (`collect --skip-searches`),
-fills the slots from all ratings, best first, so the best papers found today are read today.
+fills the slots from all ratings, best first, and fetches the full text of the papers it chooses, so the best papers
+found today are read today.
 
 If today's report was already published, it is not changed: the run says how many finished readings wait for the
 next report and where to read them now (the paper notes in `<home>/output/papers/` and the dashboard).
 
 How long a first run takes depends mostly on the model. With a local model, one full-text reading took a median of
 28 model-minutes on a 27-billion-parameter model with two workstation GPUs ([docs/PERFORMANCE.md](docs/PERFORMANCE.md)).
+For a short first look, read abstracts only: set `[collection] daily_source_text_budget = 0` in `<home>/config.toml`.
 
 ### 6. Optional, and worth it
 
@@ -181,7 +183,8 @@ How long a first run takes depends mostly on the model. With a local model, one 
   [settings/collector_credentials.example.toml](settings/collector_credentials.example.toml)). Without a key the
   historical search advances slowly by design (a few pages per topic per run); older core literature then arrives
   mainly through the [core references](#how-it-works) and the references of papers that were read.
-- **Full text.** Without a container runtime, papers are read from their abstracts only. See [Full text](#full-text).
+- **Full text from PDFs.** Most arXiv papers have an HTML version, which is read in full without further setup. PDFs
+  need a container runtime; without one, all other papers are read from their abstracts. See [Full text](#full-text).
 - **The dashboard and the daily schedule.** `paperwatch run --dashboard` keeps everything running. See
   [Running every day](#running-every-day).
 
@@ -212,10 +215,11 @@ deployment: see [Setup script](#setup-script-and-the-hardened-linux-deployment).
    paper is queued for a full reading. A paper rated lower leaves the short list and the next best one takes its place.
    Slots that no well-rated paper fills stay empty. `paperwatch run` and `run --once` start the collect that searches
    as `collect --await-ratings`. A topic whose newly found papers still wait for a rating keeps its reading slots
-   open, and the follow-up `collect --skip-searches` fills them from all ratings, best rated first, so the day's best
-   papers are read the same day. The follow-up runs as soon as the ratings arrive, at the latest 60 minutes after the
-   collect started.
-4. **Read.** The worker (`paperwatch work`) reads each promoted paper (its full text when the extractor can read it,
+   open, and the follow-up `collect --skip-searches` fills them from all ratings, best rated first, and fetches the
+   full text of the papers it promotes, so the day's best papers are read the same day. The follow-up runs as soon as
+   the ratings arrive, at the latest 60 minutes after the collect started, and not at all once the day's reading slots
+   are used.
+4. **Read.** The worker (`paperwatch work`) reads each promoted paper (its full text when the collector could get it,
    else its abstract) in bounded sections, and writes a review in which every claim quotes the passage it comes from.
    Code checks every quotation, and the value of every number written in digits, against the passages the claim cites,
    and rejects what it cannot find there. The spelling may differ ("1e-4" for "1 × 10−4"). Not checked: units and
@@ -362,9 +366,13 @@ for paperwatch's, and are then counted as possibly paid.
 
 ## Full text
 
-paperwatch parses PDFs and XML only inside a container with no network, a read-only root, no capabilities, a
-non-root user and limits on memory, processes and time. Without a container runtime and the extractor image, papers
-are read from their abstracts only, and every review says so.
+For a paper on arXiv, paperwatch first asks for arXiv's HTML version of it: tables and formulas survive in it, and it
+is read without further setup. When there is none, or it is broken, and for papers from elsewhere, paperwatch uses the
+PDF.
+
+PDFs and XML are parsed only inside a container with no network, a read-only root, no capabilities, a non-root user
+and limits on memory, processes and time. Without a container runtime and the extractor image, a paper without an HTML
+version on arXiv is read from its abstract only, and its review says so. To set the container up:
 
 1. Install a container runtime. Linux: rootless Podman from your distribution (`sudo apt install podman`). macOS:
    `brew install podman`, then `podman machine init` and `podman machine start`. Docker also works in local mode:
@@ -378,7 +386,7 @@ are read from their abstracts only, and every review says so.
 
 The setup script does steps 2 and 3 for you. Source files that waited are extracted on the next `collect`. If the
 extractor is configured but cannot run, `collect` prints `Extractor: NOT usable ...` once per run, downloads no PDF
-in that run, and keeps the files that wait; nothing is marked failed.
+in that run, and keeps the files that wait; nothing is marked failed. HTML versions are read meanwhile.
 
 ## Running every day
 
@@ -395,6 +403,7 @@ in that run, and keeps the files that wait; nothing is marked failed.
 - With a local model, the worker is stopped while the report is written and started again afterwards.
 - The collect that searches runs as `collect --await-ratings`, and a follow-up `collect --skip-searches` follows as
   soon as the ratings arrive, at the latest 60 minutes after it started: the day's best papers are read the same day.
+  Ratings that arrive when the day's reading slots are used wait for the next collect time.
 - A command that exits unexpectedly is started again after a growing delay. A failed `collect` is retried up to 3
   times for one scheduled collect time. A `collect` that runs longer than 2 hours is stopped and counts as failed; so
   is a `report` that runs 20 minutes longer than `[report] writer_deadline_minutes` (50 minutes by default).
@@ -440,7 +449,8 @@ paperwatch report --now        # publish today's report now, with everything rea
 ```
 
 A `collect` run by hand promotes from the ratings that exist, so the papers it finds are read after the next pass.
-Add `--await-ratings` only when a `collect --skip-searches` will follow.
+Add `--await-ratings` only when a `collect --skip-searches` will follow, which promotes from the ratings and fetches
+the full text of the papers it chooses.
 
 ## The dashboard
 
@@ -529,7 +539,8 @@ that even a fully manipulated model cannot make it reach the network, run progra
   requests and daily budgets. Every request is logged with credentials redacted. The model commands (`work`,
   `report`, `reread`, `status`, `doctor`) reach only the configured models: the local model port, and with a hosted
   model the Anthropic API (or the one host you named with `send_api_key_and_prompts_to_base_url_host`).
-- **PDFs are parsed in a sandbox** without network.
+- **PDFs are parsed in a sandbox** without network. Of arXiv's HTML versions only the text is taken: no script runs,
+  and nothing they link to is loaded.
 - **Untrusted text is inert.** It never becomes a file name, a path or a shell command; it is escaped in notes and
   reports (web addresses are defanged), and the dashboard inserts it only as text.
 - **Your files.** `paperwatch init` makes the home, its settings and the database readable by you only.
@@ -578,7 +589,7 @@ else the current directory) and `-v` for progress details.
 | `doctor [--live]` | Check the settings, database, screening model, extractor, dashboard and every model (PASS / WARN / FAIL with a hint). `--live` also sends a billed test request to hosted models. |
 | `demo` | Run the whole pipeline on invented papers, offline, then serve the dashboard (`--keep`, `--no-dashboard`, `--home DIR`). |
 | `run [--once] [--dashboard]` | Keep the daily schedule running (collect, work, report, the dashboard), or `--once`: one collect, the readings that are due, today's report. |
-| `collect [--skip-searches] [--await-ratings] [--fixture FILE]` | Sync seeds, collect new and older papers, follow references, rank, triage and queue the day's readings. `--await-ratings`: with abstract triage, keep the slots of a topic whose new papers wait for a rating open for a later `collect --skip-searches` (`run` passes it). |
+| `collect [--skip-searches] [--await-ratings] [--fixture FILE]` | Sync seeds, collect new and older papers, follow references, rank, triage and queue the day's readings. `--skip-searches`: ask no provider for new papers; promote from the ratings that exist and fetch the full text of the papers chosen. `--await-ratings`: with abstract triage, keep the slots of a topic whose new papers wait for a rating open for a later `collect --skip-searches` (`run` passes it). |
 | `work [--once] [--concurrency N] [--now]` | Run queued jobs until stopped. `--now`: send every model call directly instead of waiting for a batch. |
 | `report [--date D] [--early \| --now]` | Publish the daily report for a date (default: the latest date whose cutoff has passed). `--now`: today's report, cut off at the current time (before or after the scheduled cutoff). `--early`: today's report before its scheduled cutoff. |
 | `status [--all] [SECTION ...]` | A short summary: what runs, today's funnel, the queue, what needs attention. `--all` prints everything; a section (topics, papers, jobs, queue, screening, reading, models, collection, providers, report) prints one part. |
@@ -653,7 +664,7 @@ line below it. The usual ones:
 | `model:default health: cannot connect to the llama.cpp server` | start `llama-server`, or fix `[model] base_url` |
 | `context budget: ... tokens per slot` too small | start the server with `--ctx-size 81920 --parallel 1`, or lower `[model] context_window_tokens` |
 | `tools and MCP` | restart `llama-server` without `--tools`, `--agent` or MCP options |
-| `extractor sandbox: no container runtime` (WARN) | papers are read from abstracts; see [Full text](#full-text) |
+| `extractor sandbox: no container runtime` (WARN) | PDFs are not read, only arXiv's HTML versions; see [Full text](#full-text) |
 | `topics active topics: no active topic` (WARN) | `paperwatch topic add` or `paperwatch topic apply FILE` |
 | `home privacy` (WARN) | run the `chmod go-rwx ...` it prints |
 | `providers pauses` (WARN) | nothing to do: the operation resumes by itself; `paperwatch status providers` says when |
@@ -746,8 +757,8 @@ the units, and the hosted-model opt-in.
 `Dockerfile` and `compose.yaml` run the simple mode in a container: `paperwatch run --dashboard` as a non-root user,
 with the home on a volume. The developers have not run them on a machine of their own; the
 [Deployment workflow](.github/workflows/deployment.yml) is set up to build the image and start it on GitHub's
-machines (see its latest run). Read both files before you use them; their header comments say how. Inside the container there is no PDF extractor, so papers
-are read from their abstracts.
+machines (see its latest run). Read both files before you use them; their header comments say how. Inside the
+container there is no PDF extractor, so papers without an HTML version on arXiv are read from their abstracts.
 
 ## Status
 

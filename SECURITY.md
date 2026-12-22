@@ -72,8 +72,11 @@ These hold in every mode. The tests named in [docs/ARCHITECTURE.md](docs/ARCHITE
    arXiv and DOI addresses the server built. An XML document with a document type or entity declaration is refused.
 5. **PDFs and XML are parsed only inside the extractor sandbox**: a container with no network, a read-only root, all
    capabilities dropped, no new privileges, a non-root user, one read-only input, and limits on memory, processes, CPU,
-   temporary space and wall-clock time. Without a container runtime and image, nothing is parsed and papers are read
-   from their abstracts.
+   temporary space and wall-clock time. Without a container runtime and image, no PDF or XML file is parsed.
+   The HTML version of an arXiv paper is parsed in the collector's own process, because its parser is of another kind:
+   the standard library's `html.parser` is written in Python, so a hostile page cannot corrupt memory; it knows no
+   entity declarations and runs no script. The size of a page, its tags, its nesting and the text it gives have fixed
+   limits, no address in it is kept, and nothing it links to is loaded.
 6. **Files.** `paperwatch init` creates the home, its state, cache and local-sources directories readable by your
    account only (0700), and the configuration, topics file and database readable and writable by your account only
    (0600). Reports and notes keep your usual permissions. `doctor` warns when another account can read the home's

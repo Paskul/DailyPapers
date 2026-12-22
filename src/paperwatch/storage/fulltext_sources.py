@@ -2,7 +2,11 @@
 wait for text, which editions to try, what was downloaded or failed, and which extractions are pending.
 
 An edition's text row is created when a route delivered a file (`acquired`) or when no route could (`unavailable`
-or `failed`); extraction then moves it from `pending` to `extracted`, `failed`, or `not_configured`.
+or `failed`); extraction then moves it from `pending` to `extracted`, `failed`, or `not_configured`. The page of the
+route `arxiv_html` is read as soon as it arrives and is not kept, so its row has a text and no source file.
+
+An `unavailable` row that names the route `arxiv_html` says that the last attempt asked for the paper's HTML version
+only: its PDF is still to be tried.
 """
 
 from __future__ import annotations
@@ -12,6 +16,8 @@ from dataclasses import dataclass
 
 from paperwatch.storage.jobs import REVIEW_PAPER_JOB_KIND
 from paperwatch.storage.reading_queue import FULL_TEXT_EDITION_ORDER_SQL
+
+TEXT_ROUTE_ARXIV_HTML = "arxiv_html"
 
 
 @dataclass(frozen=True)
@@ -76,27 +82,33 @@ def count_network_downloads_since(connection: sqlite3.Connection, since_timestam
 class SourceTextAttemptHistory:
     attempts: int  # the highest attempt count among the paper's editions
     last_attempt_at: str  # the latest update among them
+    pdf_still_to_be_tried: bool  # the last attempt asked for arXiv's HTML version only
 
 
 def load_unsuccessful_source_text_attempts(
     connection: sqlite3.Connection, paper_id: str
 ) -> SourceTextAttemptHistory | None:
     """The attempts that ended `unavailable` or `failed` on any edition of the paper, or None if there were none."""
-    row = connection.execute(
-        """SELECT MAX(attempts) AS attempts, MAX(updated_at) AS last_attempt_at FROM edition_source_texts
-           WHERE paper_id = ? AND acquisition_status IN ('unavailable', 'failed')""",
-        (paper_id,),
-    ).fetchone()
-    if row["last_attempt_at"] is None:
+    rows = connection.execute(
+        """SELECT attempts, updated_at, text_route IS ? AS asked_for_html_only FROM edition_source_texts
+           WHERE paper_id = ? AND acquisition_status IN ('unavailable', 'failed')
+           ORDER BY updated_at, asked_for_html_only""",
+        (TEXT_ROUTE_ARXIV_HTML, paper_id),
+    ).fetchall()
+    if not rows:
         return None
-    return SourceTextAttemptHistory(attempts=row["attempts"], last_attempt_at=row["last_attempt_at"])
+    return SourceTextAttemptHistory(
+        attempts=max(row["attempts"] for row in rows),
+        last_attempt_at=rows[-1]["updated_at"],
+        pdf_still_to_be_tried=bool(rows[-1]["asked_for_html_only"]),
+    )
 
 
 @dataclass(frozen=True)
 class AcquiredSourceFile:
     edition_id: str
     paper_id: str
-    file_name: str
+    file_name: str | None  # None: the page was read at once and not kept
     content_sha256: str
     content_type: str
     byte_count: int
@@ -110,8 +122,8 @@ def record_source_text_acquired(
     downloaded_from_network: bool,
     recorded_at: str,
 ) -> None:
-    """Record that a source file was cached for the edition and awaits extraction; an earlier row of the edition
-    is replaced and its attempts counted. Call inside a write transaction."""
+    """Record that a source file arrived for the edition and awaits extraction; an earlier row of the edition is
+    replaced and its attempts counted. Call inside a write transaction."""
     connection.execute(
         """INSERT INTO edition_source_texts (edition_id, paper_id, acquisition_status, text_route,
                source_file_name, source_sha256, content_type, source_bytes, extraction_status, attempts,
@@ -145,17 +157,29 @@ def record_source_text_not_acquired(
     acquisition_status: str,
     reason: str,
     *,
+    pdf_still_to_be_tried: bool = False,
+    counts_as_attempt: bool = True,
     recorded_at: str,
 ) -> None:
-    """Record that no route delivered the edition's text (`unavailable` or `failed`) and count the attempt; an
-    already acquired text is never overwritten. Call inside a write transaction."""
+    """Record that no route delivered the edition's text (`unavailable` or `failed`); an already acquired text is
+    never overwritten. `pdf_still_to_be_tried`: only arXiv's HTML version was asked for. `counts_as_attempt` is False
+    for a paper that still waits for its PDF: the attempt is not over. Call inside a write transaction."""
     connection.execute(
-        """INSERT INTO edition_source_texts (edition_id, paper_id, acquisition_status, attempts, last_error,
-               updated_at) VALUES (?, ?, ?, 1, ?, ?)
+        """INSERT INTO edition_source_texts (edition_id, paper_id, acquisition_status, text_route, attempts,
+               last_error, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(edition_id) DO UPDATE SET acquisition_status = excluded.acquisition_status,
-               attempts = attempts + 1, last_error = excluded.last_error, updated_at = excluded.updated_at
+               text_route = excluded.text_route, attempts = attempts + excluded.attempts,
+               last_error = excluded.last_error, updated_at = excluded.updated_at
            WHERE acquisition_status != 'acquired'""",
-        (edition_id, paper_id, acquisition_status, reason, recorded_at),
+        (
+            edition_id,
+            paper_id,
+            acquisition_status,
+            TEXT_ROUTE_ARXIV_HTML if pdf_still_to_be_tried else None,
+            int(counts_as_attempt),
+            reason,
+            recorded_at,
+        ),
     )
 
 

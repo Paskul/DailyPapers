@@ -28,6 +28,7 @@ OPERATION_SEARCH = "search"
 OPERATION_FEED = "feed"
 OPERATION_GET_WORK = "get_work"
 OPERATION_GET_WORKS = "get_works"
+OPERATION_GET_HTML = "get_html"
 OPERATION_GET_TEXT = "get_text"
 OPERATION_LIST_SEED_ITEMS = "list_seed_items"
 OPERATION_CITING_WORKS = "citing_works"
@@ -278,24 +279,33 @@ def build_reference_lists_request(openalex_identifiers: list[NormalizedIdentifie
 
 
 # --------------------------------------------------------------------------------------------------------------------
-# get_text(known_edition_id)
+# get_html(known_edition_id) and get_text(known_edition_id)
 # --------------------------------------------------------------------------------------------------------------------
+
+
+def build_get_html_request(edition_identifier: NormalizedIdentifier) -> ProviderRequest:
+    """arXiv's HTML version of exactly one VERSIONED arXiv edition."""
+    if edition_identifier.scheme != ARXIV_SCHEME:
+        raise SourceAccessDenied(f"no permitted HTML route for '{edition_identifier.scheme}' editions")
+    return ProviderRequest("arxiv", OPERATION_GET_HTML, f"/html/{_versioned_arxiv_id(edition_identifier)}")
 
 
 def build_get_text_request(edition_identifier: NormalizedIdentifier) -> ProviderRequest:
     """The text of exactly one edition: a VERSIONED arXiv PDF, or an OpenAlex content PDF."""
     if edition_identifier.scheme == ARXIV_SCHEME:
-        if edition_identifier.version_number is None:
-            raise SourceAccessDenied(
-                f"arXiv edition {edition_identifier.value} has no version; only a versioned "
-                "PDF identifies the exact text that will be read"
-            )
-        return ProviderRequest(
-            "arxiv", OPERATION_GET_TEXT, f"/pdf/{edition_identifier.value}v{edition_identifier.version_number}"
-        )
+        return ProviderRequest("arxiv", OPERATION_GET_TEXT, f"/pdf/{_versioned_arxiv_id(edition_identifier)}")
     if edition_identifier.scheme == OPENALEX_SCHEME:
         return ProviderRequest("openalex", OPERATION_GET_TEXT, f"/works/{edition_identifier.value}.pdf")
     raise SourceAccessDenied(f"no permitted text route for '{edition_identifier.scheme}' editions")
+
+
+def _versioned_arxiv_id(edition_identifier: NormalizedIdentifier) -> str:
+    if edition_identifier.version_number is None:
+        raise SourceAccessDenied(
+            f"arXiv edition {edition_identifier.value} has no version; only a versioned "
+            "file identifies the exact text that will be read"
+        )
+    return f"{edition_identifier.value}v{edition_identifier.version_number}"
 
 
 # --------------------------------------------------------------------------------------------------------------------

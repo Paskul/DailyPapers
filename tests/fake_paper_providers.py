@@ -1,4 +1,4 @@
-"""Fake arXiv (feeds, legacy API, PDFs), OpenAlex (works), and Semantic Scholar behind one httpx.MockTransport.
+"""Fake arXiv (feeds, legacy API, HTML versions, PDFs), OpenAlex (works), and Semantic Scholar behind one httpx.MockTransport.
 
 The fakes follow the real formats checked against live responses on 2026-11-19: the Atom announcement feed at
 rss.arxiv.org/atom/<category> (with ETag), export.arxiv.org/api/query with opensearch paging and submittedDate
@@ -88,6 +88,7 @@ class FakeSemanticScholarPaper:
 class FakePaperProviders:
     current_time: Callable[[], datetime] | None = None  # returns the test's "now" (for OpenAlex late indexing)
     arxiv_papers: list[FakeArxivPaper] = field(default_factory=list)
+    arxiv_html_pages: dict[str, bytes] = field(default_factory=dict)  # versioned id -> page; others answer 404
     feeds: dict[str, tuple[date, list[FeedItem]]] = field(default_factory=dict)  # category -> (announced, items)
     openalex_works: list[FakeOpenAlexWork] = field(default_factory=list)
     # Semantic Scholar: the papers it recommends, best first, and the example ids it knows (others answer 404)
@@ -118,6 +119,10 @@ class FakePaperProviders:
             return self._feed(request)
         if request.url.host == "export.arxiv.org" and request.url.path == "/api/query":
             return self._arxiv_api(request)
+        if request.url.host == "export.arxiv.org" and request.url.path.startswith("/html/"):
+            page = self.arxiv_html_pages.get(request.url.path.removeprefix("/html/"))
+            if page is not None:
+                return _streamed(200, {"content-type": "text/html; charset=utf-8"}, page)
         if request.url.host == "export.arxiv.org" and request.url.path.startswith("/pdf/"):
             return _streamed(
                 200, {"content-type": "application/pdf"}, b"%PDF-1.4 synthetic " + request.url.path.encode()

@@ -2,8 +2,9 @@
 # volume. The developers have not run it on a machine of their own: .github/workflows/deployment.yml is set up to build
 # and start it on GitHub's machines; see its latest run. Read it before you use it.
 #
-# What it is not: the hardened deployment (separate accounts, firewall rules) and the PDF extractor. Papers are read
-# from their abstracts, because the extractor sandbox would need a container runtime inside this container.
+# What it is not: the hardened deployment (separate accounts, firewall rules) and the PDF extractor, whose sandbox
+# would need a container runtime inside this container. Papers without an HTML version on arXiv are read from their
+# abstracts.
 #
 # Build and first run: see compose.yaml. The build needs the network (base images, the locked dependencies, and the
 # build backend hatchling, which uv fetches without a hash check, as for any install from source).

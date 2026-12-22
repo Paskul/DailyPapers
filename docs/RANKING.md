@@ -325,8 +325,9 @@ stage of its collection:
   to evaluate such systems; 2 = benchmarks and domain evaluations; 1 = the technique in general; 0 = off topic, not
   a paper, or a copy of an example paper). A paper outside the 125 counts as 0.
 
-Each setting ran the production path offline (`collect --skip-searches` on a copy of the trial's database) and the
-top 30 by fused score were scored. The grades and titles are not part of the repository; only the numbers are.
+Each setting ran the production path offline (`collect --skip-searches` on a copy of the trial's database; to repeat it
+offline, also set `[collection] daily_source_text_budget = 0`) and the top 30 by fused score were scored. The grades
+and titles are not part of the repository; only the numbers are.
 
 Before possible copies were kept out and before `normalization` existed:
 
@@ -497,10 +498,11 @@ scores apply unchanged, and the run summary counts the title-only candidates bel
 silent.
 
 **Not read, noted.** A title alone is not text a reading can use. A title-only candidate takes a reading slot only
-if text can be read for it: an extracted full text, or a file waiting for extraction, a matching file in the local
-sources folder, or an arXiv edition while downloads are allowed (and fewer than three attempts failed), with the
-extractor ready. Otherwise the selection notes it where it reaches it (rating first, the usual near-duplicate and
-new-release rules), the note takes no slot, and the selection goes on to the next candidate. At most `[screening] title_only_notes_per_topic` (5) notes per topic and day; candidates reached beyond that
+if text can be read for it: an extracted full text; with the extractor ready, a file waiting for extraction or a
+matching file in the local sources folder; or an arXiv edition while downloads are allowed (and fewer than three
+attempts failed). Otherwise the selection notes it where it reaches it (rating first, the usual near-duplicate and
+new-release rules), the note takes no slot, and the selection goes on to the next candidate. At most
+`[screening] title_only_notes_per_topic` (5) notes per topic and day; candidates reached beyond that
 are skipped and stay in the pool; 0 turns notes off (every such candidate is skipped). A noted paper leaves the pool
 and comes back as an ordinary candidate when an abstract or a readable text arrives. The reading queue refuses any
 reading whose only passage is the title, whichever path asks; a promoted title-only paper waits for its full text
@@ -568,9 +570,10 @@ same ten days promoted 109, and 10 of them came after the fourth day.
 not spend the reading slots of a topic whose new short list holds a paper that this collect sends to the model, nor the
 spare slots; the other topics' shares are filled as usual. A topic in fallback never waits, and neither does a topic
 whose short list is fully rated. The follow-up `collect --skip-searches` fills the open slots from all ratings, the
-newcomers' included, best first; it runs as soon as the ratings arrive, at the latest 60 minutes after the collect
-started. Without the option, a collect promotes from the ratings that exist, so the papers it finds are read after the
-next pass.
+newcomers' included, best first, and fetches the full text of what it promotes; it runs as soon as the ratings arrive,
+at the latest 60 minutes after the collect started. Ratings that arrive after the day's slots are used wait for the next
+scheduled collect. Without the option, a collect promotes from the ratings that exist, so the papers it finds are read
+after the next pass.
 
 `paperwatch evaluate ranking --oracle-triage` adds a `triage:oracle` row: the configured ranker with its first 90
 places reordered by the case's grades as ratings, the ceiling triage can reach. Hashing embedder: bundled corpus
