@@ -284,11 +284,21 @@ Detail: the same fields, plus `synthesis` (the report writer's output: `writer_o
 { "rank": 1, "paper_id": "p_3e5dd3ce545ed85f", "title": "...", "review_id": "r_...",
   "entry_label": "new_release", "reading_priority": 75, "best_topic_key": "battery-health",
   "previous_review_id": null, "previous_report_date": null, "one_sentence_summary": "...",
-  "coverage": "abstract_only", "revision_changes": [] }
+  "coverage": "abstract_only", "revision_changes": [],
+  "main_result": { "claim": "...", "conditions": "..." },
+  "limitation": { "statement": "...", "inferred_by_reviewer": false },
+  "links": { "arxiv": "https://arxiv.org/abs/..." },
+  "feedback": [{ "verdict": "relevant", "topic_key": null }], "feedback_waiting": [] }
 ```
 
 `entry_label` is `new_release`, `older`, `reference`, `update`, `undated` or `reassessed`; `coverage` is
 `full_text`, `partial_text` or `abstract_only`.
+
+`main_result` and `limitation` are the first result and the first limitation of the reported reading, or `null`;
+`inferred_by_reviewer` is true when the authors did not state the limitation. `links` as in the paper list.
+`feedback` holds the stored verdicts that count now (`topic_key` `null`: for every topic; `seed` verdicts for an
+operator only). `feedback_waiting` holds the `paper_feedback` requests still pending, and is always empty for a
+viewer.
 
 ### `GET /api/v1/papers`
 

@@ -1,10 +1,16 @@
 // Reports: the dates on the left, the chosen report on the right; each item links to its paper.
 
 import { ApiError, getJson, query } from "../api.js";
-import { button, el, emptyState, facts, h, pageLink, renderIfChanged, section } from "../dom.js";
+import { button, el, emptyState, externalLink, facts, h, pageLink, renderIfChanged, section } from "../dom.js";
 import { formatDate, formatDayTime, formatTime, plural, words } from "../format.js";
+import { showControls, showPrivate } from "../page.js";
+import { statusLine, submitRequest } from "../writes.js";
 
 const STATUS_WORDS = { writing: "being written", pending: "waiting to be published", published: "published" };
+const VERDICT_BUTTONS = [
+  ["relevant", "Relevant"],
+  ["not_relevant", "Not relevant"],
+];
 
 export function createReportsView(route) {
   const element = el("div", "view reports");
@@ -75,7 +81,8 @@ export function createReportsView(route) {
     }
     try {
       const report = await getJson(`reports/${encodeURIComponent(chosenDate)}`);
-      renderIfChanged(reportRegion, report, renderReport);
+      // signing in or out changes the buttons, so it is part of what was drawn
+      renderIfChanged(reportRegion, [report, showControls(), showPrivate()], () => renderReport(report));
     } catch (error) {
       if (error instanceof ApiError && error.status === 404) {
         renderIfChanged(reportRegion, "missing", () => [
@@ -155,14 +162,66 @@ function renderReport(report) {
     if (reason) body.append(el("p", "item-reason", reason));
     if (item.one_sentence_summary && item.one_sentence_summary !== reason)
       body.append(el("p", "item-summary", item.one_sentence_summary));
+    if (item.main_result) {
+      const conditions = item.main_result.conditions ? ` (conditions: ${item.main_result.conditions})` : "";
+      body.append(
+        h("p", "item-result", [el("strong", "", "Main result: "), `${item.main_result.claim}${conditions}`]),
+      );
+    }
+    if (item.limitation) {
+      const heading = item.limitation.inferred_by_reviewer
+        ? "Limitation (inferred by the reviewer, not stated by the authors): "
+        : "Limitation: ";
+      body.append(h("p", "item-limitation", [el("strong", "", heading), item.limitation.statement]));
+    }
     const meta = [item.best_topic_key, words(item.entry_label), item.coverage ? words(item.coverage) : null];
     if (item.reading_priority !== null && item.reading_priority !== undefined)
       meta.push(`priority ${item.reading_priority}`);
     if (item.previous_report_date) meta.push(`earlier in the report of ${formatDate(item.previous_report_date)}`);
     body.append(el("p", "item-meta", meta.filter(Boolean).join(" · ")));
+    const links = item.links || {};
+    const paperLinks = [];
+    if (links.arxiv) paperLinks.push(externalLink("arXiv", links.arxiv));
+    if (links.doi) paperLinks.push(externalLink("DOI", links.doi));
+    if (paperLinks.length) {
+      body.append(
+        h(
+          "p",
+          "item-links",
+          paperLinks.flatMap((paperLink, index) => (index ? [" · ", paperLink] : [paperLink])),
+        ),
+      );
+    }
+    if (showControls()) body.append(renderFeedback(item));
     node.append(body);
     list.append(node);
   }
   nodes.push(list);
   return nodes;
+}
+
+// The stored verdict and any still waiting for the pipeline, then the paper page's two verdict buttons (for every
+// topic the paper was scored for). Only for someone who may write.
+function renderFeedback(item) {
+  const box = el("div", "item-feedback");
+  const stored = (item.feedback || []).map(describeVerdict);
+  if (stored.length) box.append(el("p", "subtle", `Your feedback: ${stored.join(", ")}`));
+  const waiting = (item.feedback_waiting || []).map(describeVerdict);
+  if (waiting.length) box.append(el("p", "subtle", `Waiting for the pipeline: ${waiting.join(", ")}`));
+  const status = statusLine();
+  const buttons = [];
+  for (const [verdict, label] of VERDICT_BUTTONS) {
+    const verdictButton = button(label, () => {
+      submitRequest("paper_feedback", { paper_id: item.paper_id, verdict }, status, buttons);
+    });
+    verdictButton.dataset.focusKey = `${verdict}-${item.paper_id}`;
+    verdictButton.setAttribute("aria-label", `${label}: ${item.title}`);
+    buttons.push(verdictButton);
+  }
+  box.append(h("div", "button-row", buttons), status);
+  return box;
+}
+
+function describeVerdict(entry) {
+  return entry.topic_key ? `${words(entry.verdict)} (${entry.topic_key})` : words(entry.verdict);
 }
