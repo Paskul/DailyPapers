@@ -229,9 +229,9 @@ def test_search_budget_and_pages_follow_topic_priority():
     )
     factors = topic_priority_factors(topics)
     assert factors == {"tpc_a": 1.5, "tpc_b": 0.5}
-    settings = CollectionSettings()
-    assert plan_budget_share(settings, 1, factors["tpc_a"]) == 450
-    assert plan_budget_share(settings, 2, factors["tpc_b"]) == 75
+    settings = CollectionSettings(historical_candidates_per_topic=400)
+    assert plan_budget_share(settings, 1, factors["tpc_a"]) == 600
+    assert plan_budget_share(settings, 2, factors["tpc_b"]) == 100
     assert plan_page_share(settings, 1, factors["tpc_a"]) == 9 and plan_page_share(settings, 3, factors["tpc_b"]) == 1
     assert topic_priority_factors(topics[:1]) == {"tpc_a": 1.0}  # one topic alone keeps the configured budget
 
