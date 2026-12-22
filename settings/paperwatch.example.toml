@@ -21,7 +21,8 @@ credentials_file = "collector_credentials.toml"   # relative to this file; "" = 
 install_embedding_model = true    # download the pinned screening model (about 436 MB, hash-checked) if missing
 build_extractor_image = true      # build the sandboxed PDF extractor with Podman (or Docker in mode "local") if
                                   #   [extractor] image is empty or missing; its id is filled in automatically.
-                                  #   Without it, no PDF or XML file is read: papers are read from their abstracts.
+                                  #   Without it, no PDF or XML file is read: arXiv papers that have an HTML version
+                                  #   still get their full text, the others are read from their abstracts.
 daily_schedule = false            # true (Linux): systemd timers run collect at [schedule] collect_times, keep the
                                   #   worker running, and publish the report at [report] publish_time, every day.
                                   #   false: setup schedules nothing (it removes the timers if they exist); in
@@ -251,11 +252,11 @@ daily_source_text_budget = 30             # full-text downloads per UTC day for 
                                           #   paper without one is noted in the report as not read
 local_sources_dir = "local_sources"       # put PDFs here named by arXiv id or DOI (2401.01234v2.pdf,
                                           #   10.1109_xyz.pdf); used before any download
-source_text_hold_minutes = 60             # new readings wait until this run has fetched their PDFs (at most this long);
+source_text_hold_minutes = 60             # new readings wait until this run has fetched their text (at most this long);
                                           #   a paper without an abstract is never read from its title: it has no
                                           #   reading until its text arrives
 source_text_pause_wait_seconds = 900      # per run: wait this long at most for a briefly paused provider (a 429)
-source_text_retry_hold_minutes = 400      # a reading whose PDF a provider still owes waits for the next collect
+source_text_retry_hold_minutes = 400      # a reading whose text a provider still owes waits for the next collect
 source_text_maximum_hold_hours = 24       #   ... but no longer than this after it was queued; then a paper with an
                                           #   abstract is read from it, and one without is noted in the report
                                           #   ("not read") and returns to the ranking if a text arrives later
@@ -430,7 +431,7 @@ minimum_shared_evidence_dimensions = 1   # of assumptions / guarantees / evaluat
 sweep_reviews_completed_within_days = 14 # collect queues comparisons the daily cap held back for these reviews
 
 # PDF/XML text extraction runs in a container with no network, a read-only root, no capabilities, a non-root user,
-# and one read-only input. Without a runtime and an image, papers are read from their abstracts.
+# and one read-only input. Without a runtime and an image, only arXiv papers with an HTML version are read in full.
 [extractor]
 container_runtime = "podman"     # rootless "podman", or "docker" (local mode; the container runs as your user id)
 image = ""                       # set to the 64-hex image id printed by deploy/build_extractor_image.sh

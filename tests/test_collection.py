@@ -655,7 +655,7 @@ def test_source_text_uses_a_local_file_first_then_a_capped_download_then_extract
         app.close()
 
 
-def test_without_a_container_runtime_nothing_is_fetched_and_the_reading_is_released_for_its_abstract(
+def test_without_a_container_runtime_no_file_is_fetched_and_the_reading_is_released_for_its_abstract(
     tmp_path, providers, capsys
 ):
     app = open_app(
@@ -670,10 +670,14 @@ def test_without_a_container_runtime_nothing_is_fetched_and_the_reading_is_relea
         capsys.readouterr()
         collect(app, providers)
         output = capsys.readouterr().out
-        assert app.connection.execute("SELECT COUNT(*) FROM edition_source_texts").fetchone()[0] == 0
+        [text_row] = app.connection.execute("SELECT * FROM edition_source_texts").fetchall()
+        assert text_row["acquisition_status"] == "unavailable"  # the local file was not copied either
         assert providers.requests_to("export.arxiv.org", "/pdf/") == []
         assert _reading_job_of(app, "2611.03100")["due_at"] <= clock.utc_now_timestamp()
-        assert "1 reading released to be read from the abstract: the PDF extractor cannot run" in output
+        assert (
+            "1 reading released to be read from the abstract: arXiv has no usable HTML version of the paper, and the "
+            "PDF extractor cannot run"
+        ) in output
         assert "no container runtime" in output and "to fix: install Podman" in output
     finally:
         app.close()
@@ -771,9 +775,8 @@ def test_a_paused_provider_keeps_the_reading_held_until_a_later_run_brings_the_p
     collect(app_with_extractor, providers)
     held_job = _reading_job_of(app_with_extractor, "2611.06000")
     assert held_job["status"] == "queued" and held_job["due_at"] > clock.utc_now_timestamp()  # not read yet
-    assert (
-        app_with_extractor.connection.execute("SELECT COUNT(*) FROM edition_source_texts").fetchone()[0] == 0
-    )  # nothing recorded
+    [text_row] = app_with_extractor.connection.execute("SELECT * FROM edition_source_texts").fetchall()
+    assert (text_row["acquisition_status"], text_row["text_route"]) == ("unavailable", "arxiv_html")  # not the PDF
 
     test_clock.advance(hours=6)
     collect(app_with_extractor, providers)  # the next run fetches the PDF and lets the worker read the paper
@@ -905,13 +908,12 @@ def test_an_arxiv_version_with_another_title_is_not_taken_for_the_paper(app, pro
     assert providers.requests_to("export.arxiv.org", "/pdf/") == []
 
 
-def test_without_an_extractor_image_nothing_is_downloaded_and_the_reading_is_released_at_once(app, providers):
+def test_without_an_extractor_image_no_pdf_is_downloaded_and_the_reading_is_released_at_once(app, providers):
     providers.feeds["cs.RO"] = (
         date(2026, 11, 16),
         [FeedItem(synthetic_paper("2611.04000", date(2026, 11, 13)), "new")],
     )
     collect(app, providers)
-    assert app.connection.execute("SELECT COUNT(*) FROM edition_source_texts").fetchone()[0] == 0
     assert providers.requests_to("export.arxiv.org", "/pdf/") == []
     assert _reading_job_of(app, "2611.04000")["due_at"] <= clock.utc_now_timestamp()
 
@@ -1510,6 +1512,12 @@ def test_status_says_when_readings_are_read_from_their_abstracts_and_which_setti
     working = open_app(tmp_path / "working", extractor_ready=True)
     try:
         run_status_command(working, argparse.Namespace(show_everything=True))
-        assert "Full text: none can come" not in capsys.readouterr().out
+        assert "Full text:" not in capsys.readouterr().out
     finally:
         working.close()
+    without_extractor = open_app(tmp_path / "without")
+    try:
+        run_status_command(without_extractor, argparse.Namespace(show_everything=True))
+        assert "Full text: only arXiv papers that have an HTML version get theirs" in capsys.readouterr().out
+    finally:
+        without_extractor.close()

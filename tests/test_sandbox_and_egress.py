@@ -210,7 +210,7 @@ def test_both_runtimes_get_the_same_isolation_and_docker_never_runs_as_root(tmp_
 def test_extractor_readiness_names_what_is_missing_and_collect_skips_extraction_without_a_runtime(tmp_path):
     missing_runtime = ExtractorSettings(container_runtime=str(tmp_path / "no-such-runtime"), image=PINNED_TEST_IMAGE)
     readiness = describe_extractor_readiness(missing_runtime)
-    assert not readiness.ready and "no container runtime" in readiness.detail and "abstracts" in readiness.detail
+    assert not readiness.ready and "no container runtime" in readiness.detail and "abstract" in readiness.detail
     assert readiness.hint and "docker" in readiness.hint
     stub_path = write_stub_container_runtime(tmp_path, "exit 0")
     no_image = describe_extractor_readiness(ExtractorSettings(container_runtime=str(stub_path)))

@@ -7,10 +7,10 @@ extracted text queues its full-text reading. `settle_awaited_texts` runs after t
 papers with an abstract are released to be read from the abstract: a paper still waiting is NOTED instead
 (paperwatch.storage.title_only_notes, reason `text_did_not_arrive`), unless its text may still come soon:
   * a provider or the day's download budget owes it (the stage's `papers_waiting_for_text`), or
-  * this run could not download at all (`collect --skip-searches`), or
+  * this run could not download at all (a run without the network), and a later one can read what it brings, or
   * its file was stored and waits for the extractor,
-and it was promoted less than `collection.source_text_maximum_hold_hours` ago. When the extractor cannot run,
-nothing can come and every waiting paper is noted.
+and it was promoted less than `collection.source_text_maximum_hold_hours` ago. While the extractor cannot run, only
+arXiv's HTML version can come, so a paper arXiv does not know is noted.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ import sqlite3
 from datetime import datetime, timedelta
 
 from paperwatch.core.clock import format_utc_timestamp, parse_utc_timestamp
+from paperwatch.pipeline.fulltext.text_prospects import is_known_to_arxiv
 from paperwatch.storage.title_only_notes import (
     load_promoted_papers_awaiting_text,
     load_text_facts,
@@ -42,10 +43,12 @@ def settle_awaited_texts(
     noted = 0
     for paper in waiting:
         paper_facts = facts.get(paper.paper_id)
-        text_may_still_come = extractor_can_run and (
-            paper.paper_id in papers_waiting_for_text
-            or not downloads_possible_in_this_run
-            or (paper_facts is not None and paper_facts.has_acquired_text_to_extract)
+        text_may_still_come = paper.paper_id in papers_waiting_for_text or (
+            paper_facts is not None
+            and (
+                (extractor_can_run and paper_facts.has_acquired_text_to_extract)
+                or (not downloads_possible_in_this_run and (extractor_can_run or is_known_to_arxiv(paper_facts)))
+            )
         )
         if text_may_still_come and moment - parse_utc_timestamp(paper.promoted_at) < maximum_hold:
             continue

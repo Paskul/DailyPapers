@@ -201,6 +201,7 @@ def test_collect_finishes_every_stage_while_every_provider_is_paused(tmp_path, c
             "semantic_search",
             "related_works",
             "recommendations",
+            "get_html",
             "get_text",
         }
         assert "1 still waiting: the provider is unavailable" in output

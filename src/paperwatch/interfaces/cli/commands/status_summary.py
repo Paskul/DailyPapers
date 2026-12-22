@@ -122,13 +122,12 @@ def _queue_lines(app: AppContext) -> list[str]:
 
 
 def _reading_mode_lines(app: AppContext) -> list[str]:
-    """Said when readings are made from abstracts only, which is a working mode and not a fault."""
-    readiness = describe_extractor_readiness(app.config.extractor)
-    if not readiness.ready:
-        return [
-            "Reading: from abstracts only (the PDF extractor is not set up; `paperwatch status collection` says how)"
-        ]
-    if app.config.collection.daily_source_text_budget == 0:
+    """Said when some or all full texts cannot come, which is a working mode and not a fault."""
+    downloads_are_off = app.config.collection.daily_source_text_budget == 0
+    if not describe_extractor_readiness(app.config.extractor).ready:
+        what_is_read = "from abstracts only" if downloads_are_off else "in full only what arXiv has as HTML"
+        return [f"Reading: {what_is_read} (the PDF extractor is not set up; `paperwatch status collection` says how)"]
+    if downloads_are_off:
         return ["Reading: no full text is downloaded (daily_source_text_budget = 0); local files are still used"]
     return []
 

@@ -7,6 +7,7 @@ references are recognized, and nothing of the page around the paper gets in.
 from __future__ import annotations
 
 import time
+from html.parser import HTMLParser
 
 import pytest
 from fake_arxiv_html import (
@@ -329,6 +330,15 @@ def test_limits_on_size_tags_nesting_and_output(monkeypatch):
     monkeypatch.setattr(html_page, "MAXIMUM_PAGE_CHARACTERS", 100)
     with pytest.raises(UnusableHtmlPage, match="longer than 100 characters"):
         read_arxiv_html(arxiv_html_page(FIRST_SECTION))
+
+
+def test_markup_that_the_parser_gives_up_on_is_an_unusable_page(monkeypatch):
+    def give_up(_parser, _data):
+        raise AssertionError("expected name token")
+
+    monkeypatch.setattr(HTMLParser, "feed", give_up)
+    with pytest.raises(UnusableHtmlPage, match="cannot be parsed"):
+        read_arxiv_html(arxiv_html_paper())
 
 
 def test_no_address_of_the_page_is_kept():

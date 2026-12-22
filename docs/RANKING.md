@@ -458,9 +458,9 @@ scores apply unchanged, and the run summary counts the title-only candidates bel
 silent.
 
 **Not read, noted.** A title alone is not text a reading can use. A title-only candidate takes a reading slot only
-if text can be read for it: an extracted full text, or a file waiting for extraction, a matching file in the local
-sources folder, or an arXiv edition while downloads are allowed (and fewer than three attempts failed), with the
-extractor ready. Otherwise the selection notes it where it reaches it (rating first with triage, fused order without,
+if text can be read for it: an extracted full text; with the extractor ready, a file waiting for extraction or a
+matching file in the local sources folder; or an arXiv edition while downloads are allowed (and fewer than three
+attempts failed). Otherwise the selection notes it where it reaches it (rating first with triage, fused order without,
 the usual near-duplicate and new-release rules), the note takes no slot, and the selection goes on to the next
 candidate. At most `[screening] title_only_notes_per_topic` (5) notes per topic and day; candidates reached beyond that
 are skipped and stay in the pool; 0 turns notes off (every such candidate is skipped). A noted paper leaves the pool

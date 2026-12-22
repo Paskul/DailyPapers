@@ -19,7 +19,7 @@ from html.parser import HTMLParser
 from paperwatch.core.errors import SourceInputError
 
 MAXIMUM_PAGE_CHARACTERS = 20_000_000  # the page of a usual paper has less than 1,000,000
-MAXIMUM_TAGS = 2_000_000
+MAXIMUM_TAGS = 500_000  # the page of a long mathematical paper has about 30,000
 MAXIMUM_NESTING = 100  # pages of real papers reach about 25
 KEPT_ATTRIBUTES = frozenset({"alttext", "colspan", "rowspan"})
 # Elements without an end tag.
@@ -59,7 +59,10 @@ def parse_html_page(page_text: str) -> HtmlElement:
     if len(page_text) > MAXIMUM_PAGE_CHARACTERS:
         raise UnusableHtmlPage(f"it is longer than {MAXIMUM_PAGE_CHARACTERS} characters")
     tree_builder = _TreeBuilder()
-    tree_builder.feed(page_text)
+    try:
+        tree_builder.feed(page_text)
+    except AssertionError as parser_problem:  # what html.parser of older Python versions makes of a bare "<!["
+        raise UnusableHtmlPage("its markup cannot be parsed") from parser_problem
     return tree_builder.root
 
 

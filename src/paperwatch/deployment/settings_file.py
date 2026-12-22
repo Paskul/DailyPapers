@@ -545,7 +545,8 @@ credentials_file = "collector_credentials.toml"   # relative to this file; "" = 
 install_embedding_model = true    # download the pinned screening model (about 436 MB, hash-checked) if missing
 build_extractor_image = true      # build the sandboxed PDF extractor with Podman (or Docker in mode "local") if
                                   #   [extractor] image is empty or missing; its id is filled in automatically.
-                                  #   Without it, no PDF or XML file is read: papers are read from their abstracts.
+                                  #   Without it, no PDF or XML file is read: arXiv papers that have an HTML version
+                                  #   still get their full text, the others are read from their abstracts.
 daily_schedule = false            # true (Linux): systemd timers run collect at [schedule] collect_times, keep the
                                   #   worker running, and publish the report at [report] publish_time, every day.
                                   #   false: setup schedules nothing (it removes the timers if they exist); in

@@ -18,8 +18,9 @@ paperwatch answers one question every day: *which papers are worth my time, and 
 3. **Screening** ranks every candidate for every active topic on the CPU (seven signals fused into one score), cuts a
    short list per topic, and has the model rate those abstracts (abstract triage). The best-rated papers are promoted
    to a full reading.
-4. **Reading** gets the full text through the extractor sandbox (or uses the abstract), reads it with a language
-   model in bounded sections, and stores a review whose every claim points at a passage of the paper.
+4. **Reading** gets the full text from arXiv's HTML version of a paper or, through the extractor sandbox, from its PDF
+   (or uses the abstract), reads it with a language model in bounded sections, and stores a review whose every claim
+   points at a passage of the paper.
 5. **Reporting** publishes one Markdown report per day and a permanent note per paper.
 6. The **dashboard** shows all of it and lets the operator steer topics and papers through a request inbox.
 
@@ -195,7 +196,7 @@ whether it waits for a batch. A changed prompt or schema bumps the role's `promp
 | --- | --- | --- |
 | `discovery` | collector | feeds, keyword and historical searches, citing works, semantic search, related works, recommendations, core references, reference fetches, the research role's gap searches, phrase suggestions; `failed_request_waits` keeps a work, phrase or batch whose request was sent and failed waiting for a week |
 | `screening` | collector, worker | embeds every candidate, computes and fuses the signals, promotes, cuts the short lists, runs abstract triage (worker), notes title-only papers |
-| `fulltext` | collector | downloads source files, extracts text in the sandbox, cuts text into passages |
+| `fulltext` | collector | reads arXiv's HTML version of a paper, else downloads its PDF and extracts the text in the sandbox; cuts text into passages |
 | `reading` | worker | plans a reading that fits the model's context, runs the section reader, reviewer and topic assessor, re-assesses readings when a topic changes |
 | `comparisons` | worker | compares two reviews that address the same question; `comparison_queue` queues one only for a review whose best topic score reaches `report.minimum_reading_priority` |
 | `reporting` | report | freezes the day's reviews, asks the writer role for the overview, renders the report; `report_also_read` lists the readings the report does not rank |

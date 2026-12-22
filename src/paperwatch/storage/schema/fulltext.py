@@ -12,7 +12,7 @@ CREATE TABLE edition_source_texts (                         -- full text acquire
     edition_id                TEXT NOT NULL PRIMARY KEY REFERENCES paper_editions(edition_id),
     paper_id                  TEXT NOT NULL REFERENCES papers(paper_id),
     acquisition_status        TEXT NOT NULL CHECK (acquisition_status IN ('acquired', 'unavailable', 'failed')),
-    text_route                TEXT,                         -- local_file | arxiv_pdf | openalex_content
+    text_route                TEXT,                         -- local_file | arxiv_html | arxiv_pdf | openalex_content
     source_file_name          TEXT,                         -- inside state/cache/sources/<edition_id>/
     source_sha256             TEXT,
     content_type              TEXT,
