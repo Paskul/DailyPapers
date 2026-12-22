@@ -23,7 +23,11 @@ from paperwatch.storage.dispatch_order import (
     dispatch_order_for_important_reference,
     dispatch_order_for_promoted_paper,
 )
-from paperwatch.storage.reading_queue import ReadingEnqueueOutcome, enqueue_reading_if_needed
+from paperwatch.storage.reading_queue import (
+    ReadingEnqueueOutcome,
+    enqueue_reading_if_needed,
+    operator_reread_is_queued,
+)
 
 PROMOTION_REASON_DIRECT = "direct"  # an operator tool or a test queued the paper without screening
 # The research role chose the paper from a reviewed paper's references. Not counted against the daily
@@ -48,13 +52,16 @@ def queue_new_reading_for_promoted_paper_in_transaction(
 ) -> bool:
     """During ingestion: if the paper was promoted before, a topic it was promoted for is still active (or it was
     promoted without a topic), and its preferred text is new, queue the new reading in the paper's current class.
-    New papers return False here and wait for screening. Returns True if a job was added."""
+    New papers return False here and wait for screening. So does a paper whose reread is queued: that job reads the new
+    text, and a second reading of it would be wasted. Returns True if a job was added."""
     promotion_row = connection.execute(
         "SELECT promotion_reason, screening_score FROM paper_promotions WHERE paper_id = ?", (paper_id,)
     ).fetchone()
     if promotion_row is None or paper_id in active_seed_paper_ids or is_paper_withdrawn(connection, paper_id):
         return False
-    if not promotion_has_an_active_topic_or_none(connection, paper_id):
+    if not promotion_has_an_active_topic_or_none(connection, paper_id) or operator_reread_is_queued(
+        connection, paper_id
+    ):
         return False
     if promotion_row["promotion_reason"] == PROMOTION_REASON_REFERENCE:
         dispatch_order = dispatch_order_of_reference_reading(connection, paper_id, promotion_row["screening_score"])

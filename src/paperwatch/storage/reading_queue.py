@@ -226,6 +226,17 @@ def enqueue_reading_if_needed(
     return (ReadingEnqueueOutcome.QUEUED if job_was_added else ReadingEnqueueOutcome.ALREADY_HAS_JOB), reading_input
 
 
+def operator_reread_is_queued(connection: sqlite3.Connection, paper_id: str) -> bool:
+    """The operator asked for another reading of the paper, and no worker has taken it yet. The worker will read the
+    best text there is at that moment, whatever text the job was queued with."""
+    reread_row = connection.execute(
+        """SELECT 1 FROM jobs WHERE kind = ? AND paper_id = ? AND status = 'queued'
+             AND json_extract(input_json, '$.reading_generation') != ? LIMIT 1""",
+        (REVIEW_PAPER_JOB_KIND, paper_id, INITIAL_READING_GENERATION),
+    ).fetchone()
+    return reread_row is not None
+
+
 def _reopen_job_that_ended_unread(
     connection: sqlite3.Connection, review_job_key: str, dispatch_order: JobDispatchOrder, hold_until: datetime | None
 ) -> bool:

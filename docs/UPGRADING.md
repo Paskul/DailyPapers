@@ -56,6 +56,9 @@ Some things work differently from the first run on:
   papers; what is not read by the time of the report comes into the next one. With a hosted model the readings cost
   more, within the limits of `[spend]`. To read fewer papers, lower `[screening] daily_promotion_limit` (30); to read
   abstracts only, set `[collection] daily_source_text_budget = 0`.
+- Papers that were read before the update stay as they are. To read one again in full: stop paperwatch, run
+  `paperwatch reread PAPER` and then `paperwatch collect --skip-searches`, which fetches its text, and start paperwatch
+  again.
 - `collection.historical_candidates_per_topic = 300`, the old default that every earlier settings file holds, is read
   as the new default of 8,000. Historical searches that had ended at 300 go on, spread over many runs. Write another
   number to limit them.

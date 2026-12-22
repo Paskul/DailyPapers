@@ -3,6 +3,7 @@ the PDF extractor still gets."""
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 from dataclasses import dataclass, replace
 from datetime import date
@@ -11,6 +12,7 @@ from pathlib import Path
 import pytest
 from fake_arxiv_html import arxiv_html_page, arxiv_html_paper, long_paragraph
 from fake_paper_providers import FakePaperProviders, FeedItem
+from test_abstract_triage import work_until_idle
 from test_collection import (
     ControlledClock,
     app,  # noqa: F401  (pytest fixture)
@@ -24,6 +26,7 @@ from test_collection import (
 
 from paperwatch.app.context import AppContext
 from paperwatch.core import clock
+from paperwatch.interfaces.cli.commands.reread_command import run_reread_command
 from paperwatch.pipeline.fulltext import source_text
 from paperwatch.pipeline.fulltext.arxiv_html import read_arxiv_html
 
@@ -221,6 +224,28 @@ def test_a_collect_without_searches_fetches_the_texts_of_the_papers_it_finds_que
     assert without_extractor.text_row_of("2611.10650")["extraction_status"] == "extracted"
     new_requests = without_extractor.arxiv.sent_requests[requests_before:]
     assert [request.url.path for request in new_requests] == ["/html/2611.10650v1"]
+
+
+def test_a_paper_read_from_its_abstract_is_read_in_full_once_when_the_operator_asks_for_it(without_extractor):
+    """The way docs/UPGRADING.md names for the papers of an older installation, whose readings had no full text."""
+    app = without_extractor.app  # noqa: F811
+    config = app.config
+    app.config = replace(config, collection=replace(config.collection, daily_source_text_budget=0))
+    without_extractor.announce("2611.10680")
+    without_extractor.collect()
+    work_until_idle(app)
+    app.config = config
+    without_extractor.arxiv.arxiv_html_pages["2611.10680v1"] = arxiv_html_paper()
+    without_extractor.collect(skip_searches=True)
+    assert without_extractor.requested_paths("/html/") == []  # a paper that was read is not fetched by itself
+
+    [(paper_id,)] = app.connection.execute("SELECT paper_id FROM reviews").fetchall()
+    assert run_reread_command(app, argparse.Namespace(paper_id=paper_id, reason=None)) == 0
+    without_extractor.collect(skip_searches=True)
+    work_until_idle(app)
+    assert without_extractor.requested_paths("/html/") == ["/html/2611.10680v1"]
+    coverages = app.connection.execute("SELECT coverage FROM reviews ORDER BY rowid").fetchall()
+    assert [row["coverage"] for row in coverages] == ["abstract_only", "full_text"]
 
 
 def test_a_paper_without_an_html_version_gets_its_pdf_once_the_extractor_is_set_up(without_extractor, tmp_path):
