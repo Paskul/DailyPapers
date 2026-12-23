@@ -24,7 +24,7 @@ from paperwatch.core.clock import utc_now
 from paperwatch.models import anthropic_backend
 from paperwatch.models.anthropic_backend import AnthropicBackend
 from paperwatch.models.batch_interface import BATCH_PRICE_FACTOR
-from paperwatch.roles.base import run_role_with_one_repair
+from paperwatch.roles.base import run_role_with_repairs
 from paperwatch.storage.batch_requests import summarize_batch_work
 from paperwatch.storage.database import connect_database
 
@@ -82,7 +82,7 @@ def waiting_jobs(monkeypatch):
     answers: dict[str, Any] = {}
 
     def handle(app, claimed_job) -> JobHandlerResult:
-        result = run_role_with_one_repair(
+        result = run_role_with_repairs(
             role_definition=WAITING_TEST_ROLE,
             role_input={"job": claimed_job.input_payload["number"]},
             model_call_settings=app.model_call_settings,

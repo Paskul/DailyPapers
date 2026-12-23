@@ -33,7 +33,7 @@ from paperwatch.models.anthropic_backend import (
 )
 from paperwatch.models.anthropic_models import anthropic_model_capabilities
 from paperwatch.models.types import CheckStatus, StopReason, StructuredRequest
-from paperwatch.roles.base import run_role_once, run_role_with_one_repair
+from paperwatch.roles.base import run_role_once, run_role_with_repairs
 from paperwatch.roles.comparison import COMPARISON_ROLE
 from paperwatch.roles.healthcheck import (
     HEALTHCHECK_EXPECTED_FINAL_ANSWER,
@@ -134,7 +134,7 @@ def build_hosted_app(tmp_path: Path, fake_server: FakeAnthropicServer, api_key_f
 
 
 def run_healthcheck(app: Any, *, repair: bool = False) -> Any:
-    run = run_role_with_one_repair if repair else run_role_once
+    run = run_role_with_repairs if repair else run_role_once
     return run(
         role_definition=HEALTHCHECK_ROLE,
         role_input={},

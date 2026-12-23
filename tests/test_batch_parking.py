@@ -20,7 +20,7 @@ from paperwatch.core.errors import ModelBatchRequestFailed
 from paperwatch.models.batch_interface import BATCH_PRICE_FACTOR
 from paperwatch.models.registry import ModelRegistry, RegisteredModel
 from paperwatch.models.types import CallCost, StopReason, StructuredResponse, TokenUsage
-from paperwatch.roles.base import RoleDefinition, run_role_with_one_repair
+from paperwatch.roles.base import RoleDefinition, run_role_with_repairs
 from paperwatch.roles.batch_route import BatchCallSettings, call_may_wait_for_batch, next_report_cutoff_after
 from paperwatch.storage.batch_requests import (
     BatchRequestStatus,
@@ -214,7 +214,7 @@ VALID_ANSWER = json.dumps({"answer": "monitoring"})
 def run_waiting_role(app, *, model_call_settings=None, job_id="job_phrases"):
     """The role call as a job's handler makes it; a wait parks the job as the worker would."""
     try:
-        return run_role_with_one_repair(
+        return run_role_with_repairs(
             role_definition=WAITING_TEST_ROLE,
             role_input={"question": "one word for watching deployed models"},
             model_call_settings=model_call_settings or app.model_call_settings,

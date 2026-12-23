@@ -383,7 +383,7 @@ def _events(
                 "model_rejected",
                 "warn",
                 f"{call['role']} answer rejected ({call['outcome'].replace('_', ' ')}) after {call['minutes']} min"
-                + (" (repair attempt)" if call["repair"] else " — one repair follows"),
+                + (" (repair attempt)" if call["repair"] else " — a repair follows"),
                 title=call["title"],
                 detail=call.get("error"),
             )

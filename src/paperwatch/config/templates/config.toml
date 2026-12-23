@@ -19,6 +19,9 @@ allow_non_loopback_host = false
 outage_backoff_initial_seconds = 30      # model jobs pause together on an outage; health checks back off
 outage_backoff_max_seconds = 1800
 inference_lock_wait_seconds = 3600       # a local model serves one request at a time across all roles
+repair_attempts = 1                      # an answer that fails the automatic checks is sent back this often (0-5) with
+                                         #   its problems listed before the job fails; each repair is one more call.
+                                         #   2 helps a small hosted model; also a key of [models.<name>]
 
 # More models, by name, for `[roles.<name>] model = "<name>"`. A hosted model sends the prompts and paper text of
 # the roles it runs to its provider: it is refused unless [privacy] allow_hosted_models = true. Its API key is

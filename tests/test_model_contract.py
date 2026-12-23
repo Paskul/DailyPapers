@@ -13,7 +13,8 @@ from fake_llama_server import FakeLlamaServer
 
 from paperwatch.app.context import AppContext
 from paperwatch.app.worker.work_cycle import WorkCycleOutcome, run_single_work_cycle
-from paperwatch.core.errors import ModelOutputInvalid
+from paperwatch.config.sections.model import ModelSettings, PrivacySettings, validate_model_settings
+from paperwatch.core.errors import ConfigurationError, ModelOutputInvalid
 from paperwatch.interfaces.cli.commands.init_command import run_init_command
 from paperwatch.models.llama_cpp_backend import LlamaTimings, parse_server_timings
 from paperwatch.models.reasoning import separate_reasoning_from_final_answer
@@ -163,6 +164,52 @@ def test_invalid_model_output_gets_one_repair_then_fails_the_job_with_its_reason
     ] == [REVIEWER_ROLE.prompt_version, REVIEWER_ROLE.prompt_version + "+repair"]
     assert "REPAIR REQUEST" in fake_model.received_requests[1].user_message
     assert run_single_work_cycle(app, probe_paused_model_now=False).outcome == WorkCycleOutcome.NO_JOB_DUE
+
+
+def _allow_two_repairs(home_dir: Path) -> None:
+    config_path = home_dir / "config.toml"
+    config_text = config_path.read_text()
+    assert config_text.count("repair_attempts = 1 ") == 1
+    config_path.write_text(config_text.replace("repair_attempts = 1 ", "repair_attempts = 2 "))
+
+
+def test_two_repair_attempts_give_a_third_answer_that_sees_the_second_ones_problems(tmp_path):
+    from paperwatch.roles.fake_answers import build_fake_review
+
+    fake_model = build_fake_model_client()
+    app = _load_app_with_one_queued_paper(tmp_path, fake_model)
+    app.close()
+    _allow_two_repairs(tmp_path)
+    app = AppContext.load(tmp_path, model_backend=fake_model)
+    fake_model._canned_final_answers_by_role["reviewer"] = [
+        json.dumps({"wrong": "first"}),
+        json.dumps({"wrong": "second"}),
+        json.dumps(build_fake_review(REVIEWER_ROLE_INPUT)),
+    ]
+    run_single_work_cycle(app, probe_paused_model_now=False)
+    requests = [request for request in fake_model.received_requests if request.role_name == "reviewer"]
+    assert len(requests) == 3
+    assert '"second"' in requests[2].user_message and '"first"' not in requests[2].user_message
+    app.close()
+
+
+def test_two_repair_attempts_are_the_limit(tmp_path):
+    fake_model = build_fake_model_client({"reviewer": json.dumps({"wrong": "shape"})})
+    app = _load_app_with_one_queued_paper(tmp_path, fake_model)
+    app.close()
+    _allow_two_repairs(tmp_path)
+    app = AppContext.load(tmp_path, model_backend=fake_model)
+    cycle_report = run_single_work_cycle(app, probe_paused_model_now=False)
+    assert cycle_report.outcome == WorkCycleOutcome.JOB_FAILED_PERMANENTLY
+    assert "after 2 repair attempts" in cycle_report.message
+    assert len(fake_model.received_requests) == 3
+    app.close()
+
+
+@pytest.mark.parametrize("repair_attempts", [-1, 6])
+def test_repair_attempts_out_of_range_are_refused(repair_attempts):
+    with pytest.raises(ConfigurationError, match="repair_attempts must be between 0 and 5"):
+        validate_model_settings("default", ModelSettings(repair_attempts=repair_attempts), PrivacySettings())
 
 
 def test_a_repaired_answer_is_accepted(tmp_path):

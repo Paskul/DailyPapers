@@ -7,7 +7,7 @@ the worker commits the result together with `job done` under its lease check.
     2. synthesis       one reviewer call over the passages (single section) or over the section notes; also saved
     3. assessment      one topic_assessor call over the validated review and every assessable topic with its
                        comparison anchors; the 0-100 score is computed here, not by the model
-Every model answer is validated (schema, passage ids, excerpts, numbers) and gets one bounded repair attempt.
+Every model answer is validated (schema, passage ids, excerpts, numbers) and gets bounded repair attempts (the model's `repair_attempts`).
 A topic list with no assessable topic skips step 3 (the reading is still saved).
 """
 
@@ -36,7 +36,7 @@ from paperwatch.roles.base import (
     RoleInput,
     estimate_prompt_tokens,
     parse_and_validate_role_output,
-    run_role_with_one_repair,
+    run_role_with_repairs,
 )
 from paperwatch.roles.reviewer import (
     READING_MODE_PASSAGES,
@@ -279,7 +279,7 @@ def _run_or_load_stage(
         ):
             return saved_result
     with recorded_activity(app.connection, "reading_stage", stage_detail or {"stage": stage_key}):
-        role_result = run_role_with_one_repair(
+        role_result = run_role_with_repairs(
             role_definition=role_definition,
             role_input=role_input,
             model_call_settings=app.model_call_settings,
@@ -407,7 +407,7 @@ def assess_reading_against_topics(
     with recorded_activity(
         app.connection, "reading_stage", {"stage": "topic_assessment", "topic_count": len(topic_anchors)}
     ):
-        role_result = run_role_with_one_repair(
+        role_result = run_role_with_repairs(
             role_definition=TOPIC_ASSESSOR_ROLE,
             role_input=assessor_input,
             model_call_settings=app.model_call_settings,

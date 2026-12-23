@@ -4,7 +4,7 @@ Three class attributes drive recovery behaviour in the worker:
   * `is_service_outage`: True means the whole service is down (e.g. the local model server or the hosted API). The worker pauses
     every job that needs that service, releases the current job without charging it an attempt, and backs off.
   * `ends_job_immediately`: True means retrying the same input cannot help (e.g. the answer was still invalid after
-    its one repair attempt). The job fails now with its reason retained, and the worker moves on.
+    its repair attempts). The job fails now with its reason retained, and the worker moves on.
   * `model_call_outcome`: the label written to the `model_calls` log when the error happened during a model call.
 An instance may also carry `resumes_at`: the moment the work can usefully be tried again (SpendLimitReached: the
 next day or month). The worker holds the job back until then without charging an attempt.
@@ -159,7 +159,7 @@ class ModelOutputInvalid(PaperwatchError):
 
 
 class ModelOutputRejectedAfterRepair(ModelOutputInvalid):
-    """The answer was still invalid after its one repair attempt. The job fails with this reason."""
+    """The answer was still invalid after its last repair attempt. The job fails with this reason."""
 
     ends_job_immediately = True
 

@@ -24,7 +24,7 @@ from test_model_contract import INSUFFICIENT
 
 from paperwatch.core.errors import ModelOutputInvalid
 from paperwatch.roles.answer_salvage import split_joined_passage_ids
-from paperwatch.roles.base import parse_and_validate_role_output, run_role_with_one_repair
+from paperwatch.roles.base import parse_and_validate_role_output, run_role_with_repairs
 from paperwatch.roles.evidence_checks import find_numbers_needing_evidence
 from paperwatch.roles.fake_answers import build_fake_model_client
 from paperwatch.roles.reviewer import REVIEWER_ROLE, collect_cited_passage_ids
@@ -463,7 +463,7 @@ def test_rejected_and_corrected_answers_are_kept_for_replay(tmp_path):
     fake_model._canned_final_answers_by_role["reviewer"] = [invented, corrected]
     app = build_in_process_app(tmp_path / "home", model_client=fake_model)
     try:
-        result = run_role_with_one_repair(
+        result = run_role_with_repairs(
             role_definition=REVIEWER_ROLE,
             role_input=REVIEWER_INPUT,
             model_call_settings=app.model_call_settings,

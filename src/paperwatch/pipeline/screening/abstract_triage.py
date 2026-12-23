@@ -57,7 +57,7 @@ from paperwatch.roles.abstract_triage import (
     KNOWN_FROM_TITLE_ONLY,
     candidate_id_for_position,
 )
-from paperwatch.roles.base import estimate_prompt_tokens, run_role_with_one_repair
+from paperwatch.roles.base import estimate_prompt_tokens, run_role_with_repairs
 from paperwatch.storage.abstract_triage_store import (
     TriageRatingRecord,
     WaitingTriageCandidate,
@@ -367,7 +367,7 @@ def run_abstract_triage(
         outcome.calls += 1
         is_shared = len(call.offered_paper_ids) > 1
         try:
-            role_result = run_role_with_one_repair(
+            role_result = run_role_with_repairs(
                 role_definition=ABSTRACT_TRIAGE_ROLE,
                 role_input=call.role_input,
                 model_call_settings=context.model_call_settings,

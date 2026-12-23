@@ -140,6 +140,8 @@ An installation made from an earlier development version needs the steps in
 - The check of numbers no longer lets a wrong one through after words such as "level", "step" or "case", and no longer
   refuses a true one for its spelling in the PDF ("10, 000", "1 × 10−4", "3-5x", a superscript the PDF text lost). A
   quotation may differ in spacing or leave out a citation mark; one that is cut inside a word or a number is refused.
+- `repair_attempts` of a model (1 by default, 0 to 5) says how often an answer that fails the automatic checks is sent
+  back for correction before its job fails.
 
 ### Dashboard
 

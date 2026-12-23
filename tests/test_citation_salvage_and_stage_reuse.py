@@ -17,7 +17,7 @@ from test_model_contract import REVIEWER_ROLE_INPUT, VALID_REVIEWER_ANSWER
 from paperwatch.core.errors import ModelOutputInvalid, ModelOutputRejectedAfterRepair
 from paperwatch.models.types import StopReason, StructuredResponse, TokenUsage
 from paperwatch.pipeline.reading.reading_pipeline import _run_or_load_stage
-from paperwatch.roles.base import parse_and_validate_role_output, run_role_with_one_repair
+from paperwatch.roles.base import parse_and_validate_role_output, run_role_with_repairs
 from paperwatch.roles.evidence_checks import check_numbers_occur_in_passages
 from paperwatch.roles.fake_answers import build_fake_model_client
 from paperwatch.roles.reviewer import REVIEWER_ROLE
@@ -104,7 +104,7 @@ def role_app(tmp_path):
 
 def run_section_reader(app, fake_model, *answers: str):
     fake_model._canned_final_answers_by_role["section_reader"] = list(answers)
-    return run_role_with_one_repair(
+    return run_role_with_repairs(
         role_definition=SECTION_READER_ROLE,
         role_input=SECTION_INPUT,
         model_call_settings=app.model_call_settings,
@@ -156,7 +156,7 @@ def test_a_failed_repair_falls_back_to_the_corrected_first_answer(role_app):
         app, fake_model, section_answer(GOOD_FINDING, INVENTED_FINDING, INVENTED_QUOTE), "not json"
     )
     assert result.validated_output["findings"] == [GOOD_FINDING]
-    assert "used the corrected first answer because the repair was rejected" in result.host_corrections
+    assert "used the corrected earlier answer because the repair was rejected" in result.host_corrections
 
 
 def test_an_invented_web_address_rejects_the_whole_answer(role_app):

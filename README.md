@@ -627,7 +627,7 @@ reports every problem in one run.
 | Table | What it sets |
 | --- | --- |
 | `[paths]` | where the database (`state_dir`) and the notes and reports (`output_dir`) go |
-| `[model]` | the default model: backend, address, alias, context window, timeouts |
+| `[model]` | the default model: backend, address, alias, context window, timeouts, and how often a rejected answer is sent back (`repair_attempts`) |
 | `[models.<name>]` | more models, local or hosted, with hosted-only keys (`model`, `effort`, `api_key_file`, `batch`, `refusal_fallback`, prices) |
 | `[privacy]` | `allow_hosted_models` (off) |
 | `[spend]` | hosted spending per day and month (0 = none) |

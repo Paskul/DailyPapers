@@ -7,7 +7,7 @@ summaries and label this fallback."
   1. The report reserves the inference slot (models/inference_reservation.py) until the deadline; the worker yields at
      its next call boundary. A call already running is not interrupted, so it may use part of the deadline.
   2. A paused model server is probed once (cheap /health); if it is down, the fallback is used at once.
-  3. The writer runs once, plus at most one repair, with every wait and call bounded by the time left
+  3. The writer runs once, plus at most the model's `repair_attempts`, with every wait and call bounded by the time left
      (report.writer_deadline_minutes, 30 minutes by default).
   4. Any failure (outage, lock wait, timeout, deadline, invalid answer after repair) gives the fallback with its
      reason. The selection is the same either way: it was frozen before the writer ran.
@@ -47,7 +47,7 @@ from paperwatch.roles.base import (
     MAXIMUM_REJECTED_ANSWER_CHARACTERS_IN_REPAIR,
     ModelCallSettings,
     estimate_prompt_tokens,
-    run_role_with_one_repair,
+    run_role_with_repairs,
 )
 from paperwatch.roles.evidence_checks import (
     find_first_position_stating_any_of,
@@ -121,7 +121,7 @@ def write_report_synthesis(
     writer_model = app.model_registry.model_for_role(WRITER_ROLE.role_name)
     try:
         ensure_model_service_available(app.connection, writer_model, probe_now_even_if_backing_off=True)
-        role_result = run_role_with_one_repair(
+        role_result = run_role_with_repairs(
             role_definition=WRITER_ROLE,
             role_input=build_writer_role_input(
                 app.model_call_settings,

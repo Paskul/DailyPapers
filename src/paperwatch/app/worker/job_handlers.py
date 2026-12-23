@@ -54,7 +54,7 @@ from paperwatch.pipeline.reading.topic_reassessment import (
 )
 from paperwatch.rendering.comparison_notes import write_comparison_note_if_missing
 from paperwatch.rendering.review_notes import load_selected_review, write_paper_note_if_missing
-from paperwatch.roles.base import run_role_with_one_repair
+from paperwatch.roles.base import run_role_with_repairs
 from paperwatch.roles.comparison import COMPARISON_ROLE
 from paperwatch.roles.phrase_suggester import PHRASE_SUGGESTER_ROLE
 from paperwatch.roles.research import RESEARCH_ROLE
@@ -264,7 +264,7 @@ def handle_select_references_job(app: AppContext, claimed_job: ClaimedJob) -> Jo
         raise SourceInputError(f"job {claimed_job.job_id}: {missing_review}") from None
     role_result = None
     if prepared.candidates:
-        role_result = run_role_with_one_repair(
+        role_result = run_role_with_repairs(
             role_definition=RESEARCH_ROLE,
             role_input=prepared.role_input,
             model_call_settings=app.model_call_settings,
@@ -312,7 +312,7 @@ def handle_compare_reviews_job(app: AppContext, claimed_job: ClaimedJob) -> JobH
             f"comparison {prepared.job_input.comparison_key} not made: "
             f"{prepared.reason_without_model_call}; no model call made",
         )
-    role_result = run_role_with_one_repair(
+    role_result = run_role_with_repairs(
         role_definition=COMPARISON_ROLE,
         role_input=prepared.role_input,
         model_call_settings=app.model_call_settings,
@@ -385,7 +385,7 @@ def handle_suggest_phrases_job(app: AppContext, claimed_job: ClaimedJob) -> JobH
             f"phrase suggestions for topic {prepared.topic_key} not made: {prepared.reason_without_model_call}; "
             "no model call made",
         )
-    role_result = run_role_with_one_repair(
+    role_result = run_role_with_repairs(
         role_definition=PHRASE_SUGGESTER_ROLE,
         role_input=prepared.role_input,
         model_call_settings=app.model_call_settings,

@@ -22,11 +22,12 @@ receives plain data and has zero tools.
      then parses the final answer (never the reasoning) as JSON and validates schema + semantics,
   6. logs the call (role, model, backend, identity, build, tokens, cost, outcome) to `model_calls`, and records it
      in the activity log while it runs (the monitor shows the call in progress, including the wait for a slot).
-`run_role_with_one_repair` adds the plan's single bounded repair attempt: an invalid answer is sent back once, in a
-new fresh context, with the problems listed; a second invalid answer ends the job (ModelOutputRejectedAfterRepair).
+`run_role_with_repairs` adds bounded repair attempts (`repair_attempts` of the model, 1 by default): an invalid answer
+is sent back, in a new fresh context, with its problems listed; when the last repair is invalid too, the job ends
+(ModelOutputRejectedAfterRepair).
 Roles with a `salvage_answer` (the evidence readers, roles/answer_salvage.py: "fix, then drop") first try to correct an answer that fails only in some list items. The corrected answer must pass the
-role's complete checks again. It is used without a repair call when at most half of its items were dropped. After a
-repair call it is used whatever the share, and the corrected FIRST answer is the fallback when the repair fails.
+role's complete checks again. It is used without a repair call when at most half of its items were dropped. After the
+last repair call it is used whatever the share, and the earliest corrected answer is the fallback when the repairs fail.
 Every correction is logged with the call (model_calls.error_message, outcome ok). The answer as received is kept in
 model_calls.answer_text whenever the host rejected or corrected it, so changed checks can be replayed on real answers.
 The wait for the model (reservation, lock, request) is an `interruptible_model_wait`, so a worker stop request aborts
@@ -124,8 +125,8 @@ RoleInput = Mapping[str, Any]
 
 # When a salvaged (corrected) answer may be used instead of rejecting the call.
 SALVAGE_NEVER = "never"
-SALVAGE_IF_AT_MOST_HALF_DROPPED = "at_most_half_dropped"  # the first call: a repair is cheaper than losing more
-SALVAGE_ALWAYS = "always"  # the repair call: there is no further attempt
+SALVAGE_IF_AT_MOST_HALF_DROPPED = "at_most_half_dropped"  # a repair is left: it is cheaper than losing more
+SALVAGE_ALWAYS = "always"  # the last repair call: there is no further attempt
 
 
 def _no_semantic_problems(validated_output: dict[str, Any], role_input: RoleInput) -> list[str]:
@@ -202,7 +203,7 @@ def estimate_prompt_tokens(*texts: str) -> int:
     return CHAT_TEMPLATE_OVERHEAD_TOKENS + int(sum(len(text) for text in texts) / CHARACTERS_PER_TOKEN_ESTIMATE) + 1
 
 
-def run_role_with_one_repair(
+def run_role_with_repairs(
     *,
     role_definition: RoleDefinition,
     role_input: RoleInput,
@@ -213,8 +214,9 @@ def run_role_with_one_repair(
     deadline_monotonic: float | None = None,
     holds_inference_reservation: bool = False,
 ) -> RoleRunResult:
-    """Run the role; if its answer is invalid, ask once more with the problems listed. Outages, timeouts and lock
-    waits propagate unchanged (they are retried by the worker). Two invalid answers end the job with both reasons."""
+    """Run the role; while its answer is invalid, ask again with the problems of the latest answer listed, up to the
+    model's `repair_attempts`. Outages, timeouts and lock waits propagate unchanged (they are retried by the worker).
+    When the last repair is invalid too, the job ends with the first and the last reason."""
     run_this_role_once = functools.partial(
         run_role_once,
         role_definition=role_definition,
@@ -226,40 +228,54 @@ def run_role_with_one_repair(
         deadline_monotonic=deadline_monotonic,
         holds_inference_reservation=holds_inference_reservation,
     )
-    try:
-        return run_this_role_once(salvage_policy=SALVAGE_IF_AT_MOST_HALF_DROPPED)
-    except ModelOutputInvalid as first_rejection:
+    repair_attempts = model_registry.model_for_role(role_definition.role_name).settings.repair_attempts
+    rejections: list[ModelOutputInvalid] = []
+    for attempt_number in range(repair_attempts + 1):
+        is_last_attempt = attempt_number == repair_attempts
         try:
-            return run_this_role_once(rejected_first_answer=first_rejection, salvage_policy=SALVAGE_ALWAYS)
-        except ModelOutputInvalid as second_rejection:
-            if first_rejection.salvage is not None:
-                return _result_from_salvaged_first_answer(
-                    role_definition, first_rejection, f"the repair was rejected too ({second_rejection})"
-                )
-            raise ModelOutputRejectedAfterRepair(
-                f"role '{role_definition.role_name}' answer still invalid after one repair attempt: "
-                f"{second_rejection} (first answer: {first_rejection})",
-                rejected_answer_text=second_rejection.rejected_answer_text,
-                problems=second_rejection.problems,
-            ) from second_rejection
-        except PaperwatchError as repair_failure:  # e.g. the repair call timed out: the corrected answer is valid
-            if first_rejection.salvage is not None:
-                return _result_from_salvaged_first_answer(
-                    role_definition, first_rejection, f"the repair call failed ({repair_failure})"
-                )
-            raise
+            return run_this_role_once(
+                rejected_answer=rejections[-1] if rejections else None,
+                salvage_policy=SALVAGE_ALWAYS if is_last_attempt else SALVAGE_IF_AT_MOST_HALF_DROPPED,
+            )
+        except ModelOutputInvalid as rejection:
+            rejections.append(rejection)
+        except PaperwatchError as repair_failure:  # e.g. a repair call timed out: a corrected answer is still valid
+            salvageable_rejection = _first_salvageable(rejections)
+            if salvageable_rejection is None:
+                raise
+            return _result_from_salvaged_answer(
+                role_definition, salvageable_rejection, f"the repair call failed ({repair_failure})"
+            )
+    last_rejection = rejections[-1]
+    salvageable_rejection = _first_salvageable(rejections)
+    if salvageable_rejection is not None:
+        return _result_from_salvaged_answer(
+            role_definition, salvageable_rejection, f"the repair was rejected too ({last_rejection})"
+        )
+    attempts_text = "one repair attempt" if repair_attempts == 1 else f"{repair_attempts} repair attempts"
+    raise ModelOutputRejectedAfterRepair(
+        f"role '{role_definition.role_name}' answer still invalid after {attempts_text}: "
+        f"{last_rejection} (first answer: {rejections[0]})",
+        rejected_answer_text=last_rejection.rejected_answer_text,
+        problems=last_rejection.problems,
+    ) from last_rejection
 
 
-def _result_from_salvaged_first_answer(
-    role_definition: RoleDefinition, first_rejection: ModelOutputInvalid, why_not_the_repair: str
+def _first_salvageable(rejections: list[ModelOutputInvalid]) -> ModelOutputInvalid | None:
+    """The earliest rejected answer that has a corrected version passing every check."""
+    return next((rejection for rejection in rejections if rejection.salvage is not None), None)
+
+
+def _result_from_salvaged_answer(
+    role_definition: RoleDefinition, rejection: ModelOutputInvalid, why_not_the_repair: str
 ) -> RoleRunResult:
-    salvage = first_rejection.salvage
+    salvage = rejection.salvage
     return RoleRunResult(
         validated_output=salvage.salvaged_output,
-        model_response=first_rejection.model_response,
+        model_response=rejection.model_response,
         role_name=role_definition.role_name,
         prompt_version=role_definition.prompt_version,
-        host_corrections=f"{salvage.describe()}; used the corrected first answer because {why_not_the_repair}",
+        host_corrections=f"{salvage.describe()}; used the corrected earlier answer because {why_not_the_repair}",
     )
 
 
@@ -277,12 +293,12 @@ def run_role_once(
     model_registry: ModelRegistry,
     connection: sqlite3.Connection,
     job_id: str | None = None,
-    rejected_first_answer: ModelOutputInvalid | None = None,
+    rejected_answer: ModelOutputInvalid | None = None,
     deadline_monotonic: float | None = None,
     holds_inference_reservation: bool = False,
     salvage_policy: str = SALVAGE_NEVER,
 ) -> RoleRunResult:
-    """One request. With `rejected_first_answer` it is the repair request: the same input plus the rejected answer
+    """One request. With `rejected_answer` it is the repair request: the same input plus the rejected answer
     and its problems, in a new fresh context. `holds_inference_reservation` is True only for the holder of the
     reservation (the report writer); every other caller yields to a reservation before taking the lock.
     `salvage_policy` says when a corrected answer (roles/answer_salvage.py) is returned instead of the rejection."""
@@ -291,8 +307,8 @@ def run_role_once(
     capabilities = model.backend.capabilities()
     user_message = role_definition.render_user_message(role_input)
     logged_prompt_version = role_definition.prompt_version
-    if rejected_first_answer is not None:
-        user_message += _render_repair_request(rejected_first_answer)
+    if rejected_answer is not None:
+        user_message += _render_repair_request(rejected_answer)
         logged_prompt_version += REPAIR_PROMPT_VERSION_SUFFIX
     estimated_prompt_tokens = estimate_prompt_tokens(role_definition.system_prompt, user_message)
     if estimated_prompt_tokens + role_limits.max_output_tokens > capabilities.context_window_tokens:
@@ -382,7 +398,7 @@ def run_role_once(
         "model_call",
         {
             "role": role_definition.role_name,
-            "repair": rejected_first_answer is not None,
+            "repair": rejected_answer is not None,
             "job_id": job_id,
             "estimated_prompt_tokens": estimated_prompt_tokens,
             "timeout_seconds": int(call_timeout_seconds),
@@ -666,7 +682,7 @@ def _salvage_that_passes_every_check(
 
 
 def _render_repair_request(rejected_answer: ModelOutputInvalid) -> str:
-    """Appended to the original user message for the one repair attempt."""
+    """Appended to the original user message for a repair attempt."""
     previous_answer = (rejected_answer.rejected_answer_text or "")[:MAXIMUM_REJECTED_ANSWER_CHARACTERS_IN_REPAIR]
     problem_lines = "\n".join(f"- {problem}" for problem in rejected_answer.problems)
     return (

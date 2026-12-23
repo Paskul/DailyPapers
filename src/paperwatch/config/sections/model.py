@@ -80,6 +80,7 @@ class ModelSettings:
     send_api_key_and_prompts_to_base_url_host: bool = False
     outage_backoff_initial_seconds: int = 30
     outage_backoff_max_seconds: int = 1800
+    repair_attempts: int = 1  # how often an answer that fails the checks is sent back for correction, 0 to 5
     inference_lock_wait_seconds: int = 3600  # how long a role waits for a free inference slot of this model
     # anthropic: role calls that can wait go through the provider's batch interface at half the price ([batch]).
     batch: bool = False
@@ -120,6 +121,7 @@ MODEL_RANGES = {
 }
 SPEND_RANGES = {"daily_limit_usd": NOT_NEGATIVE, "monthly_limit_usd": NOT_NEGATIVE}
 VALID_PORTS = range(1, 65536)
+VALID_REPAIR_ATTEMPTS = range(6)
 
 
 def build_named_models(raw_models_section: Any) -> dict[str, ModelSettings]:
@@ -192,6 +194,11 @@ def validate_model_settings(model_name: str, model_settings: ModelSettings, priv
         )
     if model_settings.max_concurrent_requests < 1:
         raise ConfigurationError(f"{label}.max_concurrent_requests must be at least 1")
+    if model_settings.repair_attempts not in VALID_REPAIR_ATTEMPTS:
+        raise ConfigurationError(
+            f"{label}.repair_attempts must be between 0 and {VALID_REPAIR_ATTEMPTS[-1]}, "
+            f"got {model_settings.repair_attempts}"
+        )
     parsed_model_url = urllib.parse.urlparse(model_settings.resolved_base_url)
     if parsed_model_url.scheme not in ("http", "https") or not parsed_model_url.hostname:
         raise ConfigurationError(f"{label}.base_url must be an http(s) URL, got '{model_settings.base_url}'")
